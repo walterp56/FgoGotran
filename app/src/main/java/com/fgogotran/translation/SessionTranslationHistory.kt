@@ -31,7 +31,9 @@ data class SessionTranslationEntry(
     val generalPreparedSourceDialogue: String? = null,
     val dialogueSubtitleOccurrence: Boolean = false,
     val dialogueEmphasisRanges: List<EmphasisRange> = emptyList(),
-    val choiceEmphasisRanges: List<List<EmphasisRange>> = emptyList()
+    val choiceEmphasisRanges: List<List<EmphasisRange>> = emptyList(),
+    /** The chapter pack missed this line and the API answered instead. */
+    val storyFallback: Boolean = false
 ) {
     val subtitleOccurrence: Boolean get() = battleOccurrence || dialogueSubtitleOccurrence
 }

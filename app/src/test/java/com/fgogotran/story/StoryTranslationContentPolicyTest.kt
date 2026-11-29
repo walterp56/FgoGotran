@@ -105,6 +105,14 @@ class StoryTranslationContentPolicyTest {
     }
 
     @Test
+    fun `choice-only frames are never dialogue work`() {
+        val source = input(null, listOf("選択肢A", "選択肢B"))
+        val decision = StoryTranslationContentPolicy.evaluate(source)
+        assertFalse(decision.translateDialogue)
+        assertEquals(listOf(true, true), decision.translateChoices)
+    }
+
+    @Test
     fun `empty payload or speaker alone never creates translation work`() {
         for (dialogue in listOf(null, "", " \r\n\t ")) {
             val source = input(dialogue, listOf("", " "))

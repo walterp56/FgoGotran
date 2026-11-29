@@ -469,7 +469,7 @@
     <string name="story_library_status_progressing">进行中</string>
     <string name="story_library_coverage">译文 %1$d%% · %2$d 条</string>
     <string name="story_library_switch_title">使用下载的剧情翻译</string>
-    <string name="story_library_switch_summary">开启后只使用已下载的章节数据库；找不到文本时提示检查所选章节，不会调用 API。</string>
+    <string name="story_library_switch_summary">开启后只使用已下载的章节数据库；找不到文本时提示检查所选章节，不会调用 API（除非开启下方的回退开关）。</string>
     <string name="story_library_active_chapter">当前章节：%1$s（%2$s）</string>
     <string name="story_library_download_apply">下载并应用</string>
     <string name="story_library_apply">应用</string>
@@ -490,6 +490,13 @@
     <string name="story_chapter_fuzzy_summary">OCR 漏字或把「～」认成「〜」时也尽量对上剧情库。拿不准时保留原文，不会乱猜。</string>
     <string name="story_library_fast_ocr_title">快速 Story OCR</string>
     <string name="story_library_fast_ocr_summary">剧情库改用专为查表设计的 OCR：只读固定的对话、名字与选项区域，命中就结束。关闭后改回原本给 API 使用的识别流程。</string>
+    <string name="story_library_api_fallback_title">库未命中时改用 API 翻译</string>
+    <string name="story_library_api_fallback_summary">剧情库找不到这段文字时，前 2 条改由 API 补译；连续 3 条未命中即停止补译，并在对话框显示未打包提示，直到有一条命中剧情库。所有提示都画在对话框，不会弹窗；API 连续失败会提示并暂停 60 秒；选项按钮始终不交给 API。</string>
+    <string name="story_api_fallback_warning">未打包的章节：剧情库没有这一章的翻译，已停止补译；请在剧情库下载。</string>
+    <string name="story_api_fallback_api_warning">API 连续 3 次翻译失败，回退暂停 60 秒；请检查网络或 API 设置。</string>
+    <string name="story_api_fallback_no_backup_warning">剧情库没有这一章：可以重试，或开启 API 备援（填入 API Key）。</string>
+    <string name="story_api_fallback_auth_warning">API Key 无效或额度不足，已暂停回退。请检查 API 设置。</string>
+    <string name="story_api_fallback_unreadable_warning">连续 3 行没有识别到文字，请检查快速 Story OCR 或画面遮挡。</string>
 </resources>
 
 

@@ -78,6 +78,8 @@ fun StoryLibraryScreen(
     val enabled by settingsRepository.storyChapterDbEnabled.collectAsStateWithLifecycle(initialValue = false)
     val fuzzyMatch by settingsRepository.storyChapterFuzzyMatch.collectAsStateWithLifecycle(initialValue = true)
     val fastOcr by settingsRepository.storyChapterFastOcr.collectAsStateWithLifecycle(initialValue = true)
+    val apiFallback by settingsRepository.storyChapterApiFallback.collectAsStateWithLifecycle(initialValue = false)
+    val apiReady by settingsRepository.translationApiReady.collectAsStateWithLifecycle(initialValue = false)
     val activeChapterId by settingsRepository.storyChapterId.collectAsStateWithLifecycle(initialValue = "")
     val activeVersion by settingsRepository.storyChapterVersion.collectAsStateWithLifecycle(initialValue = "")
     val targetLocale by settingsRepository.targetLanguage.collectAsStateWithLifecycle(
@@ -208,6 +210,28 @@ fun StoryLibraryScreen(
                             enabled = activeChapterId.isNotBlank(),
                             onCheckedChange = { checked ->
                                 scope.launch { settingsRepository.setStoryChapterFastOcr(checked) }
+                            }
+                        )
+                    }
+                    HorizontalDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = stringResource(R.string.story_library_api_fallback_title),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = stringResource(R.string.story_library_api_fallback_summary),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = apiFallback,
+                            // The fallback is only offered when the active backend can translate.
+                            enabled = activeChapterId.isNotBlank() && apiReady,
+                            onCheckedChange = { checked ->
+                                scope.launch { settingsRepository.setStoryChapterApiFallback(checked) }
                             }
                         )
                     }

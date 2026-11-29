@@ -104,6 +104,7 @@ class SettingsRepository @Inject constructor(
         val KEY_STORY_CHAPTER_SHA256 = stringPreferencesKey("story_chapter_sha256")
         val KEY_STORY_CHAPTER_FUZZY_MATCH = booleanPreferencesKey("story_chapter_fuzzy_match")
         val KEY_STORY_CHAPTER_FAST_OCR = booleanPreferencesKey("story_chapter_fast_ocr")
+        val KEY_STORY_CHAPTER_API_FALLBACK = booleanPreferencesKey("story_chapter_api_fallback")
         val KEY_FOREGROUND_TEST_OVERRIDE_ENABLED = booleanPreferencesKey("foreground_test_override_enabled")
         val KEY_OCR_ENGINE = stringPreferencesKey("ocr_engine")
         val KEY_TARGET_LANGUAGE = stringPreferencesKey("target_chinese_locale") // legacy key name kept for migration
@@ -583,6 +584,16 @@ class SettingsRepository @Inject constructor(
 
     val apiProfile: Flow<TranslationApiProfile> = context.dataStore.data.map { readApiProfile(it) }
     val apiModel: Flow<String> = apiProfile.map { it.model }.distinctUntilChanged()
+
+    /**
+     * Whether the active backend can translate without the user fixing settings first.
+     *
+     * The Story Library API fallback switch is only offered (and only acts) when this is
+     * true: a backend that needs a key and has none would fail on every story frame.
+     */
+    val translationApiReady: Flow<Boolean> = apiProfile
+        .map { profile -> !requiresApiKey(profile.backend) || profile.apiKey.isNotBlank() }
+        .distinctUntilChanged()
     suspend fun getApiProfile(backend: String): TranslationApiProfile =
         readApiProfile(context.dataStore.data.first(), backend)
 
@@ -1415,6 +1426,16 @@ class SettingsRepository @Inject constructor(
         prefs[KEY_STORY_CHAPTER_FAST_OCR] ?: true
     }
 
+    /**
+     * Whether a Story Library miss may fall back to the API. Default off.
+     *
+     * The switch is only useful together with a usable API configuration; the caller also
+     * checks [translationApiReady] before acting on it.
+     */
+    val storyChapterApiFallback: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[KEY_STORY_CHAPTER_API_FALLBACK] ?: false
+    }
+
     suspend fun setStoryChapterDbEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_STORY_CHAPTER_DB_ENABLED] = enabled }
         FgoLogger.debug(tag, "Setting updated: story_chapter_db_enabled=$enabled")
@@ -1423,6 +1444,11 @@ class SettingsRepository @Inject constructor(
     suspend fun setStoryChapterFastOcr(enabled: Boolean) {
         context.dataStore.edit { it[KEY_STORY_CHAPTER_FAST_OCR] = enabled }
         FgoLogger.debug(tag, "Setting updated: story_chapter_fast_ocr=$enabled")
+    }
+
+    suspend fun setStoryChapterApiFallback(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_STORY_CHAPTER_API_FALLBACK] = enabled }
+        FgoLogger.debug(tag, "Setting updated: story_chapter_api_fallback=$enabled")
     }
 
     suspend fun setStoryChapterFuzzyMatch(enabled: Boolean) {

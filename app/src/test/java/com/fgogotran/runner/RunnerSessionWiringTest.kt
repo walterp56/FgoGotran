@@ -120,6 +120,34 @@ class RunnerSessionWiringTest {
             .contains("!isRunnerActive()"))
     }
 
+    @Test fun `every fallback warning renders inside the dialogue box`() {
+        val service = source("accessibility/FgoAccessibilityService.kt")
+        // Android suppresses toasts while notifications are off, and the overlay must not
+        // open any popup surface: every warning is a warning line in the dialogue render.
+        assertFalse(service.contains("Toast.makeText"))
+        assertFalse(service.contains("WarningBannerOverlay"))
+        assertTrue(service.contains("warning = warningResult(warningText)"))
+        assertTrue(service.contains("private fun warningMessage("))
+        assertFalse(File("app/src/main/java/com/fgogotran/overlay/WarningBannerOverlay.kt").exists())
+    }
+
+    @Test fun `fallback warnings count dialogue lines and never choice frames`() {
+        val service = source("accessibility/FgoAccessibilityService.kt")
+        val outcome = section(
+            service,
+            "private suspend fun handleStoryApiFallbackOutcome(",
+            "private suspend fun showStoryApiFallbackWarning("
+        )
+        // Every streak update must sit behind the dialogue-only gate: a choice-only frame
+        // stops at the return, so a button the pack cannot answer never counts.
+        assertTrue(
+            outcome.indexOf("if (!sceneSource.translationContent.translateDialogue) return") <
+                outcome.indexOf("storyApiFallbackGuard.on")
+        )
+        assertTrue(outcome.contains("choice-only frame"))
+        assertTrue(service.contains("StoryFallbackWarningPolicy.showsInDialogueBox("))
+    }
+
     @Test fun `consent and native queued subtitle callbacks remain attached to their original session`() {
         val runner = source("runner/FgoRunnerService.kt")
         assertTrue(runner.contains("if (isProjectionConsentCurrent(token, requestId))"))

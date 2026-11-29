@@ -104,6 +104,8 @@ data class TranslateResult(
     val targetLocale: String = SettingsRepository.TARGET_LANGUAGE_SIMPLIFIED,
     val trustedForContext: Boolean = true,
     val isFailure: Boolean = false,
+    /** The failure is a configuration problem (missing/invalid key or quota), not the network. */
+    val isAuthFailure: Boolean = false,
     val apiUsage: TranslationApiUsage? = null,
     // Known status/error output is still rendered as before, but is not successful use.
     val countsAsUsage: Boolean = true,
@@ -230,6 +232,20 @@ data class SceneTranslateResult(
     val choices: List<TranslateResult>,
     val voiceHint: VoiceLineHint? = null,
     val generalPreparedSourceDialogue: String? = null,
+    /**
+     * The chapter pack missed this frame and the answer came from the API instead.
+     *
+     * Only dialogue takes this path; choices stay all-or-nothing on the pack.
+     */
+    val storyFallback: Boolean = false,
+    /**
+     * The overlay must draw this warning in the dialogue box instead of a translation.
+     *
+     * Set when the chapter is known not to be in the pack (three misses in a row): the
+     * reader sees the warning on that line and every following miss until a pack line
+     * resolves and clears the state.
+     */
+    val warning: TranslateResult? = null,
     /**
      * Render size the chapter pack attached to the dialogue line that answered.
      *
@@ -992,6 +1008,10 @@ class Translator @Inject constructor(
         }
         return error.message?.trim()?.takeIf(String::isNotBlank) ?: "未知错误"
     }
+
+    /** A configuration problem rather than a transient network error. */
+    private fun isCredentialFailure(error: Exception): Boolean =
+        error is TranslationApiHttpException && (error.statusCode == 401 || error.statusCode == 403)
 
     private fun isRetryableTranslationFailure(error: Exception): Boolean {
         if (error is TranslationApiHttpException) {
@@ -2032,7 +2052,8 @@ class Translator @Inject constructor(
                         backend,
                         false,
                         trustedForContext = false,
-                        isFailure = true
+                        isFailure = true,
+                        isAuthFailure = isCredentialFailure(e)
                     )
                 }
             }
@@ -2143,7 +2164,8 @@ class Translator @Inject constructor(
         input: SceneTranslateInput,
         voiceHintContext: VoiceHintContext? = null,
         forceFreshTranslation: Boolean = false,
-        storyChapter: Boolean = false
+        storyChapter: Boolean = false,
+        storyApiFallback: Boolean = false
     ): SceneTranslateResult {
         val packed = input.copy(
             dialogue = input.dialogue?.let { EmphasisText.encode(it, input.dialogueEmphasisRanges) },
@@ -2151,7 +2173,17 @@ class Translator @Inject constructor(
                 EmphasisText.encode(text, input.choiceEmphasisRanges.getOrElse(i) { emptyList() })
             }, dialogueEmphasisRanges = emptyList(), choiceEmphasisRanges = emptyList()
         )
-        val result = translateSceneInternal(packed, voiceHintContext, forceFreshTranslation, storyChapter)
+        var result = translateSceneInternal(packed, voiceHintContext, forceFreshTranslation, storyChapter)
+        // The pack wins whenever it knows the line. Only a dialogue miss with readable
+        // source text may continue into the API pipeline, and only dialogue takes that
+        // path: choices stay all-or-nothing on the pack.
+        if (storyChapter && storyApiFallback && result.chapterPack && result.dialogue == null &&
+            !packed.dialogue.isNullOrBlank()
+        ) {
+            result = translateSceneInternal(
+                packed, voiceHintContext, forceFreshTranslation, storyChapter = false
+            ).copy(storyFallback = true)
+        }
         return result.copy(name = result.name?.withDecodedEmphasis(),
             dialogue = result.dialogue?.withDecodedEmphasis(),
             choices = result.choices.map { it.withDecodedEmphasis() },
@@ -2548,7 +2580,8 @@ class Translator @Inject constructor(
                     "none",
                     false,
                     trustedForContext = false,
-                    isFailure = true
+                    isFailure = true,
+                    isAuthFailure = true
                 )
             }
             neededChoiceIndices.forEach {
@@ -2815,7 +2848,8 @@ class Translator @Inject constructor(
                         backend,
                         false,
                         trustedForContext = false,
-                        isFailure = true
+                        isFailure = true,
+                        isAuthFailure = isCredentialFailure(e)
                     )
                 }
                 neededChoiceIndices.forEach { index ->

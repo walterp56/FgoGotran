@@ -86,6 +86,9 @@ import com.fgogotran.story.StoryOcrVisualAction
 import com.fgogotran.story.StoryOcrVisualBounds
 import com.fgogotran.storylibrary.StoryChapterResolver
 import com.fgogotran.storylibrary.DialogueSize
+import com.fgogotran.storylibrary.StoryApiFallbackGuard
+import com.fgogotran.storylibrary.StoryFallbackWarningPolicy
+import com.fgogotran.storylibrary.StoryFastPathGate
 import com.fgogotran.story.StoryOcrVisualDecision
 import com.fgogotran.story.StoryOcrVisualGate
 import com.fgogotran.story.StoryOcrVisualScope
@@ -216,6 +219,8 @@ class FgoAccessibilityService : AccessibilityService() {
         warmUpManualPipeline()
     }
     private val storyOcrVisualGate = StoryOcrVisualGate()
+    private val storyApiFallbackGuard = StoryApiFallbackGuard()
+    private val storyFastPathGate = StoryFastPathGate()
     private val storyTapHandoff = StoryTapHandoff(NEXT_DIALOGUE_POLL_TIMEOUT)
     private val voiceOnlyStoryState = VoiceOnlyStoryState<VisualTextMask>()
     private var voiceOnlyRequestSerial = 0L
@@ -1009,6 +1014,9 @@ class FgoAccessibilityService : AccessibilityService() {
             // Explicit subtitle selection is a story-context boundary, not a detected battle.
             SessionTranslationHistory.clearSceneDialogueContext()
         }
+        // A workflow change starts a new reading context for the fallback breaker too.
+        storyApiFallbackGuard.onSceneChanged()
+        storyFastPathGate.onSceneChanged()
         FgoLogger.info(tag, "Screen OCR workflow selected: $workflow")
 
         runnerOverlay.refreshButtonMode()
@@ -3324,6 +3332,9 @@ class FgoAccessibilityService : AccessibilityService() {
         instructions: List<RenderInstruction>
     ) {
         if (!isRunnerWorkCurrent()) return
+        // A warning line has no translation to report; the API result it replaced must not
+        // count as displayed usage.
+        if (translation.warning != null) return
         val displayedRegions = instructions.map { it.region }.toSet()
         val displayed = mutableListOf<TranslateResult>()
         if (source.regions.any { it.region.region == TextRegion.DIALOGUE_BOX && it.region in displayedRegions }) {
@@ -3347,6 +3358,9 @@ class FgoAccessibilityService : AccessibilityService() {
         voiceTarget: PreparedVoiceTarget?,
         usageOrigin: AnalyticsUsageOrigin
     ) {
+        // The dialogue box shows the unpacked warning instead of a translation: never speak
+        // the API result that was replaced.
+        if (sceneTranslation.warning != null) return
         val renderedDialogue = sceneTranslation.dialogue?.trustedForContext == true &&
             instructions.any {
                 it.region.region == TextRegion.DIALOGUE_BOX && it.translatedText.isNotBlank()
@@ -3643,14 +3657,167 @@ class FgoAccessibilityService : AccessibilityService() {
         )
         val input = TranslationRubyPolicy.prepare(fullInput, includeRuby)
         FgoLogger.debug(tag, "Scene ruby policy: include=$includeRuby, filtered=${input != fullInput}")
-        return withRunnerContext(Dispatchers.IO) {
+        val fallbackEnabled = storyFrame &&
+            settingsRepository.storyChapterApiFallback.first() &&
+            settingsRepository.translationApiReady.first()
+        // Once the chapter is known not to be in the pack, the API stops being asked: the
+        // dialogue box carries the warning instead, so no translation has to be discarded.
+        val dialogueLine = sceneSource.translationContent.translateDialogue
+        val warningActive = storyFrame && dialogueLine && storyApiFallbackGuard.isUnpacked
+        val fallbackAttempt = fallbackEnabled && !warningActive && storyApiFallbackGuard.mayAttempt()
+        var result = withRunnerContext(Dispatchers.IO) {
             translator.translateScene(
                 input,
                 voiceTarget?.hintContext,
                 forceFreshTranslation = forceFreshTranslation,
-                storyChapter = storyFrame
+                storyChapter = storyFrame,
+                storyApiFallback = fallbackAttempt
             )
         }
+        if (storyFrame) {
+            var warningText = handleStoryApiFallbackOutcome(sceneSource, result, fallbackEnabled)
+            val packMissed = (result.chapterPack && result.dialogue == null) || result.storyFallback
+            if (StoryFallbackWarningPolicy.showsInDialogueBox(
+                    unpacked = storyApiFallbackGuard.isUnpacked,
+                    dialogueLine = dialogueLine,
+                    packMissed = packMissed,
+                    fallbackEnabled = fallbackEnabled
+                )
+            ) {
+                warningText = fallbackWarningText(R.string.story_api_fallback_warning)
+                FgoLogger.debug(tag, "Story pack miss; unpacked warning drawn in the dialogue box")
+            }
+            if (warningText != null) result = result.copy(warning = warningResult(warningText))
+        }
+        return result
+    }
+
+    /**
+     * The warning the overlay paints in the dialogue box in place of a translation.
+     *
+     * Every fallback warning uses this one surface: the dialogue render itself, never a
+     * toast or a separate popup. It travels as a render-only result, so it is not trusted
+     * for the scene context, is not counted as API usage, and history skips the line.
+     */
+    private suspend fun warningResult(message: String): TranslateResult = TranslateResult(
+        translatedText = message,
+        backend = "chapter-db",
+        cached = false,
+        targetLocale = settingsRepository.targetLanguage.first(),
+        trustedForContext = false,
+        countsAsUsage = false
+    )
+
+    /**
+     * Feeds one story frame to the fallback circuit breaker.
+     *
+     * A pack hit clears every streak. Three misses in a row switch the overlay into the
+     * warning state; from then on every miss gets the warning in the dialogue box instead
+     * of a translation, until a pack line resolves.
+     *
+     * @return the warning text this frame must draw in the dialogue box, or null.
+     */
+    private suspend fun handleStoryApiFallbackOutcome(
+        sceneSource: SceneSource,
+        result: SceneTranslateResult,
+        fallbackEnabled: Boolean
+    ): String? {
+        // Warnings count dialogue lines only. A choice-only frame (and a name-only frame)
+        // never feeds a streak: the fallback never translates choice buttons, so a button
+        // the pack does not know is not evidence about the chapter.
+        if (!sceneSource.translationContent.translateDialogue) return null
+        val hasText = !sceneSource.input.dialogue.isNullOrBlank()
+        val packMissed = (result.chapterPack && result.dialogue == null && hasText) ||
+            result.storyFallback
+        return when {
+            result.chapterPack && result.dialogue != null -> {
+                if (storyApiFallbackGuard.isUnpacked) {
+                    FgoLogger.info(tag, "Story pack line matched again; leaving the unpacked warning")
+                }
+                storyApiFallbackGuard.onPackHit()
+                // A pack line proves the chapter is covered again, whatever an earlier
+                // scene did to the fast path.
+                storyFastPathGate.onPackHit()
+                null
+            }
+            result.chapterPack && !hasText -> {
+                if (!fallbackEnabled) null
+                else storyApiFallbackGuard.onUnreadableText()?.let { warningMessage(it, result) }
+            }
+            // The pack missed a readable line and there is no API backup: the warning stays
+            // on every miss until the pack answers again. Only the first miss records a
+            // diagnostic event, so a long chapter does not flood the log.
+            packMissed && !fallbackEnabled -> {
+                val message = fallbackWarningText(R.string.story_api_fallback_no_backup_warning)
+                if (storyApiFallbackGuard.onPackMissWithoutBackup()) {
+                    recordFallbackWarning("story_api_fallback_no_backup", message, result)
+                }
+                message
+            }
+            packMissed -> {
+                val enteredUnpacked = storyApiFallbackGuard.onPackMiss()
+                if (enteredUnpacked) warnUnpackedChapter(result)
+                if (!result.storyFallback) {
+                    FgoLogger.debug(tag, "Story pack miss; the API fallback is off or paused")
+                    null
+                } else {
+                    FgoLogger.debug(tag, "Story pack miss; using the API fallback")
+                    val dialogue = result.dialogue
+                    if (dialogue == null || dialogue.isFailure || dialogue.translatedText.isBlank()) {
+                        val failure = storyApiFallbackGuard.onFallbackFailure(dialogue?.isAuthFailure == true)
+                        // The unpacked warning replaces this one on the line that enters the
+                        // warning state; it is the more actionable message.
+                        if (enteredUnpacked || failure == null) null else warningMessage(failure, result)
+                    } else {
+                        storyApiFallbackGuard.onFallbackSuccess()
+                        null
+                    }
+                }
+            }
+            else -> null
+        }
+    }
+
+    private fun fallbackWarningText(resId: Int): String =
+        AppLanguageManager.wrap(this).getString(resId)
+
+    private fun recordFallbackWarning(eventId: String, message: String, result: SceneTranslateResult) {
+        FgoLogger.warn(tag, "Story API fallback: $eventId")
+        diagnosticEventStore.record(
+            level = DiagnosticEventStore.LEVEL_WARNING,
+            category = "story",
+            eventId = eventId,
+            title = message,
+            message = message,
+            apiBackend = result.dialogue?.backend.orEmpty()
+        )
+    }
+
+    /** Records the moment the overlay switches to the unpacked-chapter warning. */
+    private fun warnUnpackedChapter(result: SceneTranslateResult) {
+        recordFallbackWarning(
+            eventId = "story_api_fallback_unpacked",
+            message = fallbackWarningText(R.string.story_api_fallback_warning),
+            result = result
+        )
+    }
+
+    /** Localizes one fallback warning and records it for the diagnostic log. */
+    private fun warningMessage(
+        warning: StoryApiFallbackGuard.Warning,
+        result: SceneTranslateResult
+    ): String {
+        val (resId, eventId) = when (warning) {
+            StoryApiFallbackGuard.Warning.API_FAILURE ->
+                R.string.story_api_fallback_api_warning to "story_api_fallback_api_failure"
+            StoryApiFallbackGuard.Warning.INVALID_CREDENTIALS ->
+                R.string.story_api_fallback_auth_warning to "story_api_fallback_auth"
+            StoryApiFallbackGuard.Warning.UNREADABLE_TEXT ->
+                R.string.story_api_fallback_unreadable_warning to "story_api_fallback_unreadable"
+        }
+        val message = fallbackWarningText(resId)
+        recordFallbackWarning(eventId, message, result)
+        return message
     }
 
     private suspend fun shouldRequestVoiceHint(sceneSource: SceneSource): Boolean {
@@ -3693,7 +3860,8 @@ class FgoAccessibilityService : AccessibilityService() {
                             targetLocale = nameFallbackTargetLocale(sceneTranslation)
                         )
                 }
-                TextRegion.DIALOGUE_BOX -> sceneTranslation.dialogue.takeIf { content.translateDialogue }
+                TextRegion.DIALOGUE_BOX -> sceneTranslation.warning
+                    ?: sceneTranslation.dialogue.takeIf { content.translateDialogue }
                 TextRegion.CHOICE_BUTTON -> translatedChoicesByRegion[regionAndText.region]
             }
                 ?: return@mapNotNull null
@@ -3761,6 +3929,7 @@ class FgoAccessibilityService : AccessibilityService() {
             "Scene translated [$mode]",
             buildList {
                 sceneTranslation.name?.let { add("name=${debugResult(it)}") }
+                sceneTranslation.warning?.let { add("warning=${debugQuote(it.translatedText)}") }
                 sceneTranslation.dialogue?.let { add("dialogue=${debugResult(it)}") }
                 sceneTranslation.choices.forEachIndexed { index, result ->
                     if (result.translatedText.isNotBlank()) add("choice[$index]=${debugResult(result)}")
@@ -5086,6 +5255,9 @@ class FgoAccessibilityService : AccessibilityService() {
         instructions: List<RenderInstruction>
     ) {
         if (!isRunnerWorkCurrent()) return
+        // A warning line has no translation to keep: it must not enter history or the scene
+        // context, which feed the next prompts.
+        if (sceneTranslation.warning != null) return
         val rawNameRegion = sceneSource.regions.firstOrNull { it.region.region == TextRegion.NAME_LABEL }
         val nameInstruction = instructions.firstOrNull { it.region.region == TextRegion.NAME_LABEL }
         val dialogueInstruction = instructions.firstOrNull { it.region.region == TextRegion.DIALOGUE_BOX }
@@ -5171,7 +5343,8 @@ class FgoAccessibilityService : AccessibilityService() {
                     sourceKey = entrySourceKey,
                     dialogueSourceKey = dialogueSourceKey,
                     contextDialogueTranslationTrusted = dialogueTrustedForContext,
-                    sceneContextGeneration = sceneSource.contextGeneration
+                    sceneContextGeneration = sceneSource.contextGeneration,
+                    storyFallback = sceneTranslation.storyFallback
                 )
             )
         }
@@ -5666,6 +5839,9 @@ class FgoAccessibilityService : AccessibilityService() {
         namePlate: Rect?
     ): List<ClassifiedRegion>? {
         if (!storyFastOcrEnabled()) return null
+        // The pack does not cover this scene: the fixed-band read is skipped so the full
+        // OCR runs once instead of being preceded by a read that cannot match.
+        if (storyFastPathGate.isSuppressed) return null
         val startedAt = SystemClock.elapsedRealtime()
         val frame = storyOcrScanner.scanDialogue(source, screenRegions.dialogue, nameOcrRegion)
         if (frame == null) {
@@ -5685,9 +5861,13 @@ class FgoAccessibilityService : AccessibilityService() {
                 kind = StoryChapterResolver.LineKind.DIALOGUE
             )
         ) {
+            if (storyFastPathGate.onProbeMiss()) {
+                FgoLogger.info(tag, "Story OCR fast path suppressed: scene is not in the pack")
+            }
             FgoLogger.debug(tag, "Story OCR fast path rejected: pack has no match for \"$dialogueText\"")
             return null
         }
+        storyFastPathGate.onProbeHit()
         FgoLogger.debug(
             tag,
             "Story OCR fast path hit: ${SystemClock.elapsedRealtime() - startedAt}ms"

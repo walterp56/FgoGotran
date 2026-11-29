@@ -467,7 +467,7 @@
     <string name="story_library_status_progressing">In progress</string>
     <string name="story_library_coverage">%1$d%% translated · %2$d lines</string>
     <string name="story_library_switch_title">Use downloaded chapter translation</string>
-    <string name="story_library_switch_summary">When on, only the downloaded chapter is used. A missing line tells you to check the selected chapter instead of calling the API.</string>
+    <string name="story_library_switch_summary">When on, only the downloaded chapter is used. A missing line tells you to check the selected chapter instead of calling the API, unless the fallback switch below is on.</string>
     <string name="story_library_active_chapter">Active chapter: %1$s (%2$s)</string>
     <string name="story_library_download_apply">Download &amp; apply</string>
     <string name="story_library_apply">Apply</string>
@@ -488,6 +488,13 @@
     <string name="story_chapter_fuzzy_summary">Still match the chapter database when OCR drops a character or reads ～ as 〜. Ambiguous lines keep the original text instead of guessing.</string>
     <string name="story_library_fast_ocr_title">Fast story OCR</string>
     <string name="story_library_fast_ocr_summary">The story library reads the fixed dialogue, name, and choice areas with a lookup-oriented OCR and stops as soon as the pack matches. Turn this off to use the API pipeline instead.</string>
+    <string name="story_library_api_fallback_title">Use the API when the pack misses</string>
+    <string name="story_library_api_fallback_summary">When the story library cannot find a line, the first 2 lines are translated through the API. Three misses in a row stop the fallback and show the unpacked-chapter warning in the dialogue box on every later miss, until a line matches the pack again. Every warning is drawn in the dialogue box; nothing pops up. Three API failures in a row pause the fallback for 60 seconds. Choice buttons never use the API.</string>
+    <string name="story_api_fallback_warning">Chapter not in the story pack: the library has no translation for it, so API fallback stopped. Download it in the story library.</string>
+    <string name="story_api_fallback_api_warning">Three API translations in a row failed, so the fallback paused for 60 seconds. Check the network or the API settings.</string>
+    <string name="story_api_fallback_no_backup_warning">The story library has no text for this chapter. Retry, or turn on the API backup and add an API key.</string>
+    <string name="story_api_fallback_auth_warning">The API key is invalid or out of quota, so the fallback is paused. Check the API settings.</string>
+    <string name="story_api_fallback_unreadable_warning">Three lines in a row had no readable text. Check the fast story OCR or whether something covers the box.</string>
 </resources>
 
 
