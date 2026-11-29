@@ -9,11 +9,16 @@ import java.text.Normalizer
  * OCR normalization for the downloaded chapter database.
  *
  * This is the app-side half of the `fgogotran-ocr-v2` contract produced by
- * `story_builder/build-story-db.mjs`: the gender control keeps the masculine side,
- * the player-name slot keeps a token, ruby readings are dropped, then NFKC,
- * whitespace, the FGO punctuation set, and bar characters (`― — ─ ━`, the
- * `[line N]` rule the game paints) are removed. Both the builder and this object
- * must change together; a mismatch would silently break exact lookup.
+ * `story_builder/build-story-db.mjs`: the legacy stored key keeps the masculine
+ * side of a gender control, the player-name slot keeps a token, ruby readings are
+ * dropped, then NFKC, whitespace, the FGO punctuation set, and bar characters
+ * (`― — ─ ━`, the `[line N]` rule the game paints) are removed. Both the builder
+ * and this object must change together; a mismatch would silently break exact
+ * lookup.
+ *
+ * The stored key describes only one of the two renderings a `[&male:female]`
+ * row can have. [genderVariants] is the additive API used by the app-side index:
+ * the game's OCR sees the rendered side, so both sides must be matchable.
  *
  * A player-name slot (`[%1]`) survives normalization as a `%1` token, which the
  * rendered screen never shows, so those lines are matched through [slotKey] and
@@ -24,6 +29,15 @@ import java.text.Normalizer
  * line the OCR reads.
  */
 object StoryOcrNormalizer {
+    const val GENDER_MALE = "male"
+    const val GENDER_FEMALE = "female"
+
+    /** Several `[&]` controls picked different sides; no single gender describes the row. */
+    const val GENDER_MIXED = "mixed"
+
+    private const val MAX_GENDER_CONTROLS = 4
+    private const val MAX_GENDER_VARIANTS = 16
+
     private val genderControl = Regex("\\[&([^:\\]]+):([^\\]]+)\\]")
     private val masterName = Regex("\\[%(\\d+)\\]")
     private val masterNameToken = Regex("%\\d+")
@@ -53,6 +67,77 @@ object StoryOcrNormalizer {
         .let { Normalizer.normalize(it, Normalizer.Form.NFKC) }
         .replace(spaces, "")
         .replace(punctuation, "")
+
+    /** One normalized rendering of a row that carries `[&male:female]` controls. */
+    data class GenderVariant(val norm: String, val gender: String)
+
+    /**
+     * Every rendering the game can paint for [text], normalized like [normalize].
+     *
+     * The legacy [normalize] contract keeps the masculine side because the published
+     * `jp_norm`/`jp_hash` columns are built that way. OCR, however, sees the rendered
+     * side and never the `[&]` markup, so a female player's capture cannot match the
+     * masculine hash. This additive API exposes all sides without changing the stored
+     * contract; rows without a gender control return an empty list.
+     *
+     * [gender] is `male`/`female` for a single side and [GENDER_MIXED] when several
+     * controls choose different sides. Identical normalized variants collapse to one
+     * entry so the indexes never hold duplicates.
+     */
+    fun genderVariants(text: String): List<GenderVariant> {
+        val stripped = DialogueSize.strip(text)
+        if (!stripped.contains("[&")) return emptyList()
+        val expanded = ArrayList<Pair<String, String>>(MAX_GENDER_VARIANTS)
+        expandGender(stripped, "", 0, expanded)
+        if (expanded.isEmpty()) return emptyList()
+        val variants = LinkedHashMap<String, String>(expanded.size)
+        for ((value, gender) in expanded) {
+            val norm = normalize(value)
+            if (norm.isEmpty()) continue
+            val existing = variants[norm]
+            variants[norm] = if (existing == null || existing == gender) {
+                existing ?: gender
+            } else {
+                GENDER_MIXED
+            }
+        }
+        return variants.map { (norm, gender) -> GenderVariant(norm, gender) }
+    }
+
+    private fun expandGender(
+        text: String,
+        gender: String,
+        controls: Int,
+        out: MutableList<Pair<String, String>>
+    ) {
+        val match = genderControl.find(text)
+        if (match == null) {
+            out.add(text to gender)
+            return
+        }
+        if (controls >= MAX_GENDER_CONTROLS || out.size >= MAX_GENDER_VARIANTS) return
+        val prefix = text.substring(0, match.range.first)
+        val suffix = text.substring(match.range.last + 1)
+        expandGender(
+            prefix + match.groupValues[1] + suffix,
+            combineGender(gender, GENDER_MALE),
+            controls + 1,
+            out
+        )
+        if (out.size >= MAX_GENDER_VARIANTS) return
+        expandGender(
+            prefix + match.groupValues[2] + suffix,
+            combineGender(gender, GENDER_FEMALE),
+            controls + 1,
+            out
+        )
+    }
+
+    private fun combineGender(current: String, branch: String): String = when {
+        current.isEmpty() -> branch
+        current == branch -> current
+        else -> GENDER_MIXED
+    }
 
     /** SHA-1 of [normalize], or an empty string when nothing visible remains. */
     fun hash(text: String): String {

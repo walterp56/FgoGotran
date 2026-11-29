@@ -57,6 +57,12 @@ const LOCALES = {
 const SCHEMA_VERSION = 1;
 const BUILDER = 'story_builder/build-story-db.mjs v1';
 const NORMALIZATION = 'fgogotran-ocr-v2';
+const GENDER_CONTROL = /\[&([^:\]]+):([^\]]+)\]/;
+const GENDER_MALE = 'male';
+const GENDER_FEMALE = 'female';
+const GENDER_MIXED = 'mixed';
+const MAX_GENDER_CONTROLS = 4;
+const MAX_GENDER_VARIANTS = 16;
 
 const usage = 'Usage: node story_builder/build-story-db.mjs <chapter-id> [work-dir] [--check] [--pretty]';
 
@@ -83,6 +89,43 @@ function normalizeJp(text) {
     .normalize('NFKC')
     .replace(spaces, '')
     .replace(punctuation, '');
+}
+
+/**
+ * Every rendering a `[&male:female]` row can have, normalized with the same
+ * contract as `jp_norm`. The app indexes all sides because OCR sees the rendered
+ * text, not the control markup. Rows without a control return an empty list.
+ */
+function genderVariants(text) {
+  const value = stripDialogueMarker(text);
+  if (!value.includes('[&')) return [];
+  const expanded = [];
+  const combine = (current, branch) => {
+    if (!current) return branch;
+    return current === branch ? current : GENDER_MIXED;
+  };
+  const walk = (current, gender, controls) => {
+    const match = GENDER_CONTROL.exec(current);
+    if (!match) {
+      expanded.push({ text: current, gender });
+      return;
+    }
+    if (controls >= MAX_GENDER_CONTROLS || expanded.length >= MAX_GENDER_VARIANTS) return;
+    const prefix = current.slice(0, match.index);
+    const suffix = current.slice(match.index + match[0].length);
+    walk(prefix + match[1] + suffix, combine(gender, GENDER_MALE), controls + 1);
+    if (expanded.length >= MAX_GENDER_VARIANTS) return;
+    walk(prefix + match[2] + suffix, combine(gender, GENDER_FEMALE), controls + 1);
+  };
+  walk(value, '', 0);
+  const variants = new Map();
+  for (const item of expanded) {
+    const norm = normalizeJp(item.text);
+    if (!norm) continue;
+    const existing = variants.get(norm);
+    variants.set(norm, existing && existing !== item.gender ? GENDER_MIXED : item.gender);
+  }
+  return [...variants].map(([norm, gender]) => ({ norm, gender, hash: sha1(norm) }));
 }
 
 function coverageOf(rows) {
@@ -137,6 +180,9 @@ function validate(rows, inventoryEntries, catalogRow, problems) {
     ids.add(inventory.entry_id);
     const jpName = (row[JP_NAME] ?? '').trim();
     if (type === 'choice' && jpName) problems.push('row ' + (index + 1) + ': choice with a name');
+    if (genderCount(row[JP_DIALOG]) > MAX_GENDER_CONTROLS) {
+      problems.push('row ' + (index + 1) + ': more than ' + MAX_GENDER_CONTROLS + ' gender controls');
+    }
     for (const [locale, config] of Object.entries(LOCALES)) {
       const name = (row[config.name] ?? '').trim();
       const dialog = (row[config.dialog] ?? '').trim();
@@ -207,6 +253,7 @@ async function main(argv) {
   const scripts = new Map();
   const openings = [];
   const prepared = [];
+  const preparedVariants = [];
   const hashCounts = new Map();
   const sizeCounts = { large: 0, small: 0, xlarge: 0 };
   let emptyKeys = 0;
@@ -255,12 +302,23 @@ async function main(argv) {
       row[EN_NAME] ?? '',
       row[EN_DIALOG] ?? '',
     ]);
+    if (jpDialog.includes('[&')) {
+      const variants = genderVariants(jpDialog);
+      if (variants.length === 0) {
+        throw new Error('row ' + (index + 1) + ': cannot expand gender controls');
+      }
+      for (let variant = 0; variant < variants.length; variant++) {
+        const item = variants[variant];
+        preparedVariants.push([seq, variant, item.gender, item.norm, item.hash]);
+      }
+    }
   }
 
 const meta = {
   schema: String(SCHEMA_VERSION),
   builder: BUILDER,
   normalization: NORMALIZATION,
+  variant_schema: '1',
   chapter_id: chapterId,
   story_library_id: inventory.story_library_id,
   atlas_event_id: String(inventory.atlas_event_id ?? ''),
@@ -276,6 +334,7 @@ const meta = {
   script_count: String(scripts.size),
   dialogue_count: String(dataRows.filter((row) => row[TYPE] === 'dialogue').length),
   choice_count: String(dataRows.filter((row) => row[TYPE] === 'choice').length),
+  variant_count: String(preparedVariants.length),
   coverage_cn: String(coverage.cn.dialogRatio),
   coverage_tw: String(coverage.tw.dialogRatio),
   coverage_en: String(coverage.en.dialogRatio),
@@ -325,6 +384,14 @@ const meta = {
         en_dialog TEXT NOT NULL
       );
       CREATE TABLE script_openings(script_id TEXT NOT NULL, seq INTEGER NOT NULL, jp_norm TEXT NOT NULL);
+      CREATE TABLE entry_variants(
+        seq INTEGER NOT NULL,
+        variant INTEGER NOT NULL,
+        gender TEXT NOT NULL,
+        jp_norm TEXT NOT NULL,
+        jp_hash TEXT NOT NULL,
+        PRIMARY KEY(seq, variant)
+      );
     `);
     db.exec('BEGIN');
     const insertMeta = db.prepare('INSERT INTO meta(key, value) VALUES (?, ?)');
@@ -336,6 +403,8 @@ const meta = {
        cn_name, cn_dialog, tw_name, tw_dialog, en_name, en_dialog)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     const insertOpening = db.prepare('INSERT INTO script_openings(script_id, seq, jp_norm) VALUES (?,?,?)');
+    const insertVariant = db.prepare(
+      'INSERT INTO entry_variants(seq, variant, gender, jp_norm, jp_hash) VALUES (?,?,?,?,?)');
 
     for (const [key, value] of Object.entries(meta)) insertMeta.run(key, value);
     for (const script of scripts.values()) {
@@ -344,12 +413,14 @@ const meta = {
     }
     for (const row of prepared) insertEntry.run(...row);
     for (const opening of openings) insertOpening.run(...opening);
+    for (const variant of preparedVariants) insertVariant.run(...variant);
     db.exec('COMMIT');
     db.exec("CREATE INDEX entries_hash ON entries(jp_hash) WHERE jp_hash <> '';");
     db.exec('CREATE INDEX entries_norm ON entries(jp_norm);');
     db.exec('CREATE INDEX entries_script_position ON entries(script_id, position);');
     db.exec('CREATE INDEX entries_type ON entries(type);');
     db.exec('CREATE INDEX script_openings_norm ON script_openings(jp_norm);');
+    db.exec('CREATE INDEX entry_variants_hash ON entry_variants(jp_hash);');
     db.exec('VACUUM;');
   } finally {
     db.close();
@@ -371,6 +442,7 @@ const meta = {
     db: check ? null : dbPath,
     dbBytes: size,
     entries: prepared.length,
+    variants: preparedVariants.length,
     scripts: scripts.size,
     duplicateHashes: [...hashCounts.entries()].filter(([hash, count]) => hash && count > 1).length,
     emptyKeys,

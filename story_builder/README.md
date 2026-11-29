@@ -285,15 +285,25 @@ entries(entry_id, seq, script_id, scene_id, position, type,
         jp_name, jp_dialog, jp_norm, jp_hash,
         cn_name, cn_dialog, tw_name, tw_dialog, en_name, en_dialog)
 script_openings(script_id, seq, jp_norm)     -- wrong-chapter detection
+entry_variants(seq, variant, gender, jp_norm, jp_hash)
+                                              -- every `[&male:female]` rendering
 ```
 
 `seq` is the canonical story order, so the app can follow the flow entry by
 entry; `jp_norm`/`jp_hash` use the same normalization contract as the app
-(`fgogotran-ocr-v2`: male gender side, `%N` name token, ruby readings dropped,
+(`fgogotran-ocr-v2`: masculine gender side, `%N` name token, ruby readings dropped,
 NFKC, no spaces, punctuation, or bar characters `― — ─ ━`), so an exact lookup
 is one hash comparison, with scene/position as the fallback and
 `script_openings` for “this is not the selected chapter”. The app never falls
 back to the API while a chapter pack is applied; that switch is app-side.
+
+`entry_variants` is optional and keeps `PRAGMA user_version = 1`: old apps ignore
+the extra table, while a new app uses it for the rendered side of a gender
+control. The builder emits every normalized side of every `[&male:female]` row
+(`gender` is `male`, `female`, or `mixed` for several controls); identical sides
+collapse to one row. A pack without the table still works: the app expands
+`jp_dialog` itself. The table is additive because OCR sees the rendered text, not
+the `[&]` markup, and the stored `jp_norm` can only describe one side.
 
 The app also folds the dash-width family (`～`, `〜`, `~`), the horizontal-bar
 family (`—`, `―`, `ー`, `-` — an ASCII or typographic hyphen is the same stroke
@@ -342,7 +352,11 @@ carries its own cache policy (`ocr-glossary-v2`).
 - Index `(type, normalized_jp)` for exact lookup in the active pack. Use a
   shared, versioned normalization contract in the builder and app. Normalize
   known OCR formatting differences and preserve meaning-bearing punctuation.
-  Match player-name and gender variants explicitly.
+  A `[&male:female]` line has two renderings while OCR sees only one: index both
+  sides (the builder's `entry_variants` table, or the app expanding `jp_dialog`
+  for an older pack) across the exact, `%N` slot, approximate, scene-window, and
+  opening indexes. Never lower the choice threshold to absorb a gender variant:
+  the one-glyph difference can score close to an unrelated short choice.
 - A stored `[%1]`/`[%N]` slot survives normalization as a `%N` token, but the
   screen shows the filled name, so both the exact hash and the Dice score miss
   (`カルデア学院からきた[%1]でーす` scored 0.73 against the 0.78 choice

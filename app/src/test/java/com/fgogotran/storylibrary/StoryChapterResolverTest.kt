@@ -34,6 +34,7 @@ class StoryChapterResolverTest {
     private lateinit var repository: StoryChapterRepository
     private lateinit var resolver: StoryChapterResolver
     private var previousLanguage = ""
+    private var previousGender = ""
 
     @Before
     fun setUp() = runBlocking {
@@ -44,11 +45,13 @@ class StoryChapterResolverTest {
         ) { _, method, _ ->
             when (method.name) {
                 "getAllCharacterNames", "getAllTerms" -> emptyList<Any>()
+                "deleteCharacterName", "upsertCharacterName" -> Unit
                 else -> error("Unexpected DAO call ${method.name}")
             }
         } as LocalGlossaryDao
         settings = SettingsRepository(app, local)
         previousLanguage = settings.targetLanguage.first()
+        previousGender = settings.playerGender.first()
         storage = StoryChapterStorage(app)
         val installed = storage.chapterFile(CHAPTER)
         buildDatabase(installed)
@@ -67,6 +70,7 @@ class StoryChapterResolverTest {
         settings.clearStoryChapter()
         settings.setStoryChapterDbEnabled(false)
         settings.setTargetLanguage(previousLanguage)
+        settings.setPlayerProfile(settings.playerName.first(), previousGender)
         if (!::storage.isInitialized) return@runBlocking
         // The repository keeps the SQLite handle; Windows refuses to delete an open file.
         if (::repository.isInitialized) repository.invalidateActiveDatabase()
@@ -136,6 +140,20 @@ class StoryChapterResolverTest {
         )!!
         assertEquals("因為……、", scene.dialogue?.translatedText)
         assertEquals("可是……！", scene.choices.single().translatedText)
+    }
+
+    @Test
+    fun `a female rendered choice frame resolves both plates`() = runBlocking {
+        settings.setPlayerProfile(settings.playerName.first(), "female")
+        val scene = resolver.translateScene(
+            SceneTranslateInput(
+                name = null,
+                dialogue = null,
+                choices = listOf("操られているんですか!?", "なにしてんの、社長")
+            )
+        )!!
+        assertEquals("是被操縱了嗎！？", scene.choices[0].translatedText)
+        assertEquals("你在說什麼啊，社長", scene.choices[1].translatedText)
     }
 
     /**
@@ -551,7 +569,7 @@ class StoryChapterResolverTest {
             meta(raw, "chapter_id", CHAPTER)
             meta(raw, "content_version", "test")
             meta(raw, "status", "finished")
-            meta(raw, "entry_count", "18")
+            meta(raw, "entry_count", "20")
             insert(raw, 1, "スラノッブ", "スラニョっ！？", "史萊姆阿信", "史萊諾！？")
             insert(raw, 2, "オルガマリー", "そうですね。", "奧爾嘉瑪麗", "說得也是。")
             // Both normalize to `だって`, so only the frame kind can separate them.
@@ -589,6 +607,16 @@ class StoryChapterResolverTest {
             insert(
                 raw, 18, "久坂玄瑞", "⟬XL⟭させるかああああっ！！！",
                 "久坂玄瑞", "給我住手啊啊啊啊！！！", script = "s8"
+            )
+            // Gender control: OCR sees the rendered female side, while the pack's
+            // stored key is the masculine side.
+            insert(
+                raw, 19, "", "操られているんですか！？", "", "是被操縱了嗎！？",
+                type = "choice", script = "s9"
+            )
+            insert(
+                raw, 20, "", "なにしてん[&だ:の]、社長", "", "你在說什麼啊，社長",
+                type = "choice", script = "s9"
             )
             for ((script, jp, seq) in listOf(
                 Triple("s1", "スラニョっ！？", 1),

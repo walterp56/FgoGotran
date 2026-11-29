@@ -1,5 +1,6 @@
 package com.fgogotran.storylibrary
 
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 
@@ -7,16 +8,19 @@ import java.io.File
  * Read-only reader for a downloaded Story Library chapter database.
  *
  * Schema (`PRAGMA user_version = 1`) is produced by
- * `story_builder/build-story-db.mjs`: `meta`, `scripts`, `entries`, and
- * `script_openings`, with indexes on `jp_hash`, `jp_norm`, `(script_id, position)`.
+ * `story_builder/build-story-db.mjs`: `meta`, `scripts`, `entries`,
+ * `script_openings`, and the optional `entry_variants` table, with indexes on
+ * `jp_hash`, `jp_norm`, `(script_id, position)`, and the variant hash.
  *
  * Matching order mirrors the published contract: exact normalized hash first, then
  * the stored story flow (`script_id` + `position`), with speaker and sequence used
  * to disambiguate repeated lines. A line with a `[%1]` player-name slot cannot hash
  * to its rendered capture, so it is also matched on the slot-free template; see
- * [slotRows]. `script_openings` supports the wrong-chapter warning. The approximate
- * index is built on the first miss and folds OCR-only damage; see
- * [StoryFuzzyMatcher].
+ * [slotRows]. `[&male:female]` rows have two legal renderings; the masculine side
+ * is the stored `jp_norm`/`jp_hash`, and the variant index adds the other side to
+ * the exact, slot, fuzzy, window, and opening indexes. `script_openings` supports
+ * the wrong-chapter warning. The approximate index is built on the first miss and
+ * folds OCR-only damage; see [StoryFuzzyMatcher].
  */
 internal class StoryChapterDatabase private constructor(
     private val db: SQLiteDatabase,
@@ -33,6 +37,13 @@ internal class StoryChapterDatabase private constructor(
 
     /** Rows whose line carries a `[%1]` slot; see [StoryOcrNormalizer.slotKey]. */
     private val slotIndex: SlotIndex by lazy { buildSlotIndex() }
+
+    /**
+     * Non-base renderings of `[&male:female]` rows, keyed the same way as the exact
+     * and approximate indexes. Built on the first miss that needs it; a pack whose
+     * rows carry no gender control builds an empty index once and never pays again.
+     */
+    private val variantIndex: VariantIndex by lazy { buildVariantIndex() }
 
     /**
      * First line of every script, keyed like the fuzzy index.
@@ -57,6 +68,44 @@ internal class StoryChapterDatabase private constructor(
         val dialogue: List<StoryFuzzyMatcher.Entry>,
         val choices: List<StoryFuzzyMatcher.Entry>
     )
+
+    /**
+     * One non-base rendering of a gender-controlled row. [row] always carries the
+     * pack's stored (masculine) hash and translations; [gender] is the side this
+     * variant represents, or [StoryOcrNormalizer.GENDER_MIXED].
+     */
+    private data class Variant(
+        val row: Row,
+        val gender: String,
+        val hash: String,
+        val norm: String
+    )
+
+    private class VariantIndex(
+        val byHash: Map<String, List<Variant>>,
+        val fuzzyDialogue: List<StoryFuzzyMatcher.Entry>,
+        val fuzzyChoices: List<StoryFuzzyMatcher.Entry>,
+        val slotDialogue: List<StoryFuzzyMatcher.Entry>,
+        val slotChoices: List<StoryFuzzyMatcher.Entry>,
+        val openings: List<Opening>,
+        val openingHashes: List<String>
+    ) {
+        val isEmpty: Boolean
+            get() = byHash.isEmpty() && fuzzyDialogue.isEmpty() && fuzzyChoices.isEmpty() &&
+                slotDialogue.isEmpty() && slotChoices.isEmpty() && openings.isEmpty()
+
+        companion object {
+            val EMPTY = VariantIndex(
+                byHash = emptyMap(),
+                fuzzyDialogue = emptyList(),
+                fuzzyChoices = emptyList(),
+                slotDialogue = emptyList(),
+                slotChoices = emptyList(),
+                openings = emptyList(),
+                openingHashes = emptyList()
+            )
+        }
+    }
 
     /** One `script_openings` row: the script's first line, already folded for matching. */
     data class Opening(val scriptId: String, val seq: Int, val key: String)
@@ -108,18 +157,50 @@ internal class StoryChapterDatabase private constructor(
      */
     fun dialogueRowsForHash(hash: String): List<Row> {
         if (hash.isEmpty()) return emptyList()
-        return query(
+        val rows = query(
             "WHERE jp_hash = ? AND type <> 'choice' ORDER BY seq LIMIT $MAX_CANDIDATES",
             arrayOf(hash)
         )
+        if (rows.isNotEmpty()) return rows
+        return variantRowsForHash(hash, choice = false)
     }
 
     fun choiceRowsForHash(hash: String): List<Row> {
         if (hash.isEmpty()) return emptyList()
-        return query(
+        val rows = query(
             "WHERE jp_hash = ? AND type = 'choice' ORDER BY seq LIMIT $MAX_CANDIDATES",
             arrayOf(hash)
         )
+        if (rows.isNotEmpty()) return rows
+        return variantRowsForHash(hash, choice = true)
+    }
+
+    /**
+     * Exact lookup for the rendered side of a `[&male:female]` row. The stored
+     * `jp_hash` only describes the masculine side, so a female capture reaches the
+     * same row through this index.
+     */
+    private fun variantRowsForHash(hash: String, choice: Boolean): List<Row> {
+        val variants = variantIndex.byHash[hash] ?: return emptyList()
+        val rows = ArrayList<Row>(variants.size)
+        val seen = HashSet<Int>(variants.size)
+        for (variant in variants) {
+            val row = variant.row
+            if (row.isChoice != choice) continue
+            if (!seen.add(row.seq)) continue
+            rows.add(row)
+            if (rows.size >= MAX_CANDIDATES) break
+        }
+        return rows
+    }
+
+    /**
+     * Gender side that produced an exact variant [hash] for [seq], or null when the
+     * row has no gender control or the hash came from a fuzzy match.
+     */
+    fun variantGender(seq: Int, hash: String): String? {
+        if (hash.isEmpty()) return null
+        return variantIndex.byHash[hash]?.firstOrNull { it.row.seq == seq }?.gender
     }
 
     /**
@@ -327,27 +408,61 @@ internal class StoryChapterDatabase private constructor(
     fun windowEntries(scriptId: String, position: Int, limit: Int): List<StoryFuzzyMatcher.Entry> {
         val entries = ArrayList<StoryFuzzyMatcher.Entry>(limit)
         db.rawQuery(
-            "SELECT seq, script_id, jp_name, jp_norm, cn_dialog, tw_dialog, en_dialog FROM entries " +
-                "WHERE script_id = ? AND position > ? AND type <> 'choice' AND jp_norm <> '' " +
+            "SELECT seq, script_id, jp_name, jp_norm, jp_dialog, cn_dialog, tw_dialog, en_dialog " +
+                "FROM entries WHERE script_id = ? AND position > ? AND type <> 'choice' " +
+                "AND (jp_norm <> '' OR instr(jp_dialog, '[&') > 0) " +
                 "ORDER BY position LIMIT ?",
             arrayOf(scriptId, position.toString(), limit.toString())
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                entries.add(
-                    StoryFuzzyMatcher.Entry(
-                        id = cursor.getInt(0),
-                        key = StoryOcrNormalizer.foldKey(cursor.getString(3) ?: ""),
-                        speakerKey = StoryOcrNormalizer.nameKey(cursor.getString(2) ?: ""),
-                        scriptId = cursor.getString(1) ?: "",
-                        seq = cursor.getInt(0),
-                        cn = cursor.getString(4) ?: "",
-                        tw = cursor.getString(5) ?: "",
-                        en = cursor.getString(6) ?: ""
-                    )
-                )
+                val seq = cursor.getInt(0)
+                val script = cursor.getString(1) ?: ""
+                val speaker = cursor.getString(2) ?: ""
+                val norm = cursor.getString(3) ?: ""
+                val dialog = cursor.getString(4) ?: ""
+                val cn = cursor.getString(5) ?: ""
+                val tw = cursor.getString(6) ?: ""
+                val en = cursor.getString(7) ?: ""
+                val variants = if (dialog.contains("[&")) {
+                    StoryOcrNormalizer.genderVariants(dialog)
+                } else {
+                    emptyList()
+                }
+                if (variants.isEmpty()) {
+                    addWindowEntry(entries, seq, script, speaker, norm, cn, tw, en)
+                } else {
+                    for (variant in variants) {
+                        addWindowEntry(entries, seq, script, speaker, variant.norm, cn, tw, en)
+                    }
+                }
             }
         }
         return entries
+    }
+
+    private fun addWindowEntry(
+        entries: MutableList<StoryFuzzyMatcher.Entry>,
+        seq: Int,
+        scriptId: String,
+        speaker: String,
+        norm: String,
+        cn: String,
+        tw: String,
+        en: String
+    ) {
+        if (norm.isEmpty()) return
+        entries.add(
+            StoryFuzzyMatcher.Entry(
+                id = seq,
+                key = StoryOcrNormalizer.foldKey(norm),
+                speakerKey = StoryOcrNormalizer.nameKey(speaker),
+                scriptId = scriptId,
+                seq = seq,
+                cn = cn,
+                tw = tw,
+                en = en
+            )
+        )
     }
 
     private fun buildSlotIndex(): SlotIndex {
@@ -373,6 +488,10 @@ internal class StoryChapterDatabase private constructor(
                 )
                 if (cursor.getString(7) == "choice") choices.add(entry) else dialogue.add(entry)
             }
+        }
+        if (!variantIndex.isEmpty) {
+            dialogue.addAll(variantIndex.slotDialogue)
+            choices.addAll(variantIndex.slotChoices)
         }
         return SlotIndex(dialogue, choices)
     }
@@ -400,8 +519,154 @@ internal class StoryChapterDatabase private constructor(
                 if (cursor.getString(7) == "choice") choices.add(entry) else dialogue.add(entry)
             }
         }
+        if (!variantIndex.isEmpty) {
+            dialogue.addAll(variantIndex.fuzzyDialogue)
+            choices.addAll(variantIndex.fuzzyChoices)
+        }
         return FuzzyIndex(dialogue, choices)
     }
+
+    private fun buildVariantIndex(): VariantIndex {
+        val genderRows = count("SELECT COUNT(*) FROM entries WHERE instr(jp_dialog, '[&') > 0")
+        if (genderRows == 0) return VariantIndex.EMPTY
+
+        // A new pack may ship the variants the builder already computed. Older packs
+        // carry only the masculine side in `jp_norm`/`jp_hash`, so the app expands
+        // `jp_dialog` itself. A partial or malformed table falls back to that path.
+        val hasTable = tableExists(db, "entry_variants")
+        val tableRows = if (hasTable) {
+            count("SELECT COUNT(DISTINCT seq) FROM entry_variants")
+        } else {
+            0
+        }
+        val useTable = hasTable && tableRows == genderRows
+
+        val openingSeqs = HashSet<Int>()
+        if (tableExists(db, "script_openings")) {
+            db.rawQuery("SELECT seq FROM script_openings", null).use { cursor ->
+                while (cursor.moveToNext()) openingSeqs.add(cursor.getInt(0))
+            }
+        }
+
+        val byHash = HashMap<String, MutableList<Variant>>(genderRows * 2)
+        val fuzzyDialogue = ArrayList<StoryFuzzyMatcher.Entry>(genderRows * 2)
+        val fuzzyChoices = ArrayList<StoryFuzzyMatcher.Entry>(4)
+        val slotDialogue = ArrayList<StoryFuzzyMatcher.Entry>(4)
+        val slotChoices = ArrayList<StoryFuzzyMatcher.Entry>(2)
+        val openings = ArrayList<Opening>(4)
+        val openingHashes = ArrayList<String>(4)
+
+        fun addVariant(row: Row, baseNorm: String, gender: String, norm: String, hash: String) {
+            if (norm.isEmpty()) return
+            if (hash.isNotEmpty()) {
+                byHash.getOrPut(hash) { ArrayList(1) }.add(Variant(row, gender, hash, norm))
+            }
+            // The base index already holds the stored masculine rendering; variants
+            // only add the other sides (and any side whose base key was empty).
+            if (norm == baseNorm) return
+            val folded = StoryOcrNormalizer.foldKey(norm)
+            if (folded.isNotEmpty()) {
+                val entry = fuzzyEntry(row, folded)
+                if (row.isChoice) fuzzyChoices.add(entry) else fuzzyDialogue.add(entry)
+            }
+            if (norm.contains('%')) {
+                val template = StoryOcrNormalizer.slotTemplateKey(norm)
+                if (template.isNotEmpty()) {
+                    val entry = fuzzyEntry(row, template)
+                    if (row.isChoice) slotChoices.add(entry) else slotDialogue.add(entry)
+                }
+            }
+            if (row.seq in openingSeqs && folded.isNotEmpty()) {
+                openings.add(Opening(scriptId = row.scriptId, seq = row.seq, key = folded))
+                if (hash.isNotEmpty()) openingHashes.add(hash)
+            }
+        }
+
+        if (useTable) {
+            db.rawQuery(
+                "SELECT e.seq, e.script_id, e.position, e.type, e.jp_name, e.jp_hash, e.jp_dialog, " +
+                    "e.choice_group, e.cn_name, e.cn_dialog, e.tw_name, e.tw_dialog, e.en_name, " +
+                    "e.en_dialog, e.jp_norm, v.gender, v.jp_norm, v.jp_hash " +
+                    "FROM entry_variants v JOIN entries e ON e.seq = v.seq " +
+                    "ORDER BY e.seq, v.variant",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val row = readRow(cursor)
+                    addVariant(
+                        row = row,
+                        baseNorm = cursor.getString(14) ?: "",
+                        gender = cursor.getString(15) ?: "",
+                        norm = cursor.getString(16) ?: "",
+                        hash = cursor.getString(17) ?: ""
+                    )
+                }
+            }
+        } else {
+            db.rawQuery(
+                "SELECT seq, script_id, position, type, jp_name, jp_hash, jp_dialog, choice_group, " +
+                    "cn_name, cn_dialog, tw_name, tw_dialog, en_name, en_dialog, jp_norm " +
+                    "FROM entries WHERE instr(jp_dialog, '[&') > 0 ORDER BY seq",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val row = readRow(cursor)
+                    val baseNorm = cursor.getString(14) ?: ""
+                    for (variant in StoryOcrNormalizer.genderVariants(row.jpDialog)) {
+                        addVariant(
+                            row = row,
+                            baseNorm = baseNorm,
+                            gender = variant.gender,
+                            norm = variant.norm,
+                            hash = StoryOcrNormalizer.sha1(variant.norm)
+                        )
+                    }
+                }
+            }
+        }
+
+        return VariantIndex(
+            byHash = byHash,
+            fuzzyDialogue = fuzzyDialogue,
+            fuzzyChoices = fuzzyChoices,
+            slotDialogue = slotDialogue,
+            slotChoices = slotChoices,
+            openings = openings,
+            openingHashes = openingHashes
+        )
+    }
+
+    private fun fuzzyEntry(row: Row, key: String): StoryFuzzyMatcher.Entry =
+        StoryFuzzyMatcher.Entry(
+            id = row.seq,
+            key = key,
+            speakerKey = StoryOcrNormalizer.nameKey(row.jpName),
+            scriptId = row.scriptId,
+            seq = row.seq,
+            cn = row.cnDialog,
+            tw = row.twDialog,
+            en = row.enDialog
+        )
+
+    private fun count(sql: String): Int =
+        db.rawQuery(sql, null).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+
+    private fun readRow(cursor: Cursor): Row = Row(
+        seq = cursor.getInt(0),
+        scriptId = cursor.getString(1) ?: "",
+        position = cursor.getInt(2),
+        type = cursor.getString(3) ?: "",
+        jpName = cursor.getString(4) ?: "",
+        jpHash = cursor.getString(5) ?: "",
+        jpDialog = cursor.getString(6) ?: "",
+        choiceGroup = cursor.getString(7),
+        cnName = cursor.getString(8) ?: "",
+        cnDialog = cursor.getString(9) ?: "",
+        twName = cursor.getString(10) ?: "",
+        twDialog = cursor.getString(11) ?: "",
+        enName = cursor.getString(12) ?: "",
+        enDialog = cursor.getString(13) ?: ""
+    )
 
     private fun buildOpenings(): List<Opening> {
         // Older packs predate the table; a missing one disables the opening lookup instead
@@ -428,6 +693,7 @@ internal class StoryChapterDatabase private constructor(
                 )
             }
         }
+        if (!variantIndex.isEmpty) result.addAll(variantIndex.openings)
         return result
     }
 
@@ -463,8 +729,9 @@ internal class StoryChapterDatabase private constructor(
     fun hasAnyRow(hash: String): Boolean {
         if (hash.isEmpty()) return false
         db.rawQuery("SELECT 1 FROM entries WHERE jp_hash = ? LIMIT 1", arrayOf(hash)).use { cursor ->
-            return cursor.moveToNext()
+            if (cursor.moveToNext()) return true
         }
+        return variantIndex.byHash.containsKey(hash)
     }
 
     fun openingHashes(): List<String> {
@@ -475,6 +742,7 @@ internal class StoryChapterDatabase private constructor(
                 if (normalized.isNotEmpty()) result.add(StoryOcrNormalizer.sha1(normalized))
             }
         }
+        if (!variantIndex.isEmpty) result.addAll(variantIndex.openingHashes)
         return result
     }
 
@@ -488,24 +756,7 @@ internal class StoryChapterDatabase private constructor(
         val rows = ArrayList<Row>()
         db.rawQuery(sql, args).use { cursor ->
             while (cursor.moveToNext()) {
-                rows.add(
-                    Row(
-                        seq = cursor.getInt(0),
-                        scriptId = cursor.getString(1) ?: "",
-                        position = cursor.getInt(2),
-                        type = cursor.getString(3) ?: "",
-                        jpName = cursor.getString(4) ?: "",
-                        jpHash = cursor.getString(5) ?: "",
-                        jpDialog = cursor.getString(6) ?: "",
-                        choiceGroup = cursor.getString(7),
-                        cnName = cursor.getString(8) ?: "",
-                        cnDialog = cursor.getString(9) ?: "",
-                        twName = cursor.getString(10) ?: "",
-                        twDialog = cursor.getString(11) ?: "",
-                        enName = cursor.getString(12) ?: "",
-                        enDialog = cursor.getString(13) ?: ""
-                    )
-                )
+                rows.add(readRow(cursor))
             }
         }
         return rows

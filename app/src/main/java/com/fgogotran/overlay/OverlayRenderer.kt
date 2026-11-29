@@ -123,6 +123,19 @@ class OverlayRenderer @Inject constructor(
         private const val CHOICE_TEXT_SIZE_EN = 61f
         private const val CHOICE_TEXT_MIN_SIZE = 29f
         private const val WIDE_RENDER_SPACE = "\u3000"
+
+        /**
+         * Translation size in bilingual dialogue follows the pack's `[f small]` /
+         * `[f large]` / `[f x-large]` marker. The Japanese original stays at its
+         * fixed blue-text size in [bilingualOriginalPreferredSize].
+         */
+        internal fun bilingualTranslationPreferredSize(dialogueSize: DialogueSize, scale: Float): Float =
+            BILINGUAL_TRANSLATION_TEXT_SIZE * dialogueSize.scale * scale
+
+        /** Japanese original size in bilingual dialogue; deliberately independent of the pack marker. */
+        internal fun bilingualOriginalPreferredSize(scale: Float): Float =
+            BilingualOriginalText.PREFERRED_TEXT_SIZE * scale
+
         private val WIDE_RENDER_CONNECTORS = listOf(
             "\u4EE5\u53CA", "\u8FD8\u6709", "\u6216\u8005", "\u4F46\u662F",
             "\u56E0\u6B64", "\u6240\u4EE5", "\u4E0D\u8FC7", "\u7136\u540E",
@@ -462,7 +475,8 @@ class OverlayRenderer @Inject constructor(
         val area = DialogueRenderGeometry.textArea(panel.toDialogueRect(), scale).toRectF()
         // A chapter-pack line can be the game's `[f large]` / `[f small]` line:
         // the preferred size moves, and ruby (0.40x of the body) follows it. The
-        // bilingual layout and every other region keep their fixed sizes.
+        // bilingual translation follows the same marker while its blue Japanese
+        // original keeps its fixed size; every other region keeps its own size.
         val preferred = dialogueTextSize(instruction) * instruction.dialogueSize.scale * scale
         paint.textSize = preferred
         val candidates = instruction.dialogueRenderCandidates(paint, area.width()).all
@@ -1273,10 +1287,10 @@ class OverlayRenderer @Inject constructor(
         textArea: RectF,
         panelBox: RectF
     ): BilingualLinePairFit? {
-        val preferred = BILINGUAL_TRANSLATION_TEXT_SIZE * scale
+        val preferred = bilingualTranslationPreferredSize(instruction.dialogueSize, scale)
         paint.textSize = preferred
         val translations = distinctDialogueCandidates(instruction.dialogueRenderCandidates(paint, textArea.width()).all)
-        paint.textSize = BilingualOriginalText.PREFERRED_TEXT_SIZE * scale
+        paint.textSize = bilingualOriginalPreferredSize(scale)
         val originals = distinctOriginalCandidates(instruction.originalRenderCandidates(paint, textArea.width()).all)
         val fit = ProportionalDialogueFit.largest(preferred, viewportScale = scale) { sizes ->
             fitBilingualLinePairsAtSizeOrNull(translations, originals, paint, sizes, textArea, panelBox,

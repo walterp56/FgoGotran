@@ -102,6 +102,7 @@ class StoryChapterResolver @Inject constructor(
         if (row == null) {
             return LineResult.Miss(chapterMismatch = registerMiss())
         }
+        logGenderVariantMismatch(database, row, text, gender)
         resetMisses()
         remember(row)
         return LineResult.Hit(render(row.dialog(locale), playerName, gender))
@@ -144,6 +145,9 @@ class StoryChapterResolver @Inject constructor(
         val dialogueRow = input.dialogue?.let {
             matchDialogueRow(database, it, input.name.orEmpty(), storyLocale, playerName)
         }
+        if (dialogueRow != null && !input.dialogue.isNullOrBlank()) {
+            logGenderVariantMismatch(database, dialogueRow, input.dialogue, gender)
+        }
 
         // The frame carries both plates and the matched row carries both answers, so a
         // line that resolved decides its speaker. A short plate is the weaker evidence:
@@ -177,6 +181,12 @@ class StoryChapterResolver @Inject constructor(
         // a pack miss never repaints the Japanese button.
         val choiceRows = input.choices.map { choice ->
             if (choice.isBlank()) null else matchChoice(database, choice, dialogueRow, storyLocale, playerName)
+        }
+        input.choices.forEachIndexed { index, choice ->
+            val row = choiceRows[index]
+            if (row != null && choice.isNotBlank()) {
+                logGenderVariantMismatch(database, row, choice, gender)
+            }
         }
         val everyChoiceResolved = input.choices.indices.none { index ->
             input.choices[index].isNotBlank() && choiceRows[index] == null
@@ -221,6 +231,28 @@ class StoryChapterResolver @Inject constructor(
             LineKind.DIALOGUE ->
                 matchDialogueRow(database, text, speaker, storyLocale, playerName) != null
         }
+    }
+
+    /**
+     * The pack stores one side of `[&male:female]`; the game paints the side that
+     * matches the game profile, which may differ from the app setting. Matching is
+     * intentionally independent of the setting, so leave a diagnostic instead of
+     * silently rendering the other branch.
+     */
+    private fun logGenderVariantMismatch(
+        database: StoryChapterDatabase,
+        row: StoryChapterDatabase.Row,
+        capture: String,
+        configuredGender: String
+    ) {
+        if (!row.jpDialog.contains("[&")) return
+        val matched = database.variantGender(row.seq, StoryOcrNormalizer.hash(capture)) ?: return
+        if (matched == StoryOcrNormalizer.GENDER_MIXED || matched == configuredGender) return
+        FgoLogger.debug(
+            tag,
+            "Story pack gender variant differs from settings: seq=${row.seq} " +
+                "matched=$matched configured=$configuredGender"
+        )
     }
 
     private suspend fun matchDialogueRow(

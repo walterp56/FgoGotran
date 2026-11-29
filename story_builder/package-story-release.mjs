@@ -217,6 +217,22 @@ async function checkRelease(catalog, out, flags) {
       if (Number(meta.entry_count) !== chapter.entryCount) {
         problems.push(row.chapterId + ': entryCount differs from DB meta');
       }
+      // New packs describe the rendered side of `[&male:female]` rows. The table is
+      // optional for older packs, but when the pack claims variants they must exist.
+      const variantCount = Number(meta.variant_count ?? 0);
+      if (variantCount > 0) {
+        const hasVariants = db.prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entry_variants'"
+        ).get();
+        if (!hasVariants) {
+          problems.push(row.chapterId + ': variant_count is set but entry_variants is missing');
+        } else {
+          const actual = db.prepare('SELECT COUNT(1) AS count FROM entry_variants').get();
+          if (Number(actual?.count) !== variantCount) {
+            problems.push(row.chapterId + ': entry_variants count differs from meta');
+          }
+        }
+      }
       if (meta.content_version !== chapter.contentVersion) {
         problems.push(row.chapterId + ': DB content_version differs from catalog');
       }

@@ -33,6 +33,41 @@ class StoryOcrNormalizerTest {
     }
 
     @Test
+    fun `gender variants expose both rendered sides`() {
+        val jp = "手が空いたら、[&未来クン:未来チャン]の調査も手伝うから。"
+        val variants = StoryOcrNormalizer.genderVariants(jp)
+        assertEquals(
+            setOf(StoryOcrNormalizer.GENDER_MALE, StoryOcrNormalizer.GENDER_FEMALE),
+            variants.map { it.gender }.toSet()
+        )
+        assertEquals(
+            "手が空いたら未来クンの調査も手伝うから",
+            variants.first { it.gender == StoryOcrNormalizer.GENDER_MALE }.norm
+        )
+        assertEquals(
+            "手が空いたら未来チャンの調査も手伝うから",
+            variants.first { it.gender == StoryOcrNormalizer.GENDER_FEMALE }.norm
+        )
+    }
+
+    @Test
+    fun `gender variants keep the player name token and combine controls`() {
+        val jp = "[&僕:私]は[%1]です。"
+        val variants = StoryOcrNormalizer.genderVariants(jp)
+        assertEquals(
+            setOf("僕は%1です", "私は%1です"),
+            variants.map { it.norm }.toSet()
+        )
+    }
+
+    @Test
+    fun `identical gender sides collapse to one variant`() {
+        val variants = StoryOcrNormalizer.genderVariants("[&ああ:ああ]、そうか。")
+        assertEquals(1, variants.size)
+        assertEquals("ああそうか", variants.single().norm)
+    }
+
+    @Test
     fun `player name keeps a token`() {
         val jp = "特に[%1]、\n貴方は常にサーヴァントを連れること。"
         assertEquals("特に%1貴方は常にサーヴァントを連れること", StoryOcrNormalizer.normalize(jp))
