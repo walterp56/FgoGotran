@@ -29,7 +29,11 @@ glossary, and term proposals. Locale specifics:
   `node story_builder/story-translation.mjs check 80639 tw <response file>` and
   fix every error before the next batch. Never run `apply`; the lead applies.
 
-## Source rules (style baseline from `BASE_TRANSLATION_PROMPT` — reference, not a template)
+## Baseline reference (the shared workflow overrides)
+
+The app-prompt baseline below is a starting point, not a second policy. The
+shared workflow, this playbook's inventory, and the rule hierarchy win when they
+differ.
 
 The Chinese base prompt applies with the target name `繁體中文`
 (`BASE_TRANSLATION_PROMPT` in `PromptBuilder.kt`; general Traditional profiles
@@ -50,8 +54,10 @@ also use the `Traditional Chinese` label):
   discussion or wordplay; use the official target when one exists.
 - Preserve stated references and action roles; never infer omitted subjects,
   possession, or relationships from the speaker.
-- Punctuation: `……` and `───` as minimum pause/line lengths; preserve longer
-  runs and expressive punctuation order.
+- Punctuation inventory: fullwidth `，。！？：；、`; `……` for ellipsis;
+  `——` for a dash; `『』` for quotes (never `「」`). `───` (U+2015) is FGO's
+  line rule, not punctuation: preserve it exactly and never use it as a dash or
+  pause. Foreign spans keep their own punctuation.
 - Quotes: never use `「` or `」`; use `『』` when the target needs quotes, with
   `“…”` outside and `『…』` inside for nesting.
 - Use Traditional characters throughout (這/們/嗎/裡/說/來…), not Simplified

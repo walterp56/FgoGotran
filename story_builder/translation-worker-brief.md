@@ -71,16 +71,18 @@ node story_builder/story-translation.mjs check <event> <locale> <response file>
   Master / Fujimaru.
 - `[&male:female]`: player-gender control, resolved from the player's gender.
   First side masculine, second feminine. It is **not only pronouns**: it also
-  wraps the player's nickname plus honorific (`未来クン/未来チャン` →
-  `未来君/未来酱`, `Mirai-kun/Mirai-chan`; the honorific follows the *player's*
-  gender), the player's speech style in a Master line (`ああ/ええ`, `だ/の`), and
-  gendered verb forms. Keep the wrapper from growing: plural markers, particles,
-  and trailing words stay outside exactly as in the source.
+  wraps the player's nickname plus an honorific (the honorific follows the
+  *player's* gender, not the speaker's; use the shared natural-address rule, not
+  a forced suffix), the player's speech style in a Master line (`ああ/ええ`,
+  `だ/の`), and gendered verb forms. Keep the wrapper from growing: plural
+  markers, particles, and trailing words stay outside exactly as in the source.
 - Ruby `base〈reading〉`: use `〈〉` only for ruby, never invent it. Most ruby is
   furigana on an ordinary word (`私〈わたくし〉`, `埴輪〈はにわ〉`) — translate the
   word and drop the pair. Keep it only when the reading adds a meaning
-  (`県〈エリア〉`, `天使〈天子〉`). An identity homophone (`忌与〈イヨ〉` for
-  壱与) is plot: keep the distinct base spelling and flag it in `term_proposals`.
+  (`県〈エリア〉`, `天使〈天子〉`). A foreign-language proper-name ruby is kept
+  with its natural source spelling; do not drop it as ordinary furigana. An
+  identity homophone (`忌与〈イヨ〉` for 壱与) is plot: keep the distinct base
+  spelling and flag it in `term_proposals`.
 - Kana used as a written object (`『ね』`) is a glyph, not a word: render the
   glyph (`『ne』`), do not translate its meaning.
 - `⟦…⟧`: keep the emphasis pair around the emphasized word.
@@ -90,21 +92,36 @@ node story_builder/story-translation.mjs check <event> <locale> <response file>
   never translate, copy, or move it.
 - No kana anywhere in the target, including inside gender variants.
 - Never merge or split rows, invent a speaker, or change `type` / `entry_id`.
-- Keep fragments and interrupted sentences unfinished; keep `……` and `───`;
-  add no meaning and drop none.
+- Keep fragments and interrupted sentences unfinished; CN/TW use `……`/`——`
+  as punctuation, EN uses `...`/`—`, and all locales preserve `───` (U+2015)
+  line bars exactly — they are layout, not punctuation.
 
 ## Locale alignment
 
 - **cn**: Simplified only, mainland official terms (御主, 从者, 宝具, 令咒,
   迦勒底, 特异点, 异闻带), `·` between foreign-name parts, official name forms
-  such as 玛修·基列莱特, 松永弹正. Traditional characters are an error.
+  such as 玛修·基列莱特, 松永弹正. Traditional characters are an error. Never
+  use `「」`; use `『』` for quotes.
 - **tw**: Traditional (zh-Hant) only, official zh-Hant terms and the reviewed
   spellings in `app/src/main/assets/translation/traditional_glossary_overrides.tsv`
   (`reviewed zh-Hant override` in a glossary note means copy it exactly); never
   mainland 中國用語 or Simplified forms. Simplified characters are an error.
+  Never use `「」`; use `『』` for quotes.
 - **en**: NA official spellings — `Altria` (never Artoria), `Mash Kyrielight`,
   `Chaldea`; Title Case for Noble Phantasms and skills, sentence case dialogue;
-  `「」` → `"..."` with nested `'...'`; no kana and no Han characters.
+  `「」` and `『』` → `"..."` with nested `'...'`; no kana and no Han characters.
+
+## Address, foreign text, and punctuation
+
+- Follow the shared **Name and wordplay audit** and **Person and address**
+  sections. Do not hardcode an honorific suffix: keep the relationship and tone,
+  and keep one choice per speaker/addressee.
+- A genuine foreign-language word or phrase keeps its natural source spelling;
+  a loanword naturalized in Japanese is translated by its Japanese meaning.
+- Official names/terms always win. Foreign spans keep their own punctuation.
+- Never use `「」` in CN/TW. Use `『』`; for nesting use `“…”` outside and
+  `『…』` inside. EN converts both corner-quote forms to ASCII quotes.
+- `───` (U+2015) is a layout line rule, never punctuation: preserve it exactly.
 
 ## Names and terms
 
@@ -116,8 +133,9 @@ node story_builder/story-translation.mjs check <event> <locale> <response file>
 - If the orchestrator gives you a speaker-name table or a chapter term table,
   they are **binding**: use those targets exactly.
 - A name or term you must decide: pick one target in the locale's official
-  convention, record it in `term_proposals`, and say so in your report. First
-  accepted target wins for the whole chapter; never silently change one.
+  convention, record it in `term_proposals`, and say so in your report. The first
+  accepted target is the chapter default; only the lead/reviewer may correct it
+  with a written reason.
 - Do not trust a glossary row blindly: mixed scripts, machine-like wording, or
   a form that contradicts the official server gets the official form plus a
   `term_proposals` correction. Community slang is never official wording.

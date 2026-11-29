@@ -160,11 +160,11 @@ tokens, `[&male:female]` gender variants, ruby, emphasis, kana, coverage), merge
 them into `cn_*`, `tw_*`, or `en_*`, records `ai_draft` status with model and
 harness in `translation/<locale>/applied.json`, appends `term_proposals` to
 `term-proposals.json`, merges accepted terms into the per-locale chapter ledger
-(`translation/<locale>/terms.json`, first decision per source wins), and
-refreshes every locale manifest so sequential cross-locale applies do not go
-stale. `[%1]` is the in-game Master name slot and must stay byte-identical;
-`[&male:female]` keeps its wrapper with both variants translated. `status`
-reports coverage per locale. A rebuild (`prepare`) regenerates an empty-target
+(`translation/<locale>/terms.json`; the first accepted decision is the default,
+and a reviewer may record a correction), and refreshes every locale manifest so
+sequential cross-locale applies do not go stale. `[%1]` is the in-game Master
+name slot and must stay byte-identical; `[&male:female]` keeps its wrapper with
+both variants translated. `status` reports coverage per locale. A rebuild (`prepare`) regenerates an empty-target
 TSV, so re-apply responses after one. When Atlas has the localized event,
 official regional wording outranks drafts and is recorded as provenance.
 

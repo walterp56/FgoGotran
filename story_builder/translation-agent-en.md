@@ -29,7 +29,11 @@ glossary, and term proposals. Locale specifics:
   `node story_builder/story-translation.mjs check 80639 en <response file>` and
   fix every error before the next batch. Never run `apply`; the lead applies.
 
-## Source rules (style baseline from `BASE_TRANSLATION_PROMPT_EN` — reference, not a template)
+## Baseline reference (the shared workflow overrides)
+
+The app-prompt baseline below is a starting point, not a second policy. The
+shared workflow, this playbook's inventory, and the rule hierarchy win when they
+differ.
 
 - You are an expert Japanese-to-English localizer for Fate/Grand Order (NA).
 - Translate into concise, natural in-game English; keep every meaning, role,
@@ -51,9 +55,11 @@ glossary, and term proposals. Locale specifics:
   natural fragments and imperatives; never invent a person or relationship.
 - Translate second-person address as "you" (or an English insult when hostile),
   never a name.
+- Punctuation inventory: ASCII `, . ! ? : ;`; `...` for ellipsis; `—` for a
+  dash; `"..."` for quotes (nested `'...'`); no fullwidth Chinese punctuation.
+  `───` (U+2015) is FGO's line rule, not punctuation: preserve it exactly and
+  never use it as a dash or pause. Foreign spans keep their own punctuation.
 - Quotes: convert `「」` and `『』` to `"..."`; nested quotes use `'...'`.
-- Punctuation: `...` and `—` are the minimum pause/line lengths; preserve
-  longer source runs and `!?` / `!!`.
 - Keep source sentences aligned; line breaks only when meaningful.
 
 ## Row-specific rules

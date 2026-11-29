@@ -22,11 +22,14 @@ language policy and this file for the work format.
 count do not matter, translation quality does. Read, analyze, and self-review
 as much as the text needs. Never rush a batch to completion.
 
-**The app prompt is a reference, not a template.** The rules below and in your
-locale playbook are distilled from the app's translation prompts
+**This is the offline story workflow.** The live API prompt and its postprocess
+are a separate, unchanged path. Do not change app/API behavior from this file;
+if the offline output intentionally differs (for example, a more natural
+honorific), record the choice here rather than treating it as an API rule.
+The rules below are distilled from the app prompt
 (`app/src/main/java/com/fgogotran/translation/PromptBuilder.kt`, versions
-`jp-cn-fgo-target-v102-punctuation` / `jp-en-fgo-target-v10-punctuation`).
-Treat them as a strong style baseline for the game. Two kinds of rules:
+`jp-cn-fgo-target-v102-punctuation` / `jp-en-fgo-target-v10-punctuation`) as a
+strong style baseline. Two kinds of rules:
 
 - **Hard technical contract** — required by the app's renderer, never
   negotiable: `[%1]`/`[%N]` tokens, `[&male:female]` controls, ruby `〈〉`,
@@ -36,12 +39,26 @@ Treat them as a strong style baseline for the game. Two kinds of rules:
   when the source or the chapter demands better writing. Deviations are fine;
   the reviewer must be able to see *why* from your term proposals and reports.
 
-**Priority order when the source is difficult.** The repo's own prompt
-evaluation measured quality as meaning 0.55, terminology 0.20, voice 0.15, and
-naturalness 0.10. Keep the source meaning first, then established terminology,
-then voice/register, then phrasing. A known winning instruction: *"Render
-idioms and indirect replies by their contextual meaning, preserving
-source-supported register and voice; avoid Japanese syntax."*
+**Rule hierarchy when instructions disagree.** Hard technical contract >
+same-content official text > official glossary/name table > the shared workflow
+and locale inventory > the app-prompt baseline. The app prompt is a baseline,
+not authority: if its older wording conflicts with this workflow, follow the
+hierarchy and report the conflict.
+
+**Quality gates, not a score to game.** Meaning and terminology are gates:
+never trade them for smoother prose. Among correct renderings, prefer the
+natural target voice. The 2026-11-01 evaluation weights (meaning 0.55,
+terminology 0.20, voice 0.15, naturalness 0.10) are reporting scales, not a
+target to maximize. A known winning instruction: *"Render idioms and indirect
+replies by their contextual meaning, preserving source-supported register and
+voice; avoid Japanese syntax."*
+
+**Rule changes need holdout evidence.** The repo's
+[2026-11-01 prompt evaluation](../docs/FGO_GENERAL_PROMPT_EVAL_2026-11-01.md)
+showed that a candidate can improve the tuning set while regressing the
+held-out set and English. Never add a permanent rule from one bad row; test on
+separate scripts and keep the old rule unless the held-out quality is at least
+as good.
 
 ## Official server alignment
 
@@ -115,6 +132,22 @@ Run this together with the term audit, before writing any target text.
   EN has no literal mapping: keep the same person and register in English
   rather than copying a Chinese target. Do not invent a new equivalent.
 
+### Punctuation and layout
+
+- **Punctuation is locale-owned.** Use only the inventory in the locale
+  playbook. Do not copy Japanese punctuation into CN/TW/EN, and do not copy
+  another server's forms. If same-content official text exists, its punctuation
+  wins.
+- **`───` (U+2015) is layout, not punctuation.** FGO's `[line N]` draws a run
+  of bars. Keep the exact count and position; never convert it to `——` or `—`,
+  never use it as an ellipsis/dash, and never add bars for length.
+- **Do not pad punctuation to meet a “minimum length”.** Preserve the source's
+  expressive order (`!?`, `!!`, repeated marks) with the locale's own forms;
+  adding or removing marks must not change meaning.
+- **Foreign spans keep their own punctuation.** Names, quoted foreign phrases,
+  URLs, code, and numbers may retain ASCII punctuation even inside Chinese.
+  Normalize only the surrounding target prose.
+
 **Never mix servers.** CN must be Simplified Chinese with mainland official
 terms; TW must be Traditional Chinese with Taiwan official terms (reviewed
 overrides included); EN must use NA official spellings. Mixing scripts or using
@@ -170,8 +203,10 @@ Three tiers, in priority order:
    made for this chapter. The export merges them into every batch with the
    note `chapter glossary`, overriding the shipped DB. It is binding: reuse
    the same target everywhere. `apply` maintains it automatically from your
-   `term_proposals` (first decision per source wins; a later conflicting target
-   is reported instead of overwriting). You do not need to hand-edit it.
+   `term_proposals` (the first accepted decision is the default; a later
+   conflicting target is reported instead of overwriting). The lead/reviewer may
+   correct a wrong first decision with a written reason; after correction, every
+   later batch follows the corrected target.
 2. **Shipped glossary** — use the exact target when the source occurrence has
    the listed meaning. Do not insert an entry merely because it is listed.
 3. **New or uncertain terms** — the agent decides, because the agent has the
@@ -186,8 +221,9 @@ Three tiers, in priority order:
      text, keep its natural source form instead. Never invent a character
      identity.
    - Record the decision as a `term_proposals` entry in the response file. If
-     you later change your mind, later batches must follow the **first applied**
-     target for the same source — consistency beats taste.
+     you later change your mind, later batches must follow the first accepted
+     target for the same source — consistency beats taste — unless the
+     lead/reviewer records a correction.
    - No manual ledger edit is required: accepted proposals are merged into
      `terms.json` by `apply`, and the reviewer later promotes reviewed entries
      into `term_builder`.
@@ -200,7 +236,11 @@ When one locale is translated by several workers in parallel (chunks of batches
 handed to sub-agents), the orchestrator reads the full playbooks and every
 worker reads this file's markup contract plus
 [translation-worker-brief.md](translation-worker-brief.md) — the brief is a
-compact restatement, not a replacement for locale policy. The orchestrator owns
+compact restatement, not a replacement for locale policy. Before the first
+batch, the lead provides a **chapter sheet** with the full-name targets,
+speaker→addressee address choices, recurring wordplay/foreign forms, and any
+punctuation exception. Treat it as binding. If it is missing, build the sheet
+from the whole chapter and report it before translating. The orchestrator owns
 the speaker-name and term tables and merges each chunk's decisions between
 waves; workers never invent a different target for a name the table already
 fixes.
@@ -298,9 +338,10 @@ Response file for one batch:
 - `term_proposals` is optional: every new or contested term decision in this
   batch, with its category and reasoning. `apply` records proposals in
   `translation/<locale>/term-proposals.json` (`status: proposed`), merges the
-  accepted ones into the chapter ledger (first decision per source wins;
-  conflicting later targets are reported), and the reviewer later promotes
-  reviewed entries into `term_builder`.
+  accepted ones into the chapter ledger (the first accepted decision is the
+  default; a later conflicting target is reported; the lead/reviewer may record
+  a correction), and the reviewer later promotes reviewed entries into
+  `term_builder`.
 - The fields contain only the translation: no notes, labels, or explanations.
 
 ## Deep work: per-batch analysis before writing
@@ -405,7 +446,7 @@ response file:
 - Leave **no Japanese kana** in target fields, including inside gender variants.
 - Never merge or split rows, add speaker labels, or change `type`.
 
-## Quality rules (app prompt contract as baseline)
+## Quality rules (shared, not an app-prompt copy)
 
 - Keep every meaning, role, relationship, uncertainty, ambiguity, repetition,
   and ellipsis; add nothing. Keep fragments and interrupted sentences
@@ -419,6 +460,8 @@ response file:
 - Unnamed rows stay unnamed; never invent a speaker.
 - Preserve stated references and action direction; do not infer omitted
   subjects, possession, or relationships from speaker identity.
+- Punctuation, quotes, and line bars follow the locale inventory and the layout
+  rule above; never change them to improve “flow”.
 
 ## Validation is authoritative
 
@@ -435,10 +478,13 @@ script (`traditional-chars-in-cn`, `simplified-chars-in-tw`), or an untranslated
 row. They warn on dropped/invented ruby, changed emphasis count, suspiciously
 long dialogue, Han characters in English, Chinese dialogue with no Han, and the
 other server's reviewed name forms (`tw-name-form-in-cn`, `cn-name-form-in-tw`).
-`check` additionally flags cross-batch term conflicts, speaker-name conflicts,
-and `source-private-use-glyph` anomalies; the term/speaker conflicts are errors,
-so resolve them (use the first accepted target, report a change of mind) before
-handing off.
+Punctuation/quote checks add errors `japanese-corner-quote-in-cn|tw|en` and
+warnings `unbalanced-corner-quote`, `ascii-ellipsis-in-chinese`,
+`ascii-punctuation-in-chinese`, `fullwidth-punctuation-in-english`, and
+`line-rule-bars-changed`. `check` additionally flags cross-batch term conflicts,
+speaker-name conflicts, and `source-private-use-glyph` anomalies; the
+term/speaker conflicts are errors, so resolve them (use the first accepted
+target, or record a reviewer correction) before handing off.
 
 Fix the response and re-run `check`. Never edit the TSV by hand. If a batch is
 ambiguous, translate what is clear, report the affected `entry_id` values, and
