@@ -389,6 +389,10 @@ response file:
   character or a letter rather than as a word (`『ね』は『ね』でも…`, a
   character-count gag), render the glyph as an object in the target script
   (`『ne』`, `a/na/ma`) instead of translating its meaning; flag the row.
+- **Corner quotes are locale-owned.** CN/TW never use `「」`; use `『』` when
+  the target needs quotes, and use `“…”` outside with `『…』` inside when
+  nesting. EN uses `"..."` and nested `'...'`. Never carry `「」` or `『』`
+  into EN.
 - **Emphasis** `⟦word⟧`: keep the marker pair around the emphasized word. If
   target word order changes, move the pair rather than dropping it.
 - **Line rule bars** `――…` (U+2015): these render FGO's `[line N]` drawn rule,

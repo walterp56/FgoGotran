@@ -52,6 +52,8 @@ glossary, and term proposals. Locale specifics:
 - Keep source sentences aligned; line breaks only when meaningful.
 - Punctuation: use `……` and `───` as the minimum pause/line lengths; keep
   longer source runs and expressive punctuation order.
+- Quotes: never use `「` or `」`; use `『』` when the target needs quotes, with
+  `“…”` outside and `『…』` inside for nesting.
 
 ## Row-specific rules
 
@@ -125,8 +127,8 @@ source carries the meaning): 御主, 从者, 宝具, 令咒, 魔术, 魔术师, 
 (`traditional-chars-in-cn`) — do not copy TW override spellings.
 
 **Style**: neutral modern standard written Chinese, natural Chinese order, `·`
-for foreign-name parts, keep 「」 as in the source, ……/─── for pauses, no
-community slang (种火/狗粮-style nicknames are not official wording).
+for foreign-name parts, use `『』` rather than `「」` for quotes, ……/─── for
+pauses, no community slang (种火/狗粮-style nicknames are not official wording).
 
 Same-content official text wins when it exists: Atlas `nice/CN/event/<id>` is
 404 for the pilot event; when a localized CN event exists, compare its war

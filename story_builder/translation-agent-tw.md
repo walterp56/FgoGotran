@@ -52,6 +52,8 @@ also use the `Traditional Chinese` label):
   possession, or relationships from the speaker.
 - Punctuation: `……` and `───` as minimum pause/line lengths; preserve longer
   runs and expressive punctuation order.
+- Quotes: never use `「` or `」`; use `『』` when the target needs quotes, with
+  `“…”` outside and `『…』` inside for nesting.
 - Use Traditional characters throughout (這/們/嗎/裡/說/來…), not Simplified
   forms; keep Taiwanese/HK-compatible FGO register rather than mainland slang.
 

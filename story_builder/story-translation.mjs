@@ -537,10 +537,19 @@ function validateTranslation(row, config, translation, officialNames) {
   if (target.dialog === source.dialog && kana.test(source.dialog)) errors.push('dialog-not-translated');
   const targetVisible = visibleControlText(target.dialog);
   const targetVisibleAll = visibleControlText(target.name) + '\n' + visibleControlText(target.dialog);
+  // CN/TW never use Japanese corner quotes; 『』 is the allowed quoted form.
+  // EN converts both corner-quote forms to ASCII quotes.
   if (config.label === 'English') {
+    if (/[「」『』]/.test(targetVisibleAll)) errors.push('japanese-corner-quote-in-en');
     if (han.test(targetVisible)) warnings.push('han-remains-in-english');
-  } else if (!han.test(targetVisible) && han.test(source.dialog)) {
-    warnings.push('no-han-in-chinese');
+  } else {
+    if (/[「」]/.test(targetVisibleAll)) {
+      errors.push(config.label === 'Traditional Chinese' ? 'japanese-corner-quote-in-tw' : 'japanese-corner-quote-in-cn');
+    }
+    if (countMatches(targetVisibleAll, /『/g) !== countMatches(targetVisibleAll, /』/g)) {
+      warnings.push('unbalanced-corner-quote');
+    }
+    if (!han.test(targetVisible) && han.test(source.dialog)) warnings.push('no-han-in-chinese');
   }
   // Official-server fit: CN must be Simplified with mainland official terms,
   // TW must be Traditional with Taiwan official terms. Mixing scripts or the

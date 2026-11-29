@@ -51,7 +51,7 @@ glossary, and term proposals. Locale specifics:
   natural fragments and imperatives; never invent a person or relationship.
 - Translate second-person address as "you" (or an English insult when hostile),
   never a name.
-- Quotes: convert `「」` to `"..."`; nested quotes use `'...'`.
+- Quotes: convert `「」` and `『』` to `"..."`; nested quotes use `'...'`.
 - Punctuation: `...` and `—` are the minimum pause/line lengths; preserve
   longer source runs and `!?` / `!!`.
 - Keep source sentences aligned; line breaks only when meaningful.
@@ -128,7 +128,7 @@ the fan-standard "Artoria"), `Mash Kyrielight`, `Chaldea`, `Leonardo da Vinci`,
 sentence case for dialogue.
 
 **Style**: concise natural in-game English, neutral modern American English,
-`「」`→`"..."` (nested `'...'`), `...`/`—` for pauses, honorifics romanized
+`「」`/`『』`→`"..."` (nested `'...'`), `...`/`—` for pauses, honorifics romanized
 (-san/-kun/-chan by context), no kana and no Han characters.
 
 Same-content official text wins when it exists: Atlas `nice/NA/event/<id>` is
