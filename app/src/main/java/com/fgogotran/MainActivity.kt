@@ -189,6 +189,7 @@ fun MainScreen(
     when (currentScreen) {
         Screen.HOME -> HomeScreen(
             settingsRepository = settingsRepository,
+            storyChapterRepository = storyChapterRepository,
             diagnosticEventStore = diagnosticEventStore,
             onGuide = { currentScreen = Screen.GUIDE },
             onSettings = { currentScreen = Screen.SETTINGS },

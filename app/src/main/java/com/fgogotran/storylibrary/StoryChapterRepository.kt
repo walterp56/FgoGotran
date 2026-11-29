@@ -9,6 +9,7 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -71,6 +72,10 @@ class StoryChapterRepository @Inject constructor(
     private val catalogMutex = Mutex()
     private val installMutex = Mutex()
     private val databaseLock = Any()
+
+    /** Set by [cancelInstall]; checked by the download loop so the UI can stop a transfer. */
+    @Volatile
+    private var installCancelled = false
 
     private val _catalogState = MutableStateFlow(StoryCatalogUiState())
     val catalogState: StateFlow<StoryCatalogUiState> = _catalogState
@@ -169,7 +174,9 @@ class StoryChapterRepository @Inject constructor(
     }
 
     /** Downloads, verifies, installs, and activates [chapter]. */
-    suspend fun downloadAndApply(chapter: StoryCatalogChapter) {        installMutex.withLock {
+    suspend fun downloadAndApply(chapter: StoryCatalogChapter) {
+        installCancelled = false
+        installMutex.withLock {
             val chapterId = chapter.chapterId
             val dbUrl = chapter.dbUrl
             val sha256 = chapter.dbSha256
@@ -224,6 +231,13 @@ class StoryChapterRepository @Inject constructor(
                     contentVersion = version
                 )
                 FgoLogger.info(tag, "Story chapter installed: $chapterId version=$version")
+            } catch (error: CancellationException) {
+                // Cancelled from the UI (or the screen left): drop the partial file and
+                // leave the card idle instead of showing a failure.
+                runCatching { storage.downloadFile(chapterId).delete() }
+                FgoLogger.info(tag, "Story chapter install cancelled: $chapterId")
+                _installState.value = StoryInstallUiState()
+                throw error
             } catch (error: Throwable) {
                 runCatching { storage.downloadFile(chapterId).delete() }
                 FgoLogger.warn(tag, "Story chapter install failed: $chapterId", error)
@@ -285,6 +299,16 @@ class StoryChapterRepository @Inject constructor(
 
     suspend fun hasInstalledFile(chapterId: String): Boolean = storage.hasChapter(chapterId)
 
+    /** IDs among [chapters] whose database file already exists on this device. */
+    suspend fun installedChapterIds(chapters: List<StoryCatalogChapter>): Set<String> =
+        chapters.filter { storage.hasChapter(it.chapterId) }
+            .mapTo(mutableSetOf()) { it.chapterId }
+
+    /** Stops the running download; the install state returns to idle. */
+    fun cancelInstall() {
+        installCancelled = true
+    }
+
     /**
      * The database for the active chapter, or null when the switch is off, no
      * chapter is selected, or the installed file is missing or corrupt.
@@ -332,6 +356,7 @@ class StoryChapterRepository @Inject constructor(
             target.outputStream().buffered().use { output ->
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 while (true) {
+                    if (installCancelled) throw CancellationException("Install cancelled")
                     val read = channel.readAvailable(buffer, 0, buffer.size)
                     if (read == -1) break
                     if (read > 0) {

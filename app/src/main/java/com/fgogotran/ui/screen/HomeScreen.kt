@@ -38,6 +38,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.fgogotran.accessibility.AccessibilityConnectionState
@@ -45,6 +46,8 @@ import com.fgogotran.accessibility.FgoAccessibilityService
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.runner.FgoRunnerService
+import com.fgogotran.storylibrary.StoryCatalogRules
+import com.fgogotran.storylibrary.StoryChapterRepository
 import com.fgogotran.ui.theme.FgoUiColors
 import com.fgogotran.ui.theme.FgoUiStyle
 import com.fgogotran.ui.theme.LocalFgoDarkTheme
@@ -67,6 +70,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun HomeScreen(
     settingsRepository: SettingsRepository,
+    storyChapterRepository: StoryChapterRepository,
     diagnosticEventStore: DiagnosticEventStore,
     onGuide: () -> Unit,
     onSettings: () -> Unit,
@@ -103,6 +107,13 @@ fun HomeScreen(
     val liveVoiceTranslationEnabled by settingsRepository.liveVoiceTranslationEnabled.collectAsState(
         initial = false
     )
+    val storyCatalog by storyChapterRepository.catalogState.collectAsState()
+    val storyChapterId by settingsRepository.storyChapterId.collectAsState(initial = "")
+    val storyChapterVersion by settingsRepository.storyChapterVersion.collectAsState(initial = "")
+    val storyChapterEnabled by settingsRepository.storyChapterDbEnabled.collectAsState(initial = false)
+    val targetLocale by settingsRepository.targetLanguage.collectAsState(
+        initial = SettingsRepository.TARGET_LANGUAGE_SIMPLIFIED
+    )
     val serviceRunning = FgoRunnerService.serviceStarted.value
     val accessibilityState = FgoAccessibilityService.connectionState.value
     val accessibilityRunningStatusColor = when (accessibilityState) {
@@ -136,6 +147,14 @@ fun HomeScreen(
         while (homeResumed) {
             FgoAccessibilityService.refreshConnectionState(context, "home_poll")
             delay(2_000L)
+        }
+    }
+
+    // The story card should say which chapter is applied before the user opens the library.
+    // Only fetch when a chapter is actually applied; the library refreshes on its own page.
+    LaunchedEffect(storyChapterId) {
+        if (storyChapterId.isNotBlank()) {
+            storyChapterRepository.refreshCatalog(force = false)
         }
     }
 
@@ -342,6 +361,33 @@ fun HomeScreen(
                 onClick = { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             )
 
+            val activeStoryChapter = storyCatalog.chapters.firstOrNull { it.chapterId == storyChapterId }
+            val activeStoryTitle = activeStoryChapter
+                ?.let { StoryCatalogRules.title(it, targetLocale) }
+                ?.ifBlank { storyChapterId }
+                ?: storyChapterId
+            val activeStoryFinished = activeStoryChapter?.let { StoryCatalogRules.isFinished(it) }
+            val catalogStoryVersion = activeStoryChapter?.contentVersion
+            val storyUpdateAvailable = !catalogStoryVersion.isNullOrBlank() &&
+                catalogStoryVersion != storyChapterVersion.orEmpty()
+            val storyStateText = when {
+                storyChapterId.isBlank() -> stringResource(R.string.home_story_library_summary)
+                !storyChapterEnabled -> stringResource(R.string.home_story_library_disabled, activeStoryTitle)
+                activeStoryFinished == null ->
+                    stringResource(R.string.home_story_library_active_plain, activeStoryTitle)
+                else -> stringResource(
+                    R.string.home_story_library_active,
+                    activeStoryTitle,
+                    stringResource(
+                        if (activeStoryFinished) {
+                            R.string.story_library_status_finished
+                        } else {
+                            R.string.story_library_status_progressing
+                        }
+                    )
+                )
+            }
+
             Card(
                 onClick = onStoryLibrary,
                 modifier = Modifier.fillMaxWidth(),
@@ -349,14 +395,26 @@ fun HomeScreen(
                 colors = FgoUiColors.cardColors()
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = stringResource(R.string.home_story_library_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (storyUpdateAvailable) {
+                            Text(
+                                text = stringResource(R.string.home_story_library_update_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FgoUiColors.blueText
+                            )
+                        }
+                    }
                     Text(
-                        text = stringResource(R.string.home_story_library_title),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = stringResource(R.string.home_story_library_summary),
+                        text = storyStateText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
