@@ -41,7 +41,13 @@ also use the `Traditional Chinese` label):
 - Keep register/voice only when the Japanese carries it; natural Chinese order.
 - Glossary targets are mandatory for their specified meaning.
 - Preserve configured player names and explicitly protected literals verbatim.
-  Translate or transliterate all other kana; no kana in the output.
+  Translate or transliterate Japanese kana; foreign-language katakana follows
+  the foreign-expression rule below; no kana in the output.
+- Foreign expressions: when the source uses a foreign-language word or phrase,
+  keep its natural source spelling and diacritics; do not translate it into
+  Chinese or route it through English. A loanword fully naturalized in Japanese
+  is translated by its Japanese meaning. Keep the word itself in language
+  discussion or wordplay; use the official target when one exists.
 - Preserve stated references and action roles; never infer omitted subjects,
   possession, or relationships from the speaker.
 - Punctuation: `……` and `───` as minimum pause/line lengths; preserve longer
@@ -59,13 +65,27 @@ also use the `Traditional Chinese` label):
   variants, e.g. `[&俺:あたし]` → `[&我:人家]`. The Master pronoun pair
   `[&彼:彼女]` → `[&他:她]`. Never drop or swap the variants.
 - **Ruby** `base〈reading〉`: keep both roles, `〈〉` only for ruby, drop the
-  marker only when translated ruby equals translated base.
+  marker only when translated ruby equals translated base. Foreign-language
+  ruby/proper names follow the shared keep-foreign rule; do not drop them as
+  ordinary furigana.
 - **Choices**: player replies, elliptical, preserve sentence type, no added
   first person absent from the source.
-- **Names**: concise in-game labels, never explanations; use the glossary and
+- **First person**: keep the speaker's self-reference and register; do not add,
+  drop, or switch it merely to smooth the sentence. Marked forms follow the
+  shared fixed mappings.
+- **Second-person address**: translate by tone and relationship; never keep it
+  as Japanese or replace it with the addressee's name. Marked forms follow the
+  shared fixed mappings. (`ADDRESS_PRONOUN_PROMPT`)
+- **Names**: concise in-game labels, never explanations; resolve the full name
+  first, never compose it from shorter glossary entries; use the glossary and
   the reviewed Traditional overrides; named groups use `們`; `っち`→`小XX`.
-- **Honorifics, names only**: さん→桑, くん→君, ちゃん→醬, 様→大人, 殿→閣下,
-  たん→炭, てゃ→寶, 氏→氏, っち→小XX. Kinship/ordinary words are not suffixes.
+- **Honorifics, names only**: keep the relationship and tone, not the suffix
+  shape. Usually omit the honorific; use 先生／小姐／女士／大人／閣下／殿下
+  when the source or context supports it; keep 桑／君／醬 only for an
+  established nickname, a deliberate Japanese marker, or a scene that
+  foregrounds the suffix. Keep one choice per speaker/addressee until the
+  relationship changes; never stack suffixes. Kinship/ordinary words are not
+  name suffixes.
 - `ロマン` is the person only when clearly a character; otherwise 浪漫.
 - **Emphasis** `⟦…⟧`: keep the pair around the emphasized target word.
 - **Line rule bars** `――…`: the source runs are FGO's `[line N]` drawn rule;

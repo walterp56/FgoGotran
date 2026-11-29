@@ -39,11 +39,14 @@ glossary, and term proposals. Locale specifics:
   Chinese order, not Japanese syntax.
 - Use glossary targets exactly for their specified source meanings.
 - Preserve configured player names and explicitly protected literals verbatim,
-  including kana. Translate or transliterate all other kana; common loanwords
-  may use compact English.
-- Foreign expressions: translate naturally or retain by context. Keep the word
-  itself in language discussion or wordplay. When retaining, use clear foreign
-  spelling with diacritics; if unsure, translate the meaning.
+  including kana. Translate or transliterate Japanese kana; foreign-language
+  katakana follows the foreign-expression rule below. Translate naturalized
+  loanwords by their Japanese meaning, not their English source.
+- Foreign expressions: when the source uses a foreign-language word or phrase,
+  keep its natural source spelling and diacritics; do not translate it into
+  Chinese or route it through English. A loanword fully naturalized in Japanese
+  is translated by its Japanese meaning. Keep the word itself in language
+  discussion or wordplay; use the official target when one exists.
 - Preserve stated references and action roles; use natural Chinese omission
   when Japanese omits them, and never infer them from speaker identity.
 - Keep source sentences aligned; line breaks only when meaningful.
@@ -61,22 +64,32 @@ glossary, and term proposals. Locale specifics:
   `[&彼:彼女]` → `[&他:她]`. Never drop or swap the variants.
 - **Ruby** `base〈reading〉`: keep both meanings and roles; use `〈〉` only for
   ruby; drop the marker only when the translated ruby equals the translated
-  base. (`RUBY_PROMPT`)
+  base. Foreign-language ruby/proper names follow the shared keep-foreign rule;
+  do not drop them as ordinary furigana. (`RUBY_PROMPT`)
 - **Choices**: Master/player replies, not narration. Preserve the sentence type;
   do not add a first-person pronoun the source does not license or expand a
   partial/attitude reply into an explanation. (`CHOICE_PROMPT`)
 - **Names**: translate the complete visible label as a concise in-game label,
-  never a dialogue or explanation, never a hidden identity. Use glossary
+  never a dialogue or explanation, never a hidden identity. Resolve the full
+  name first; never compose it from shorter glossary entries. Use glossary
   spellings for name parts; translate roles by meaning; transliterate only
   unknown proper names in FGO/TYPE-MOON style. Preserve titles, groups, states,
   uncertainty, letters, numbers, brackets, separators, and ruby. Named groups
   use the translated name plus `们`. (`NAME_PROMPT`)
+- **First person**: keep the speaker's self-reference and register; do not add,
+  drop, or switch it merely to smooth the sentence. A choice never licenses a
+  first-person pronoun absent from the source. Marked forms follow the shared
+  fixed mappings.
 - **Second-person address** (`あなた`, `お前`, …): translate by tone and
   relationship, never keep it as Japanese or replace it with a name.
   (`ADDRESS_PRONOUN_PROMPT`)
-- **Honorifics, names only**: さん→桑, くん→君, ちゃん→酱, 様→大人, 殿→阁下,
-  たん→炭, てゃ→宝, 氏→氏, っち→小XX (never XX小). Kinship and ordinary words
-  such as お父さん or 皆さん are not suffixes.
+- **Honorifics, names only**: keep the relationship and tone, not the suffix
+  shape. Usually omit the honorific; use 先生／小姐／女士／大人／阁下／殿下
+  when the source or context supports it; keep 桑／君／酱 only for an
+  established nickname, a deliberate Japanese marker, or a scene that
+  foregrounds the suffix. Keep one choice per speaker/addressee until the
+  relationship changes; never stack suffixes. Kinship and ordinary words such
+  as お父さん or 皆さん are not name suffixes.
 - `ロマン` is the character only when clearly a person; otherwise 浪漫.
 - **Emphasis** `⟦…⟧`: keep the pair around the emphasized target word.
 - **Line rule bars** `――…`: the source runs are FGO's `[line N]` drawn rule;

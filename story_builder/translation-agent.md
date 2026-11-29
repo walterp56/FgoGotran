@@ -63,6 +63,58 @@ a generic translation.
 4. **Literary polish comes last.** Never polish away meaning, roles, or the
    server's established terminology.
 
+### Name and wordplay audit
+
+Run this together with the term audit, before writing any target text.
+
+- **Full name first, never assemble.** For every person, place, item, or title,
+  look for the longest full source entry in the chapter ledger,
+  `character_names.tsv`, `term.tsv`, and the TW overrides. A compound name is
+  one name: do not inherit a shorter component's target merely because that
+  component is listed. If the full name is missing, keep the source whole,
+  decide one target from the closest official relative and the scene, record it
+  as a `character` proposal with a note, and use it everywhere. Never build a
+  proper noun by joining shorter glossary entries.
+- **One name, one target.** Search every occurrence in the chapter, including
+  speaker plates and dialogue, before finishing the batch. If the chapter ledger
+  and a shipped glossary row disagree, the ledger wins; report the conflict in
+  your batch report.
+- **Katakana may be a foreign-language form.** For a chant, slogan, gag, or
+  foreign phrase, read the whole line and its surrounding rows first. When the
+  katakana is foreign-language text, keep that foreign form in the output in its
+  natural spelling and register; do not translate it into English or Chinese and
+  do not force a phonetic transliteration. This applies when the line uses the
+  word as foreign language; a loanword fully naturalized in Japanese is
+  translated by its Japanese meaning, not kept as foreign text. Use an
+  established official target when the glossary defines one for that name or
+  term. Record a recurring or contested choice as a `wordplay` proposal with a
+  note, and keep the same rendering for every recurrence.
+
+### Person and address
+
+- **First person belongs to the speaker.** Keep the source's self-reference and
+  its register; do not add, drop, strengthen, soften, or switch it merely to
+  make the sentence smoother. A choice is a player reply and never licenses a
+  first-person pronoun absent from the source.
+- **Second person belongs to the relationship.** Render address by tone,
+  distance, and hierarchy; never leave it as Japanese and never replace it with
+  the addressee's name.
+- **Honorifics are address choices, not fixed suffixes.** Keep the relationship
+  and tone, not the suffix shape. Usually omit the honorific when the target
+  would; use a natural title when the source or context supports it; keep a
+  Japanese suffix only when it is an established nickname, a deliberate
+  Japanese marker, or the scene foregrounds it. Keep one choice per
+  speaker/addressee until the relationship changes, and never stack suffixes.
+  Official names and terms still win.
+- **Marked forms use their fixed mapping.** When the app prompt supplies a
+  request-local target for a stylized form, use it. The CN/TW targets are
+  defined in
+  [SpecialFirstPersonPronouns.kt](../app/src/main/java/com/fgogotran/translation/SpecialFirstPersonPronouns.kt)
+  and
+  [SpecialSecondPersonPronouns.kt](../app/src/main/java/com/fgogotran/translation/SpecialSecondPersonPronouns.kt).
+  EN has no literal mapping: keep the same person and register in English
+  rather than copying a Chinese target. Do not invent a new equivalent.
+
 **Never mix servers.** CN must be Simplified Chinese with mainland official
 terms; TW must be Traditional Chinese with Taiwan official terms (reviewed
 overrides included); EN must use NA official spellings. Mixing scripts or using
@@ -130,7 +182,9 @@ Three tiers, in priority order:
      speaker), FGO/TYPE-MOON lore, and the locale's official style (CN 官方
      簡中慣例, TW 繁中慣例, NA official spelling) to pick or create the target.
    - Transliterate only when that is the locale's convention for a new proper
-     noun; otherwise translate by meaning. Never invent a character identity.
+     noun; otherwise translate by meaning. If the source is foreign-language
+     text, keep its natural source form instead. Never invent a character
+     identity.
    - Record the decision as a `term_proposals` entry in the response file. If
      you later change your mind, later batches must follow the **first applied**
      target for the same source — consistency beats taste.
@@ -257,23 +311,25 @@ response file:
 1. **Scene and speaker.** What scene (`scene_id`) is this, who is speaking, to
    whom, in what situation? Read `previous_context` and the surrounding rows.
 2. **Term audit.** List every proper noun, NP/skill name, place, item, and
-   recurring expression. For each: shipped glossary? chapter ledger? new?
-   Read the glossary files themselves when a name matters:
+   recurring expression. For each: shipped glossary? chapter ledger? new? Check
+   the full-name and wordplay rules below before translating. Read the glossary
+   files themselves when a name matters:
    `term_builder/character_names.tsv` (`jp_name`, `cn_name`, `en_name`,
    `gender`, `aliases`) for people, `term_builder/term.tsv` for terms, and
    `app/src/main/assets/translation/traditional_glossary_overrides.tsv` for
    reviewed zh-Hant spellings. The batch glossary only carries the rows that
    matched that row's text and is capped, so an absent target is not evidence
    that the term is new.
-3. **Register and voice.** Which honorifics, sentence endings, and pronouns
-   carry tone? Which ones are just speech habit? Render voice when the
-   Japanese carries it; do not invent personality.
+3. **Register and voice.** Which honorifics, sentence endings, self-reference,
+   and address forms carry tone? Which ones are just speech habit? Render voice
+   when the Japanese carries it; do not invent personality.
 4. **Meaning risks.** Mark rows with ambiguity, implied subjects, benefactive/
    causative direction, irony, wordplay, or repetition for effect. Decide from
    context; if the context does not decide, choose the most natural reading and
    put the `entry_id` in your report.
 5. **Per-row decisions.** Translate row by row, then reread the batch as a
-   conversation and fix inconsistencies (names, terms, tone, reference chains).
+   conversation and fix inconsistencies (names, terms, tone, person/address,
+   reference chains).
 6. **Self-review against the hard contract.** Every `[%1]` present and
    untouched, `[&…:…]` wrappers intact with both variants translated, ruby and
    emphasis balanced, no kana, no invented speakers, no merged rows.
@@ -300,17 +356,16 @@ response file:
   nest brackets, or add text outside the variants.
 - **`[&…:…]` is not only a pronoun pair.** Check every wrapper against the
   speaker and the scene before translating it; the common shapes are
-  ① player pronouns (`彼/彼女`), ② the player's nickname plus
-  honorific (`未来クン/未来チャン` → `未来君/未来酱`, `Mirai-kun/Mirai-chan` —
-  the honorific follows the **player's** gender, not the speaker's),
-  ③ the player's own speech style in a Master line (interjections
-  `ああ/ええ`, sentence endings `だ/の`, copula and verb forms), and
-  ④ gendered adjectives or verb endings. The wrapper must not grow: keep
+  ① player pronouns (`彼/彼女`), ② the player's nickname plus an honorific
+  (the honorific follows the **player's** gender, not the speaker's; use a
+  natural pair and keep a Japanese suffix only when it is the nickname's
+  established form), ③ the player's own speech style in a Master line
+  (interjections `ああ/ええ`, sentence endings `だ/の`, copula and verb forms),
+  and ④ gendered adjectives or verb endings. The wrapper must not grow: keep
   plural markers, particles, and trailing words outside it exactly where the
-  source puts them (`[&未来クン:未来チャン]たち` → CN `[&未来君:未来酱]他们`,
-  EN `[&Mirai-kun:Mirai-chan] and the others`). Adding a plural or a noun
-  inside one side silently makes that variant say something the source does
-  not.
+  source puts them (`[&…]たち` → CN `[&…]他们`,
+  EN `[&…] and the others`). Adding a plural or a noun inside one side silently
+  makes that variant say something the source does not.
 - **Ruby** `base〈reading〉`: preserve both meanings and their roles. Translate
   the base and the reading as the target language requires; use `〈〉` only for
   ruby. If the translated ruby equals the translated base, output the base only.
@@ -320,7 +375,12 @@ response file:
   furigana-heavy chapter it is normal for almost every ruby row to be dropped.
   Keep `〈〉` only when the reading carries a second meaning the author uses,
   e.g. `県〈エリア〉`, `星〈ここ〉`, `天使〈天子〉`, `奇兵隊〈オーバーブースト〉`,
-  and report which rows you kept. A reading that is an **identity homophone**
+  and report which rows you kept. A ruby can also be a foreign-language proper
+  name or title rather than a pronunciation of the base: when the base is the
+  localized name and the ruby is the foreign name, keep the pair, use the
+  official target for the base, and keep the ruby in its natural source-language
+  form (or the established official form) instead of dropping it as furigana or
+  translating it as a common noun. A reading that is an **identity homophone**
   (`忌与〈イヨ〉` for `壱与`) belongs to the plot: keep the base spelling
   distinct, keep the ruby if the target script can show it, and flag in
   `term_proposals` when the target cannot (EN loses the contrast, so
@@ -412,8 +472,9 @@ per batch file when a report needs complete lists.
   failure. Use `--replace` only when you intend to overwrite existing text.
 - Report per locale: batch numbers completed, `check` result (errors/warnings),
   `applied_rows`, pending rows from `status`, new/contested terms and their
-  targets, dropped-ruby counts, and any open `entry_id` values. Keep dialogue
-  out of chat.
+  targets, full-name and wordplay decisions, person/address decisions,
+  dropped-ruby counts, and any open `entry_id` values. Keep dialogue out of
+  chat.
 - Official regional text, when Atlas has the localized event, outranks drafts;
   record its source. Review provenance belongs in the build metadata.
 

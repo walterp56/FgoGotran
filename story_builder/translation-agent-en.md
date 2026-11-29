@@ -40,11 +40,13 @@ glossary, and term proposals. Locale specifics:
 - Use glossary targets exactly, including spelling and capitalization.
 - Preserve configured player names and explicitly protected literals verbatim,
   including kana. For other katakana names and terms use the official NA
-  spelling when known, otherwise an appropriate translation or standard
-  romanization; leave no other kana.
-- Foreign expressions: translate naturally or retain by context; keep the word
-  itself in language discussion or wordplay. Retain with clear foreign spelling
-  and diacritics; if unsure, translate the meaning.
+  spelling when known; foreign-language text keeps its natural source spelling;
+  otherwise translate or use standard romanization; leave no other kana.
+- Foreign expressions: when the source uses a foreign-language word or phrase,
+  keep its natural source spelling and diacritics; do not translate it into
+  English or route it through another language. A loanword fully naturalized in
+  Japanese is translated by its Japanese meaning. Keep the word itself in
+  language discussion or wordplay; use the official target when one exists.
 - Use an explicit subject only when English grammar requires one; preserve
   natural fragments and imperatives; never invent a person or relationship.
 - Translate second-person address as "you" (or an English insult when hostile),
@@ -68,21 +70,31 @@ glossary, and term proposals. Locale specifics:
   → capitalized; mid-sentence → lowercase). Never drop or swap the variants.
 - **Ruby** `base〈reading〉`: preserve both meanings and their base/ruby roles;
   use `〈〉` only for ruby; never invent annotations; if translated ruby equals
-  the translated base, output the base only. (`RUBY_PROMPT_EN`)
+  the translated base, output the base only. Foreign-language ruby/proper names
+  follow the shared keep-foreign rule; do not drop them as ordinary furigana.
+  (`RUBY_PROMPT_EN`)
 - **Choices**: Master/player replies, not narration or objective description.
   Keep the elliptical English style ("Yes.", "Understood."); add "I" only when
   grammar requires it and the choice is clearly the player's act. Preserve the
   sentence type; do not expand partial replies. (`CHOICE_PROMPT_EN`)
+- **First person**: keep the speaker's self-reference and register; do not add,
+  drop, or switch it merely to smooth the sentence. The choice rule above limits
+  added "I" to grammatical necessity. Marked forms keep the same person and
+  register in English; do not copy a Chinese fixed target.
 - **Names**: translate the complete visible label as a concise in-game label,
-  not dialogue; never infer a hidden identity. Use glossary spellings for name
-  parts; translate roles by meaning; keep appropriate Japanese or Western name
-  order; preserve titles, groups, states, uncertainty, letters, numbers,
+  not dialogue; never infer a hidden identity. Resolve the full name first;
+  never compose it from shorter glossary entries. Use glossary spellings for
+  name parts; translate roles by meaning; keep appropriate Japanese or Western
+  name order; preserve titles, groups, states, uncertainty, letters, numbers,
   brackets, separators, and ruby. Named groups: translated name plus a plural,
   not a gendered pronoun. (`NAME_PROMPT_EN`)
-- **Honorifics, names only**: さん→-san, くん→-kun, ちゃん→-chan, たん→-tan,
-  てゃ→-tya; 様→Lord/Lady/Sir/Madam by context (王様→the King, 神様→God,
-  お嬢様→milady, 皆様→everyone); 殿/氏 express formal respect without inventing
-  rank or gender; っち→little XX. Kinship and ordinary words are not suffixes.
+- **Honorifics, names only**: choose natural English address by relationship;
+  keep the tone, not the suffix shape. Usually omit the Japanese suffix; use
+  Mr./Ms./Lord/Lady/Sir/Madam only when the source or explicit context supports
+  it; keep -san/-kun/-chan only for an established nickname, a deliberate
+  Japanese marker, or a scene that foregrounds the suffix. Keep one choice per
+  speaker/addressee until the relationship changes; never stack suffixes.
+  Kinship and ordinary words are not suffixes.
 - `ロマン` is "Roman" only when clearly the character; otherwise "romance".
 - **Emphasis** `⟦…⟧`: keep the pair around the emphasized target word.
 - **Line rule bars** `――…`: the source runs are FGO's `[line N]` drawn rule;
