@@ -366,26 +366,13 @@ fun HomeScreen(
                 ?.let { StoryCatalogRules.title(it, targetLocale) }
                 ?.ifBlank { storyChapterId }
                 ?: storyChapterId
-            val activeStoryFinished = activeStoryChapter?.let { StoryCatalogRules.isFinished(it) }
             val catalogStoryVersion = activeStoryChapter?.contentVersion
             val storyUpdateAvailable = !catalogStoryVersion.isNullOrBlank() &&
                 catalogStoryVersion != storyChapterVersion.orEmpty()
             val storyStateText = when {
                 storyChapterId.isBlank() -> stringResource(R.string.home_story_library_summary)
                 !storyChapterEnabled -> stringResource(R.string.home_story_library_disabled, activeStoryTitle)
-                activeStoryFinished == null ->
-                    stringResource(R.string.home_story_library_active_plain, activeStoryTitle)
-                else -> stringResource(
-                    R.string.home_story_library_active,
-                    activeStoryTitle,
-                    stringResource(
-                        if (activeStoryFinished) {
-                            R.string.story_library_status_finished
-                        } else {
-                            R.string.story_library_status_progressing
-                        }
-                    )
-                )
+                else -> stringResource(R.string.home_story_library_active_plain, activeStoryTitle)
             }
 
             Card(

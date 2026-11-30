@@ -455,7 +455,6 @@
     <string name="dialogue_playback_pause_value">%1$d · %2$s</string>
     <string name="home_story_library_title">Story Library</string>
     <string name="home_story_library_summary">Download a chapter translation, or switch between the chapter database and API translation.</string>
-    <string name="home_story_library_active">Applied: %1$s · %2$s</string>
     <string name="home_story_library_active_plain">Applied: %1$s</string>
     <string name="home_story_library_disabled">Off: %1$s</string>
     <string name="home_story_library_update_badge">Update</string>
@@ -497,7 +496,6 @@
     <string name="story_library_ocr_summary">Reads only the dialogue, name and choice regions, and tolerates missing glyphs. Turn off to use the general OCR.</string>
     <string name="story_library_search_hint">Search chapters or events</string>
     <string name="story_library_filter_downloaded">Downloaded</string>
-    <string name="story_library_change_chapter">Change chapter</string>
     <string name="story_library_no_chapter">No chapter selected</string>
     <string name="story_library_no_chapter_body">Download and apply a chapter below.</string>
     <string name="story_library_browse_chapters">Browse chapters</string>

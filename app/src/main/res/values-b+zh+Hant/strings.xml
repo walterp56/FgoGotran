@@ -456,7 +456,6 @@
     <string name="dialogue_playback_pause_value">%1$d · %2$s</string>
     <string name="home_story_library_title">劇情庫</string>
     <string name="home_story_library_summary">選擇章節下載離線劇情翻譯，或在劇情庫中切換到 API 翻譯。</string>
-    <string name="home_story_library_active">已套用：%1$s · %2$s</string>
     <string name="home_story_library_active_plain">已套用：%1$s</string>
     <string name="home_story_library_disabled">已停用：%1$s</string>
     <string name="home_story_library_update_badge">可更新</string>
@@ -498,7 +497,6 @@
     <string name="story_library_ocr_summary">只讀對話、名字與選項區域，並容忍漏字；關閉後改用一般 OCR。</string>
     <string name="story_library_search_hint">搜尋章節、活動</string>
     <string name="story_library_filter_downloaded">已下載</string>
-    <string name="story_library_change_chapter">變更章節</string>
     <string name="story_library_no_chapter">尚未選擇章節</string>
     <string name="story_library_no_chapter_body">從下方選一章下載並套用。</string>
     <string name="story_library_browse_chapters">瀏覽章節</string>

@@ -25,7 +25,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -155,14 +154,9 @@ fun StoryActiveChapterHero(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = onChangeChapter,
-                    shape = FgoUiStyle.buttonShape,
-                    colors = FgoUiColors.outlinedButtonColors()
-                ) { Text(stringResource(R.string.story_library_change_chapter)) }
-                Spacer(Modifier.weight(1f))
                 Text(
                     text = stringResource(R.string.story_library_switch_title),
                     style = MaterialTheme.typography.labelMedium,
