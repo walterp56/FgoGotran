@@ -294,11 +294,20 @@ A batch file is **compact JSON** (`format: "compact-v1"`), about three times
 smaller than the old one-object-per-row shape, so reading a batch is cheap:
 
 ```text
-{event_id, story_library_id, locale, batch, batch_count, source_tsv_sha256,
+{event_id, chapter_id, story_library_id, locale, batch, batch_count, source_tsv_sha256,
  format, fields, scripts, script_part?, scenes, pending, controls?, glossary,
- previous_context, existing?, entries}
+ character_context?, previous_context, existing?, entries}
 ```
 
+- `chapter_id` is the stable Story Library identity (`event-<event-id>`,
+  `main-<war-id>`, or `interlude-<quest-id>`). On a Main Story or interlude
+  chapter `event_id` is `null`; do not invent one.
+- `character_context` appears only when a speaker in this batch has a profile in
+  `app/src/main/assets/translation/character_context_prompts.tsv`. Each entry has
+  `speaker`, `aliases`, `base_general`, `base_english`, `source_pattern`,
+  `conditional_general`, and `conditional_english`. Use it only for that speaker;
+  never apply one character's voice or verbal tic to another character. Follow
+  `conditional_*` only when the Japanese actually matches `source_pattern`.
 - `entries` holds one row per box/button in story order, a 5-tuple in `fields`
   order: `[entry_id, type, jp_name, jp_dialog, glossary_indexes]`.
   `glossary_indexes` point into the batch-level `glossary` array

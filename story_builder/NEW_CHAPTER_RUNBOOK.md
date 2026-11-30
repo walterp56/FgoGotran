@@ -2,7 +2,9 @@
 
 This is the operator runbook for translating a **new** Story Library chapter with
 one SQLite pack per chapter. It is not a guide for retranslating `event-80639`;
-leave that existing pack alone.
+leave that existing pack alone. For the chat-only, approval-gated flow where the
+user never runs commands, see
+[CHAT_OPERATOR_HANDBOOK.md](CHAT_OPERATOR_HANDBOOK.md).
 
 ## 0. Before starting
 
@@ -20,33 +22,57 @@ before the current quote/punctuation rules may still contain `「」` and will f
 
 ## 1. Find and prepare the chapter
 
-Use the Japanese event/chapter title:
+Use the Japanese event/chapter title.
+
+### Event
 
 ```powershell
-node story_builder/story-library.mjs lookup "<JP chapter or event title>"
-```
-
-The result gives the Atlas event ID. Then stage and build the JP TSV:
-
-```powershell
+node story_builder/story-library.mjs lookup "<JP event title>"
 node story_builder/story-library.mjs prepare <event-id>
 ```
+
+### Main Story
+
+Main Story is not in the event index. Use the war lookup:
+
+```powershell
+node story_builder/story-library.mjs lookup --war "<JP chapter title>"
+node story_builder/story-library.mjs prepare --war <war-id>
+```
+
+The chapter ID is `main-<war-id>`, for example `main-501`. Only `main` quests
+are included; free quests are excluded.
+
+### Interlude
+
+Interludes are individual `friendship` quests:
+
+```powershell
+node story_builder/story-library.mjs lookup --interlude "<JP interlude title>"
+node story_builder/story-library.mjs prepare --interlude <quest-id>
+```
+
+The chapter ID is `interlude-<quest-id>`, for example `interlude-91100102`.
+Use one DB per interlude.
 
 This writes under:
 
 ```text
-story_builder/work/event-<event-id>/
-  event-<event-id>.tsv
+story_builder/work/<chapter-id>/
+  <chapter-id>.tsv
   source-inventory.json
   validation.json
-story_builder/work/sources/event-<event-id>/
-story_builder/work/atlas-event-<event-id>.json
+story_builder/work/sources/<chapter-id>/
+story_builder/work/atlas-<chapter-id>.json
 ```
+
+For an event, `<chapter-id>` is `event-<event-id>`; for Main Story it is
+`main-<war-id>`; for an interlude it is `interlude-<quest-id>`.
 
 Check the status:
 
 ```powershell
-node story_builder/story-library.mjs size-tokens <event-id>
+node story_builder/story-library.mjs size-tokens <chapter-id>
 ```
 
 The work folder is ignored by Git. Do not commit story scripts or TSV content.
@@ -57,14 +83,14 @@ Create a private chapter sheet before translating. Keep it under the ignored wor
 folder, for example:
 
 ```text
-story_builder/work/event-<event-id>/translation/chapter-sheet.json
+story_builder/work/<chapter-id>/translation/chapter-sheet.json
 ```
 
 Suggested shape:
 
 ```json
 {
-  "chapterId": "event-<event-id>",
+  "chapterId": "<chapter-id>",
   "contentVersion": "YYYY.MM.DD.1",
   "characters": [
     {"jp": "...", "cn": "...", "tw": "...", "en": "...", "note": "speaker label"}
@@ -93,25 +119,32 @@ Rules:
 
 ## 3. Export translation batches
 
-For each locale:
+For each locale, using the chapter ID (`event-12345`, `main-501`, or
+`interlude-91100102`):
 
 ```powershell
-node story_builder/story-translation.mjs export <event-id> cn
-node story_builder/story-translation.mjs export <event-id> tw
-node story_builder/story-translation.mjs export <event-id> en
+node story_builder/story-translation.mjs export <chapter-id> cn
+node story_builder/story-translation.mjs export <chapter-id> tw
+node story_builder/story-translation.mjs export <chapter-id> en
 ```
 
 Batches and manifests are written under:
 
 ```text
-story_builder/work/event-<event-id>/translation/<locale>/
+story_builder/work/<chapter-id>/translation/<locale>/
 ```
 
 Use a fresh `responses/` directory. Do not copy responses from another chapter.
 
+Batches include a `character_context` entry automatically when a speaker in the
+batch has a profile in
+`app/src/main/assets/translation/character_context_prompts.tsv`. The worker must
+use it only for that speaker and follow conditional guidance only when the
+Japanese matches `source_pattern`; do not copy the rules to another character.
+
 ## 4. Translation-agent prompt
 
-Give the worker this prompt, replacing `<locale>`, `<event-id>`, and paths.
+Give the worker this prompt, replacing `<locale>`, `<chapter-id>`, and paths.
 The worker must read the workflow files rather than the old App API prompt.
 
 ```text
@@ -121,14 +154,14 @@ Read these files in order:
 1. story_builder/translation-agent.md
 2. story_builder/translation-agent-<locale>.md
 3. story_builder/translation-worker-brief.md
-4. story_builder/work/event-<event-id>/translation/chapter-sheet.json
+4. story_builder/work/<chapter-id>/translation/chapter-sheet.json
    (if present; it is binding)
 
 Input batch:
-story_builder/work/event-<event-id>/translation/<locale>/batch-XXX.json
+story_builder/work/<chapter-id>/translation/<locale>/batch-XXX.json
 
 Write only the response file:
-story_builder/work/event-<event-id>/translation/<locale>/responses/batch-XXX.json
+story_builder/work/<chapter-id>/translation/<locale>/responses/batch-XXX.json
 
 Rules:
 - Translate only pending rows; preserve entry IDs, names, types, and row order.
@@ -146,11 +179,11 @@ For a **pilot**, translate one batch only and stop for review.
 Run the validator on the batch or the whole response directory:
 
 ```powershell
-node story_builder/story-translation.mjs check <event-id> cn `
-  story_builder/work/event-<event-id>/translation/cn/responses/batch-001.json
+node story_builder/story-translation.mjs check <chapter-id> cn `
+  story_builder/work/<chapter-id>/translation/cn/responses/batch-001.json
 
-node story_builder/story-translation.mjs check <event-id> cn `
-  story_builder/work/event-<event-id>/translation/cn/responses
+node story_builder/story-translation.mjs check <chapter-id> cn `
+  story_builder/work/<chapter-id>/translation/cn/responses
 ```
 
 Repeat for `tw` and `en`.
@@ -174,38 +207,39 @@ Do not apply a pilot batch as partial production without the lead's explicit
 required rows:
 
 ```powershell
-node story_builder/story-translation.mjs apply <event-id> cn `
-  story_builder/work/event-<event-id>/translation/cn/responses
+node story_builder/story-translation.mjs apply <chapter-id> cn `
+  story_builder/work/<chapter-id>/translation/cn/responses
 
-node story_builder/story-translation.mjs apply <event-id> tw `
-  story_builder/work/event-<event-id>/translation/tw/responses
+node story_builder/story-translation.mjs apply <chapter-id> tw `
+  story_builder/work/<chapter-id>/translation/tw/responses
 
-node story_builder/story-translation.mjs apply <event-id> en `
-  story_builder/work/event-<event-id>/translation/en/responses
+node story_builder/story-translation.mjs apply <chapter-id> en `
+  story_builder/work/<chapter-id>/translation/en/responses
 ```
 
 Then:
 
 ```powershell
-node story_builder/story-translation.mjs status <event-id>
+node story_builder/story-translation.mjs status <chapter-id>
 ```
 
 ## 7. Build and package the one DB
 
-The chapter ID is usually `event-<event-id>`, matching the work folder.
+The chapter ID is `event-<event-id>` for an event, `main-<war-id>` for Main
+Story, or `interlude-<quest-id>` for an interlude, matching the work folder.
 
 ```powershell
-node story_builder/build-story-db.mjs event-<event-id>
-node story_builder/build-story-db.mjs event-<event-id> --check
+node story_builder/build-story-db.mjs <chapter-id>
+node story_builder/build-story-db.mjs <chapter-id> --check
 ```
 
 Package a new immutable version:
 
 ```powershell
-node story_builder/package-story-release.mjs event-<event-id> `
+node story_builder/package-story-release.mjs <chapter-id> `
   --version YYYY.MM.DD.1 --minimum-app-version 5.0.2
 
-node story_builder/package-story-release.mjs event-<event-id> --check
+node story_builder/package-story-release.mjs <chapter-id> --check
 ```
 
 Do not overwrite a version that users may already have cached. Use a new
@@ -254,7 +288,7 @@ Suggested private release record:
 
 ```json
 {
-  "chapterId": "event-<event-id>",
+  "chapterId": "<chapter-id>",
   "contentVersion": "YYYY.MM.DD.2",
   "previousVersion": "YYYY.MM.DD.1",
   "addedScripts": [],

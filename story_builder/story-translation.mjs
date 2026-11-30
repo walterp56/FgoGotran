@@ -4,6 +4,10 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripDialogueMarker } from './lib/dialogue-size.mjs';
 import { punctuationProblems } from './lib/punctuation-policy.mjs';
+import {
+  buildCharacterContextIndex,
+  characterContextsForSpeakers,
+} from './lib/character-context.mjs';
 
 // Translation handoff for the Story Library TSV.
 //
@@ -41,10 +45,10 @@ const MAX_GLOSSARY_PER_ROW = 5;
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const json = (value) => JSON.stringify(value, null, 2) + '\n';
-const usage = 'Usage: node story-translation.mjs export <event-id> <cn|tw|en> [work-dir] [--pretty]\n' +
-  '       node story-translation.mjs check <event-id> <cn|tw|en> [response-file-or-dir] [work-dir]\n' +
-  '       node story-translation.mjs apply <event-id> <cn|tw|en> <response-file-or-dir> [work-dir] [--allow-partial] [--replace] [--model <label>] [--harness <label>]\n' +
-  '       node story-translation.mjs status <event-id> [work-dir]';
+const usage = 'Usage: node story-translation.mjs export <event-id|chapter-id> <cn|tw|en> [work-dir] [--pretty]\n' +
+  '       node story-translation.mjs check <event-id|chapter-id> <cn|tw|en> [response-file-or-dir] [work-dir]\n' +
+  '       node story-translation.mjs apply <event-id|chapter-id> <cn|tw|en> <response-file-or-dir> [work-dir] [--allow-partial] [--replace] [--model <label>] [--harness <label>]\n' +
+  '       node story-translation.mjs status <event-id|chapter-id> [work-dir]';
 
 // ─── TSV ─────────────────────────────────────────────────────────────────────
 
@@ -100,8 +104,19 @@ async function readOptionalTsv(path) {
   }
 }
 
+function chapterKey(value) {
+  const raw = String(value ?? '');
+  if (/^\d+$/.test(raw)) return 'event-' + Number(raw);
+  if (/^[a-z0-9][a-z0-9-]*$/.test(raw)) return raw;
+  throw new Error('Invalid chapter ID: ' + raw);
+}
+
+function numericEventId(value) {
+  return /^\d+$/.test(String(value ?? '')) ? Number(value) : null;
+}
+
 function eventPaths(work, eventId) {
-  const id = 'event-' + eventId;
+  const id = chapterKey(eventId);
   return {
     work,
     id,
@@ -186,6 +201,12 @@ async function loadOfficialNames() {
   }
   officialNamesCache = { cnNames, twNames };
   return officialNamesCache;
+}
+
+async function loadCharacterContexts() {
+  const source = await readOptionalTsv(
+    join(repoRoot, 'app', 'src', 'main', 'assets', 'translation', 'character_context_prompts.tsv'));
+  return buildCharacterContextIndex([source.header, ...source.rows]);
 }
 
 function splitAliases(value) {
@@ -306,6 +327,7 @@ async function exportBatches(eventId, locale, work, flags) {
   const rows = book.chapter.rows;
   const overlayPath = join(book.paths.translation, locale, 'terms.json');
   const glossary = await loadGlossary(overlayPath);
+  const characterContexts = await loadCharacterContexts();
   // Compact batches: the translation contract only needs the source text, the
   // exact entry IDs, and the matching glossary. Emitting objects with every key
   // spelled out on every row made each batch ~713 bytes/row, of which the
@@ -331,6 +353,7 @@ async function exportBatches(eventId, locale, work, flags) {
     const existing = {};
     const scenes = [];
     const controls = new Map();
+    const speakers = new Set();
     rows.slice(start, end).forEach((row, offset) => {
       const index = start + offset;
       const entry = book.entries[index];
@@ -349,6 +372,7 @@ async function exportBatches(eventId, locale, work, flags) {
         refs.push(at);
       }
       if (needsTranslation(row)) pendingIds.push(entry.entry_id);
+      if (row[JP_NAME].trim()) speakers.add(row[JP_NAME]);
       if ((row[config.name] ?? '').trim() || (row[config.dialog] ?? '').trim()) {
         existing[entry.entry_id] = { name: row[config.name], dialog: row[config.dialog] };
       }
@@ -366,6 +390,7 @@ async function exportBatches(eventId, locale, work, flags) {
     batches.push({
       previous_context: start > previousStart ? rows.slice(previousStart, start)
         .map((row, offset) => contextItem(previousStart + offset)) : [],
+      character_context: characterContextsForSpeakers(characterContexts, speakers),
       glossary: glossaryEntries,
       entries,
       pending: pendingIds.length === entries.length ? 'all' : pendingIds,
@@ -381,7 +406,8 @@ async function exportBatches(eventId, locale, work, flags) {
   await mkdir(dir, { recursive: true });
   const manifest = {
     schema_version: 1,
-    event_id: Number(eventId),
+    event_id: numericEventId(eventId),
+    chapter_id: book.paths.id,
     story_library_id: book.paths.id,
     locale,
     label: config.label,
@@ -401,6 +427,9 @@ async function exportBatches(eventId, locale, work, flags) {
       traditional_overrides: glossary.overrides.rows.length,
       chapter_ledger: glossary.overlayEntries.length,
     },
+    character_context: {
+      profiles: characterContexts.profiles.length,
+    },
     created_at_utc: new Date().toISOString(),
   };
   const names = [];
@@ -408,7 +437,8 @@ async function exportBatches(eventId, locale, work, flags) {
     const name = 'batch-' + String(index + 1).padStart(3, '0') + '.json';
     const batch = batches[index];
     const body = {
-      event_id: Number(eventId),
+      event_id: numericEventId(eventId),
+      chapter_id: book.paths.id,
       story_library_id: book.paths.id,
       locale,
       batch: index + 1,
@@ -422,6 +452,7 @@ async function exportBatches(eventId, locale, work, flags) {
       pending: batch.pending,
       ...(Object.keys(batch.controls).length ? { controls: batch.controls } : {}),
       glossary: batch.glossary,
+      ...(batch.character_context.length ? { character_context: batch.character_context } : {}),
       previous_context: batch.previous_context,
       ...(Object.keys(batch.existing).length ? { existing: batch.existing } : {}),
       entries: batch.entries,
@@ -725,7 +756,8 @@ async function checkResponses(eventId, locale, input, work) {
     check: true,
     ok: errors.length === 0,
     locale,
-    event_id: Number(eventId),
+    event_id: numericEventId(eventId),
+    chapter_id: book.paths.id,
     entries: collected.chosen.size,
     missing_from_required: collected.missing.length,
     error_count: errors.length,
@@ -743,7 +775,7 @@ async function refreshManifests(work, eventId, tsvText, rows) {
   const refreshed = [];
   const tsvHash = sha256(tsvText);
   for (const [locale, config] of Object.entries(LOCALES)) {
-    const manifestPath = join(work, 'event-' + eventId, 'translation', locale, 'manifest.json');
+    const manifestPath = join(work, chapterKey(eventId), 'translation', locale, 'manifest.json');
     let manifest;
     try {
       manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
@@ -825,7 +857,8 @@ async function applyResponses(eventId, locale, input, work, flags) {
     const report = {
       applied: false,
       locale,
-      event_id: Number(eventId),
+      event_id: numericEventId(eventId),
+      chapter_id: book.paths.id,
       error_count: errors.length,
       errors: errors.slice(0, 20),
       warning_count: warnings.length,
@@ -920,7 +953,8 @@ async function applyResponses(eventId, locale, input, work, flags) {
   return {
     applied: true,
     locale,
-    event_id: Number(eventId),
+    event_id: numericEventId(eventId),
+    chapter_id: book.paths.id,
     applied_rows: applied.length,
     size_markers_stripped: sizeMarkersStripped,
     warnings: warnings.slice(0, 20),
@@ -999,7 +1033,7 @@ function parseArgs(argv) {
 async function main(argv) {
   const [action] = argv;
   const { positional, flags } = parseArgs(argv.slice(1));
-  if (!/^\d+$/.test(positional[0] ?? '')) throw new Error(usage);
+  if (!/^(?:\d+|[a-z0-9][a-z0-9-]*)$/.test(positional[0] ?? '')) throw new Error(usage);
   if (action === 'status') {
     if (positional.length < 1 || positional.length > 2) throw new Error(usage);
     const work = resolve(positional[1] ?? defaultWork);
@@ -1011,7 +1045,7 @@ async function main(argv) {
     const checkLocale = positional[1];
     if (!LOCALES[checkLocale]) throw new Error(usage);
     const checkWork = resolve(positional[3] ?? defaultWork);
-    const defaultInput = join(checkWork, 'event-' + Number(positional[0]), 'translation',
+    const defaultInput = join(checkWork, chapterKey(positional[0]), 'translation',
       checkLocale, 'responses');
     const report = await checkResponses(
       positional[0], checkLocale, resolve(positional[2] ?? defaultInput), checkWork);

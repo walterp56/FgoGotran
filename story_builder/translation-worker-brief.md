@@ -24,11 +24,17 @@ node story_builder/story-translation.mjs check <event> <locale> <response file>
 ## Batch format (`format: "compact-v1"`)
 
 ```text
-{event_id, story_library_id, locale, batch, batch_count, source_tsv_sha256,
+{event_id, chapter_id, story_library_id, locale, batch, batch_count, source_tsv_sha256,
  format, fields, scripts, script_part?, scenes, pending, controls?, glossary,
- previous_context, existing?, entries}
+ character_context?, previous_context, existing?, entries}
 ```
 
+- `chapter_id` is the stable identity (`event-<event-id>`, `main-<war-id>`, or
+  `interlude-<quest-id>`); `event_id` is `null` outside events.
+- `character_context`: speaker-specific profiles injected automatically for
+  speakers in this batch. Use the matching `speaker` only; never apply one
+  character's voice or verbal tic to another. Follow `conditional_*` only when
+  the Japanese matches `source_pattern`.
 - `entries`: story-order rows, a 5-tuple in `fields` order —
   `[entry_id, type, jp_name, jp_dialog, glossary_indexes]`.
 - `glossary_indexes` point into the batch-level `glossary`

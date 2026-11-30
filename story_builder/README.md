@@ -89,32 +89,59 @@ with `eventQuest` entries first. The agent confirms the single `eventQuest`
 match, reports the Atlas event ID, Story Library ID, and proposed paths, then
 waits for the user's `Approve <atlas-event-id>`.
 
+Main Story is not in the event index. For a main-story war:
+
+```powershell
+node story_builder/story-library.mjs lookup --war "<JP chapter name>"
+```
+
+This prints `atlas_war_id` and a `chapter_id` such as `main-501`. A war chapter
+contains only its `main` quests; `free` quests are excluded.
+
+Interludes are individual `friendship` quests under the Atlas interlude war:
+
+```powershell
+node story_builder/story-library.mjs lookup --interlude "<JP interlude name>"
+```
+
+This prints an `atlas_quest_id` and a `chapter_id` such as
+`interlude-91100102`. Each interlude is its own small chapter/DB.
+
 **Phase 2 — approve and build the TSV.** After approval:
 
 ```powershell
 node story_builder/story-library.mjs prepare 80639
+# or, for a main-story war:
+node story_builder/story-library.mjs prepare --war 501
+# or, for one interlude:
+node story_builder/story-library.mjs prepare --interlude 91100102
 ```
 
-`prepare` saves the Atlas event and war inventory in `work/atlas-event-80639.json`,
-downloads one UTF-8 `<script-id>.txt` per distinct script ID from the
-`static.atlasacademy.io` script URLs published in the war metadata into
-`work/sources/event-80639/`, and publishes `work/event-80639/event-80639.tsv`,
-`source-inventory.json`, and `validation.json`. It is idempotent
-(`status: already_prepared`) and rebuilds incomplete output. The work folder is
-Git-ignored, and the command's JSON is the handoff record. These paths use
-`80639` only as the reference event; substitute the approved `<event-id>`.
+`prepare` saves the Atlas event/war inventory in
+`work/atlas-<chapter-id>.json`, downloads one UTF-8 `<script-id>.txt` per
+distinct script ID from the `static.atlasacademy.io` script URLs published in
+the metadata into `work/sources/<chapter-id>/`, and publishes
+`work/<chapter-id>/<chapter-id>.tsv`, `source-inventory.json`, and
+`validation.json`. It is idempotent (`status: already_prepared`) and rebuilds
+incomplete output. The work folder is Git-ignored, and the command's JSON is the
+handoff record. These paths use `80639` only as the reference event; substitute
+the approved `<event-id>`, `main-<war-id>`, or `interlude-<quest-id>`.
 
 Maintenance commands: `stage` stops after the source handoff, `inventory`
-writes metadata only, and `build 80639 <local-source-dir>` re-converts
-already-staged sources without downloading. Do not source JP script text from
-any provider other than Atlas.
+writes metadata only, and `build <chapter-id> <local-source-dir>` re-converts
+already-staged sources without downloading. `main-501` and
+`interlude-91100102` are valid chapter IDs for the same commands. Do not source
+JP script text from any provider other than Atlas.
 
 The converter handles the line-based speaker, dialogue, choice, ruby, and
 template syntax exercised by the fixtures, plus the markup Atlas publishes in
 the JP raw script: `[#base:reading]` ruby, `[#word]` emphasis, `[#rrggbb]`,
 `[-]`, `[line N]`, `[r]`, `[sr]`, `[&male:female]` and `[%N]` templates, inline
 stage commands, `=spot[...]` speaker metadata, and `[backlogStart]` narration
-boxes. `[line N]` is a draw command, not a character: the game paints a rule N
+boxes. Main-story scripts also use voice, colour, and effect commands inside a
+box (`[tVoice ...]`, `[wait tVoice]`, `[FF4040]`, `[effectmessage ...]`); these
+are presentation only and are ignored. `[line N]` is a draw command, not a
+character: the game paints a rule N
 character-widths long, so the table stores it as N `―` characters inline
 (`[line 3]『禁門』だ。` → `―――『禁門』だ。`). Normalization removes the bar
 characters again, so the exact `jp_norm`/`jp_hash` stay unchanged and OCR that
@@ -137,14 +164,19 @@ orchestrator keeps the speaker-name and term tables that bind them.
 
 ```powershell
 node story_builder/story-translation.mjs export 80639 cn
-# translate the batches under work/event-80639/translation/cn/, saving responses
+# main story uses its chapter id:
+node story_builder/story-translation.mjs export main-501 cn
+# one interlude uses its quest chapter id:
+node story_builder/story-translation.mjs export interlude-91100102 cn
+# translate the batches under work/<chapter-id>/translation/cn/, saving responses
 node story_builder/story-translation.mjs check 80639 cn   # read-only validation
 node story_builder/story-translation.mjs apply 80639 cn story_builder/work/event-80639/translation/cn/responses
 node story_builder/story-translation.mjs status 80639
 ```
 
 The commands use `80639` only as the reference event; replace it with the target
-Atlas event ID. The paths become `work/event-<event-id>/...`.
+Atlas event ID or with a chapter ID such as `main-501` or
+`interlude-91100102`. The paths become `work/<chapter-id>/...`.
 
 `export` writes `manifest.json` and `batch-XXX.json` in story order as compact
 rows (`format: "compact-v1"`: `entry_id`, `type`, `jp_name`, `jp_dialog`, and
@@ -154,10 +186,14 @@ the previous six rows for continuity. A batch never straddles a subchapter: it
 is one `script` (or one equal part of it when it exceeds `MAX_BATCH_SIZE = 60`
 rows), it lists that id in `scripts`, and a split scene adds
 `script_part: [part, parts]`. `previous_context` therefore only ever reaches
-back inside the same scene; a batch that opens a scene starts with none. The
-reference pack (4,521 rows, 39 scripts) exports as 94 batches instead of 114
-fixed 40-row windows, none of which splits a scene across workers. `--pretty` indents
-the same fields for human reading. The locale agents work offline and deep: translation
+back inside the same scene; a batch that opens a scene starts with none. When a
+speaker in the batch has a profile in
+`app/src/main/assets/translation/character_context_prompts.tsv`, the batch also
+carries only that speaker's `character_context` (base style, source pattern, and
+conditional guidance). It is not a full character bible. The reference pack
+(4,521 rows, 39 scripts) exports as 94 batches instead of 114 fixed 40-row
+windows, none of which splits a scene across workers. `--pretty` indents the
+same fields for human reading. The locale agents work offline and deep: translation
 quality is the only budget, the app prompt (`PromptBuilder.kt`) is a style
 reference rather than a template, and the shipped glossary is advisory because
 newest chapters introduce terms the DB does not know yet. New terms are decided
@@ -208,8 +244,9 @@ validate the multilingual TSV, and generate SQLite and catalog artifacts. The
 coordinator verifies the handoffs and reports counts, IDs, and issue types to
 the owner. Official translations keep their wording. Generated translations
 carry their review state. See the operator step-by-step in
-[NEW_CHAPTER_RUNBOOK.md](NEW_CHAPTER_RUNBOOK.md); the project glossary format is
-in [term_builder/README.md](../term_builder/README.md).
+[NEW_CHAPTER_RUNBOOK.md](NEW_CHAPTER_RUNBOOK.md), the chat-only approval flow in
+[CHAT_OPERATOR_HANDBOOK.md](CHAT_OPERATOR_HANDBOOK.md); the project glossary
+format is in [term_builder/README.md](../term_builder/README.md).
 
 ## Day-by-day releases (one DB per chapter)
 

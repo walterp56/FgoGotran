@@ -8,6 +8,8 @@ import { dialogueSizeOf, stripDialogueMarker } from './lib/dialogue-size.mjs';
 
 const atlas = 'https://api.atlasacademy.io';
 const atlasEventIndex = atlas + '/export/JP/nice_event.json';
+const atlasWarIndex = atlas + '/export/JP/nice_war.json';
+const atlasInterludeWarId = 1003;
 const atlasScriptHost = 'static.atlasacademy.io';
 const defaultWork = fileURLToPath(new URL('./work/', import.meta.url));
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -16,11 +18,15 @@ const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
 const validScriptId = (id) => typeof id === 'string' && /^\d{1,32}$/.test(id);
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 const usage = 'Usage: node story-library.mjs lookup "<JP chapter name>"\n' +
+  '       node story-library.mjs lookup --war "<JP chapter name>"\n' +
+  '       node story-library.mjs lookup --interlude "<JP interlude name>"\n' +
   '       node story-library.mjs prepare <event-id> [work-dir]\n' +
-  '       node story-library.mjs stage <event-id> [work-dir]\n' +
-  '       node story-library.mjs inventory <event-id> [work-dir]\n' +
-  '       node story-library.mjs build <event-id> <local-source-dir> [work-dir]\n' +
-  '       node story-library.mjs size-tokens <event-id> [work-dir]';
+  '       node story-library.mjs prepare --war <war-id> [work-dir]\n' +
+  '       node story-library.mjs prepare --interlude <quest-id> [work-dir]\n' +
+  '       node story-library.mjs stage <event-id|main-<war-id>|interlude-<quest-id>> [work-dir]\n' +
+  '       node story-library.mjs inventory <event-id|main-<war-id>|interlude-<quest-id>> [work-dir]\n' +
+  '       node story-library.mjs build <event-id|main-<war-id>|interlude-<quest-id>> <local-source-dir> [work-dir]\n' +
+  '       node story-library.mjs size-tokens <event-id|main-<war-id>|interlude-<quest-id>> [work-dir]';
 
 function scriptUrl(scriptId, value) {
   if (typeof value !== 'string' || !value) {
@@ -34,7 +40,7 @@ function scriptUrl(scriptId, value) {
   return url.href;
 }
 
-function warOccurrences(war) {
+function warOccurrences(war, { questTypes = null } = {}) {
   const occurrences = [];
   if (war.scriptId && war.scriptId !== 'NONE') {
     occurrences.push({
@@ -42,7 +48,8 @@ function warOccurrences(war) {
       script_id: war.scriptId, script_url: scriptUrl(war.scriptId, war.script),
     });
   }
-  const quests = war.spots.flatMap((spot) => spot.quests);
+  const quests = war.spots.flatMap((spot) => spot.quests)
+    .filter((quest) => !questTypes || questTypes.has(quest.type));
   for (const quest of quests) {
     for (const phase of quest.phaseScripts) {
       for (const [index, script] of phase.scripts.entries()) {
@@ -94,14 +101,36 @@ function validOccurrence(row) {
       (positiveInteger(row.quest_id) && positiveInteger(row.phase)));
 }
 
-function checkInventory(inventory, eventId) {
+function inventoryIdentity(inventory) {
+  const kind = inventory.atlas_source_kind ??
+    (inventory.atlas_event_id ? 'event' : inventory.atlas_quest_id ? 'quest' : 'war');
+  const sourceId = kind === 'event'
+    ? inventory.atlas_event_id
+    : kind === 'quest'
+      ? inventory.atlas_quest_id
+      : inventory.atlas_war_id;
+  return {
+    kind,
+    sourceId,
+    chapterId: inventory.story_library_id,
+  };
+}
+
+function checkInventory(inventory, expected) {
   const rows = inventory.script_occurrences;
-  if (inventory.schema_version !== 2 || inventory.atlas_event_id !== eventId ||
-    inventory.story_library_id !== 'event-' + eventId || inventory.region !== 'JP' ||
+  const identity = inventoryIdentity(inventory);
+  const expectedChapter = expected.chapterId ?? (expected.kind === 'event'
+    ? 'event-' + expected.id
+    : expected.kind === 'quest'
+      ? 'interlude-' + expected.id
+      : 'main-' + expected.id);
+  if (inventory.schema_version !== 2 || identity.kind !== expected.kind ||
+    identity.sourceId !== expected.id || inventory.story_library_id !== expectedChapter ||
+    inventory.region !== 'JP' ||
     !Array.isArray(rows) || !rows.length ||
     rows.some((row) => !validOccurrence(row)) ||
     new Set(rows.map(occurrenceSlot)).size !== rows.length) {
-    throw new Error('Inventory has an invalid event identity or script reference');
+    throw new Error('Inventory has an invalid ' + expected.kind + ' identity or script reference');
   }
 }
 
@@ -129,6 +158,9 @@ async function inventoryEvent(eventId) {
   const inventory = {
     schema_version: 2,
     story_library_id: 'event-' + eventId,
+    story_kind: 'event',
+    atlas_source_kind: 'event',
+    atlas_source_id: eventId,
     region: 'JP',
     atlas_event_id: eventId,
     atlas_revision: before,
@@ -136,7 +168,79 @@ async function inventoryEvent(eventId) {
     sources,
     script_occurrences: occurrences,
   };
-  checkInventory(inventory, eventId);
+  checkInventory(inventory, { kind: 'event', id: eventId, chapterId: 'event-' + eventId });
+  return inventory;
+}
+
+async function inventoryWar(warId) {
+  const before = (await metadata('/info')).data.JP;
+  const { data: war, ...warSource } = await metadata('/nice/JP/war/' + warId);
+  if (war.id !== warId || !Array.isArray(war.spots) || !war.spots.length) {
+    throw new Error('Atlas war has an invalid identity or no spots');
+  }
+  const occurrences = warOccurrences(war, { questTypes: new Set(['main']) });
+  if (!occurrences.length) {
+    throw new Error('Atlas war ' + warId + ' has no main-story scripts');
+  }
+  const after = (await metadata('/info')).data.JP;
+  if (!before?.hash || before.hash !== after?.hash || before.timestamp !== after?.timestamp) {
+    throw new Error('Atlas JP data changed during inventory lookup. Retry the inventory.');
+  }
+  const chapterId = 'main-' + warId;
+  const inventory = {
+    schema_version: 2,
+    story_library_id: chapterId,
+    story_kind: 'main',
+    atlas_source_kind: 'war',
+    atlas_source_id: warId,
+    region: 'JP',
+    atlas_war_id: warId,
+    atlas_revision: before,
+    retrieved_at_utc: new Date().toISOString(),
+    sources: [warSource],
+    script_occurrences: occurrences,
+  };
+  checkInventory(inventory, { kind: 'war', id: warId, chapterId });
+  return inventory;
+}
+
+async function inventoryInterlude(questId) {
+  const before = (await metadata('/info')).data.JP;
+  const { data: quest, ...questSource } = await metadata('/nice/JP/quest/' + questId);
+  if (quest.id !== questId || quest.type !== 'friendship' ||
+    !positiveInteger(quest.warId) || !Array.isArray(quest.phaseScripts)) {
+    throw new Error('Atlas quest is not a valid interlude');
+  }
+  const war = {
+    id: quest.warId,
+    scriptId: 'NONE',
+    script: '',
+    spots: [{ quests: [quest] }],
+  };
+  const occurrences = warOccurrences(war);
+  if (!occurrences.length) {
+    throw new Error('Atlas interlude quest ' + questId + ' has no scripts');
+  }
+  const after = (await metadata('/info')).data.JP;
+  if (!before?.hash || before.hash !== after?.hash || before.timestamp !== after?.timestamp) {
+    throw new Error('Atlas JP data changed during inventory lookup. Retry the inventory.');
+  }
+  const chapterId = 'interlude-' + questId;
+  const inventory = {
+    schema_version: 2,
+    story_library_id: chapterId,
+    story_kind: 'interlude',
+    atlas_source_kind: 'quest',
+    atlas_source_id: questId,
+    region: 'JP',
+    atlas_war_id: quest.warId,
+    atlas_quest_id: questId,
+    atlas_revision: before,
+    retrieved_at_utc: new Date().toISOString(),
+    sources: [questSource],
+    script_occurrences: occurrences,
+  };
+  checkInventory(inventory, { kind: 'quest', id: questId, chapterId });
   return inventory;
 }
 
@@ -160,7 +264,7 @@ async function lookupChapter(query) {
   const candidates = events
     .filter((event) => {
       const title = titleKey(event.name);
-      return title.includes(needle) || needle.includes(title);
+      return !!title && (title.includes(needle) || needle.includes(title));
     })
     .map((event) => ({
       atlas_event_id: event.id,
@@ -171,6 +275,57 @@ async function lookupChapter(query) {
     }))
     .sort((a, b) => (b.type === 'eventQuest') - (a.type === 'eventQuest') ||
       a.atlas_event_id - b.atlas_event_id);
+  return { query, read_only: true, candidates };
+}
+
+async function lookupInterlude(query) {
+  const needle = titleKey(query);
+  if (!needle) throw new Error('A JP interlude name is required for lookup --interlude');
+  const { data: war } = await metadata('/nice/JP/war/' + atlasInterludeWarId);
+  const quests = war.spots.flatMap((spot) => spot.quests);
+  const candidates = quests
+    .filter((quest) => quest.type === 'friendship')
+    .filter((quest) => {
+      const title = titleKey(quest.name || quest.originalName);
+      return !!title && (title.includes(needle) || needle.includes(title));
+    })
+    .map((quest) => ({
+      atlas_source_kind: 'quest',
+      atlas_quest_id: quest.id,
+      chapter_id: 'interlude-' + quest.id,
+      name: String(quest.name ?? '').replace(/\s+/g, ' ').trim(),
+      war_id: quest.warId,
+      phases: quest.phases?.length ?? quest.phaseScripts?.length ?? 0,
+      script_count: (quest.phaseScripts ?? []).reduce((sum, phase) => sum + phase.scripts.length, 0),
+    }))
+    .sort((a, b) => a.atlas_quest_id - b.atlas_quest_id);
+  return { query, read_only: true, candidates };
+}
+
+async function lookupWar(query) {
+  const needle = titleKey(query);
+  if (!needle) throw new Error('A JP chapter name is required for lookup --war');
+  const response = await fetch(atlasWarIndex, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!response.ok) throw new Error('Atlas war index HTTP ' + response.status);
+  const wars = JSON.parse(utf8.decode(Buffer.from(await response.arrayBuffer())));
+  if (!Array.isArray(wars)) throw new Error('Atlas war index has an unexpected shape');
+  const candidates = wars
+    .filter((war) => {
+      const title = titleKey(war.longName || war.name);
+      return !!title && (title.includes(needle) || needle.includes(title));
+    })
+    .map((war) => ({
+      atlas_source_kind: 'war',
+      atlas_war_id: war.id,
+      chapter_id: 'main-' + war.id,
+      name: String(war.name ?? '').replace(/\s+/g, ' ').trim(),
+      long_name: String(war.longName ?? '').replace(/\s+/g, ' ').trim(),
+      event_id: war.eventId ?? 0,
+    }))
+    .sort((a, b) => a.atlas_war_id - b.atlas_war_id);
   return { query, read_only: true, candidates };
 }
 
@@ -437,72 +592,156 @@ async function completedPreparation(work, id) {
   }
 }
 
+function parseChapterArg(raw) {
+  if (/^\d+$/.test(raw ?? '')) {
+    const id = Number(raw);
+    if (!positiveInteger(id)) throw new Error(usage);
+    return { chapterId: 'event-' + id, source: { kind: 'event', id, chapterId: 'event-' + id } };
+  }
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(raw ?? '')) throw new Error(usage);
+  const main = /^main-(\d+)$/.exec(raw);
+  if (main) return { chapterId: raw, source: { kind: 'war', id: Number(main[1]), chapterId: raw } };
+  const interlude = /^interlude-(\d+)$/.exec(raw);
+  if (interlude) {
+    return { chapterId: raw, source: { kind: 'quest', id: Number(interlude[1]), chapterId: raw } };
+  }
+  return { chapterId: raw, source: { kind: null, id: null, chapterId: raw } };
+}
+
+async function readInventoryFile(work, chapterId) {
+  return JSON.parse(await readFile(join(work, 'atlas-' + chapterId + '.json'), 'utf8'));
+}
+
+async function inventoryFor(work, chapterId, source, { create = false } = {}) {
+  try {
+    const inventory = await readInventoryFile(work, chapterId);
+    const identity = inventoryIdentity(inventory);
+    checkInventory(inventory, {
+      kind: identity.kind,
+      id: identity.sourceId,
+      chapterId,
+    });
+    return inventory;
+  } catch (error) {
+    if (error.code !== 'ENOENT' || !create || !source?.kind) throw error;
+  }
+  const inventory = source.kind === 'war'
+    ? await inventoryWar(source.id)
+    : source.kind === 'quest'
+      ? await inventoryInterlude(source.id)
+      : await inventoryEvent(source.id);
+  await mkdir(work, { recursive: true });
+  await writeInventory(work, 'atlas-' + chapterId + '.json', inventory);
+  return inventory;
+}
+
 async function main(argv) {
   const [action, ...rest] = argv;
   if (action === 'lookup') {
+    if (rest.length === 2 && rest[0] === '--war') {
+      console.log(JSON.stringify(await lookupWar(rest[1]), null, 2));
+      return;
+    }
+    if (rest.length === 2 && rest[0] === '--interlude') {
+      console.log(JSON.stringify(await lookupInterlude(rest[1]), null, 2));
+      return;
+    }
     if (rest.length !== 1) throw new Error(usage);
     console.log(JSON.stringify(await lookupChapter(rest[0]), null, 2));
     return;
   }
-  const [id, ...args] = rest;
-  const eventId = Number(id);
+
   const isBuild = action === 'build';
-  if (!/^\d+$/.test(id ?? '') || !positiveInteger(eventId) ||
-    !['inventory', 'stage', 'build', 'prepare', 'size-tokens'].includes(action) ||
-    (isBuild ? args.length < 1 || args.length > 2 : args.length > 1)) {
+  const warPrepare = action === 'prepare' && rest[0] === '--war';
+  const interludePrepare = action === 'prepare' && rest[0] === '--interlude';
+  const specialPrepare = warPrepare || interludePrepare;
+  if (!['inventory', 'stage', 'build', 'prepare', 'size-tokens'].includes(action) ||
+    (specialPrepare ? rest.length < 2 || rest.length > 3 : rest.length < 1 ||
+      rest.length > (isBuild ? 3 : 2))) {
     throw new Error(usage);
   }
-  const work = resolve(args[isBuild ? 1 : 0] ?? defaultWork);
-  const idName = 'event-' + eventId;
-  const inventoryFile = 'atlas-' + idName + '.json';
+
+  let chapter;
+  let work;
+  let localSource = null;
+  if (specialPrepare) {
+    const sourceId = Number(rest[1]);
+    if (!positiveInteger(sourceId)) throw new Error(usage);
+    const chapterId = warPrepare ? 'main-' + sourceId : 'interlude-' + sourceId;
+    chapter = {
+      chapterId,
+      source: { kind: warPrepare ? 'war' : 'quest', id: sourceId, chapterId },
+    };
+    work = resolve(rest[2] ?? defaultWork);
+  } else {
+    chapter = parseChapterArg(rest[0]);
+    const args = rest.slice(1);
+    if (isBuild) {
+      localSource = resolve(args[0]);
+      work = resolve(args[1] ?? defaultWork);
+    } else {
+      work = resolve(args[0] ?? defaultWork);
+    }
+  }
+  const { chapterId, source } = chapter;
   const paths = () => ({
-    story_library_id: idName,
-    metadata_path: join(work, inventoryFile),
-    jp_source_directory: sourceFolder(work, idName),
+    story_library_id: chapterId,
+    metadata_path: join(work, 'atlas-' + chapterId + '.json'),
+    jp_source_directory: sourceFolder(work, chapterId),
   });
+
   if (action === 'prepare') {
-    const completed = await completedPreparation(work, idName);
+    const completed = await completedPreparation(work, chapterId);
     if (completed) {
       console.log(JSON.stringify({ ...paths(), ...completed }));
       return;
     }
   }
+
   let inventory;
-  if (isBuild) {
-    inventory = JSON.parse(await readFile(join(work, inventoryFile), 'utf8'));
-    checkInventory(inventory, eventId);
-  } else {
-    inventory = await inventoryEvent(eventId);
+  if (action === 'prepare') {
+    inventory = source.kind === 'war'
+      ? await inventoryWar(source.id)
+      : source.kind === 'quest'
+        ? await inventoryInterlude(source.id)
+        : source.kind === 'event'
+          ? await inventoryEvent(source.id)
+          : null;
+    if (!inventory) throw new Error('prepare needs an event ID, --war <war-id>, or --interlude <quest-id>');
     await mkdir(work, { recursive: true });
-    await writeInventory(work, inventoryFile, inventory);
+    await writeInventory(work, 'atlas-' + chapterId + '.json', inventory);
+  } else {
+    inventory = await inventoryFor(work, chapterId, source, { create: action !== 'build' });
   }
+
   if (action === 'inventory') {
     console.log(JSON.stringify({
-      story_library_id: idName,
+      story_library_id: chapterId,
+      story_kind: inventory.story_kind ?? inventoryIdentity(inventory).kind,
       script_occurrences: inventory.script_occurrences.length,
       distinct_script_ids: scriptIds(inventory).size,
-      inventory_path: join(work, inventoryFile),
+      inventory_path: join(work, 'atlas-' + chapterId + '.json'),
     }));
     return;
   }
   if (action === 'size-tokens') {
-    console.log(JSON.stringify({ ...(await patchSizeTokens(work, idName)), ...paths() }));
+    console.log(JSON.stringify({ ...(await patchSizeTokens(work, chapterId)), ...paths() }));
     return;
   }
   const sources = isBuild
-    ? await readSources(inventory, resolve(args[0]))
+    ? await readSources(inventory, localSource)
     : await stageSources(work, inventory);
   if (action === 'stage') {
     console.log(JSON.stringify({ ...paths(), jp_files: sources.size }));
     return;
   }
   const { files, validation } = chapterFiles(inventory, sources);
-  await publish(work, idName, files);
+  await publish(work, chapterId, files);
   console.log(JSON.stringify({
     ...validation,
     ...paths(),
     jp_files: sources.size,
-    tsv_path: join(work, idName, idName + '.tsv'),
+    tsv_path: join(work, chapterId, chapterId + '.tsv'),
   }));
 }
 

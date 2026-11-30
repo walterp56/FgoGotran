@@ -1,6 +1,6 @@
 import { DIALOGUE_MARKERS } from './lib/dialogue-size.mjs';
 
-const choice = /^？([1-6])：(.*)$/;
+const choice = /^？([1-6])(?:,\d+)?：(.*)$/;
 const boundary = /^\[(?:k|messageOff|end)\]$/;
 const standaloneCommand = /^(?:\[[a-z][a-z0-9]*(?: [^\[\]\r\n]*)?\])+$/i;
 const visibleTag = /\[(?:#[^\[\]]+|%[0-9]+|&[^\[\]]+|r|sr)\]/;
@@ -27,7 +27,7 @@ function displayText(text, fail) {
     if (ruby) return ruby[1] + '〈' + ruby[2] + '〉';
     const mark = emphasis.exec(value);
     if (mark && !/^[0-9a-f]{6}$/i.test(mark[1])) return '⟦' + mark[1] + '⟧';
-    if (/^(?:%[0-9]+|&[^:]+:.+)$/.test(value)) return tag;
+    if (/^(?:%[0-9]+|&[^:]+:.*)$/.test(value)) return tag;
     if (value === 'r' || value === 'sr') return '\n';
     // `[line N]` is a draw command: the game (and the Atlas viewer) paints a
     // horizontal rule N character-widths long. Store it as the visible bar so the
@@ -41,7 +41,8 @@ function displayText(text, fail) {
 }
 
 // This parser handles the line grammar exercised by the Story Library fixtures.
-// Script commands that affect a visible box need evidence before conversion.
+// Standalone presentation commands inside a box are ignored; visible text and
+// the known control tags still need explicit conversion.
 export function parseJapaneseScript(scriptId, source) {
   return parseJapaneseScriptDetailed(scriptId, source).entries;
 }
@@ -133,9 +134,6 @@ export function parseJapaneseScriptDetailed(scriptId, source) {
       continue;
     }
     if (standaloneCommand.test(line) && !visibleTag.test(line)) {
-      if (box && !/^(?:\[line [0-9]+\])+$/i.test(line)) {
-        fail('unsupported command inside a dialogue box');
-      }
       continue;
     }
     if (!box) fail('visible text outside a dialogue box');
