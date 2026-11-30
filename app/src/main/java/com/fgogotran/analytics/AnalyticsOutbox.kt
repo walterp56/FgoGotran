@@ -58,7 +58,8 @@ data class AnalyticsState(
     @SerialName("app_version") val appVersion: String,
     @SerialName("app_version_code") val appVersionCode: Long,
     @SerialName("ui_language") val uiLanguage: String,
-    @SerialName("last_successful_backend") val lastSuccessfulBackend: String? = null
+    @SerialName("last_successful_backend") val lastSuccessfulBackend: String? = null,
+    @SerialName("story_library_used") val storyLibraryUsed: Boolean = false
 ) {
     init {
         require(revision in 0..AnalyticsProtocol.MAX_REVISION)
@@ -73,16 +74,20 @@ data class AnalyticsDailyFacts(
     @SerialName("app_opened") val appOpened: Boolean = false,
     @SerialName("game_servers") val gameServers: Set<String> = emptySet(),
     @SerialName("translation_targets") val translationTargets: Set<String> = emptySet(),
-    @SerialName("voice_servers") val voiceServers: Set<String> = emptySet()
+    @SerialName("voice_servers") val voiceServers: Set<String> = emptySet(),
+    @SerialName("story_library_used") val storyLibraryUsed: Boolean = false,
+    @SerialName("story_library_targets") val storyLibraryTargets: Set<String> = emptySet()
 ) {
     init {
         require(AnalyticsProtocol.validDate(date))
         require(gameServers.all { it in AnalyticsProtocol.servers })
         require(translationTargets.all { it in AnalyticsProtocol.languages })
         require(voiceServers.all { it in AnalyticsProtocol.servers })
+        require(storyLibraryTargets.all { it in AnalyticsProtocol.languages })
     }
 
-    fun isEmpty() = !appOpened && gameServers.isEmpty() && translationTargets.isEmpty() && voiceServers.isEmpty()
+    fun isEmpty() = !appOpened && gameServers.isEmpty() && translationTargets.isEmpty() &&
+        voiceServers.isEmpty() && !storyLibraryUsed && storyLibraryTargets.isEmpty()
 
     fun union(other: AnalyticsDailyFacts): AnalyticsDailyFacts {
         require(date == other.date)
@@ -90,7 +95,9 @@ data class AnalyticsDailyFacts(
             appOpened = appOpened || other.appOpened,
             gameServers = (gameServers + other.gameServers).toSortedSet(),
             translationTargets = (translationTargets + other.translationTargets).toSortedSet(),
-            voiceServers = (voiceServers + other.voiceServers).toSortedSet()
+            voiceServers = (voiceServers + other.voiceServers).toSortedSet(),
+            storyLibraryUsed = storyLibraryUsed || other.storyLibraryUsed,
+            storyLibraryTargets = (storyLibraryTargets + other.storyLibraryTargets).toSortedSet()
         )
     }
 
@@ -100,7 +107,9 @@ data class AnalyticsDailyFacts(
             appOpened = appOpened && !other.appOpened,
             gameServers = (gameServers - other.gameServers).toSortedSet(),
             translationTargets = (translationTargets - other.translationTargets).toSortedSet(),
-            voiceServers = (voiceServers - other.voiceServers).toSortedSet()
+            voiceServers = (voiceServers - other.voiceServers).toSortedSet(),
+            storyLibraryUsed = storyLibraryUsed && !other.storyLibraryUsed,
+            storyLibraryTargets = (storyLibraryTargets - other.storyLibraryTargets).toSortedSet()
         )
     }
 }
@@ -159,7 +168,7 @@ data class AnalyticsOutbox(
         require(revision <= AnalyticsProtocol.MAX_REVISION)
         return copy(state = AnalyticsState(
             revision, profile.appVersion, profile.appVersionCode, profile.uiLanguage,
-            previous?.lastSuccessfulBackend
+            previous?.lastSuccessfulBackend, previous?.storyLibraryUsed ?: false
         ))
     }
 
@@ -172,9 +181,14 @@ data class AnalyticsOutbox(
     fun withSuccess(success: AnalyticsSuccess): AnalyticsOutbox {
         val previous = checkNotNull(state) { "Profile must exist before success recording" }
         val backend = success.backend ?: previous.lastSuccessfulBackend
-        val recorded = if (backend == previous.lastSuccessfulBackend) this
+        val storyLibraryUsed = previous.storyLibraryUsed || success.daily.storyLibraryUsed
+        val changed = backend != previous.lastSuccessfulBackend ||
+            storyLibraryUsed != previous.storyLibraryUsed
+        val recorded = if (!changed) this
         else copy(state = previous.copy(
-            revision = previous.revision + 1, lastSuccessfulBackend = backend
+            revision = previous.revision + 1,
+            lastSuccessfulBackend = backend,
+            storyLibraryUsed = storyLibraryUsed
         ))
         return recorded.withDaily(success.daily)
     }

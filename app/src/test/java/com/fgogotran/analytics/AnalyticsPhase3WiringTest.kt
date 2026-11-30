@@ -33,6 +33,15 @@ class AnalyticsPhase3WiringTest {
         assertTrue(source("crop/CropResultOverlay.kt").contains("fun show(bounds: Rect, bitmap: Bitmap): Boolean"))
     }
 
+    @Test fun `story analytics reports only after a chapter database render`() {
+        val service = source("accessibility/FgoAccessibilityService.kt")
+        val block = service.substringAfter("private fun reportRenderedSceneUsage(")
+            .substringBefore("private fun maybeSpeakRenderedDialogue(")
+        assertTrue(block.contains("translation.chapterPack"))
+        assertTrue(block.contains("result.backend == \"chapter-db\""))
+        assertTrue(block.contains("reportStoryLibraryDisplayed"))
+    }
+
     @Test fun `battle reports on first draw once per retained result not translation completion`() {
         val battle = source("battle/BattleSubtitleController.kt")
         val pump = battle.substringAfter("private fun pumpTranslations()").substringBefore("fun refreshCaption()")

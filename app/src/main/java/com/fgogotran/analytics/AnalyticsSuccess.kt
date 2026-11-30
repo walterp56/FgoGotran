@@ -34,5 +34,17 @@ data class AnalyticsSuccess(
         fun voice(date: String, origin: AnalyticsUsageOrigin) = AnalyticsSuccess(
             AnalyticsDailyFacts(date, gameServers = setOf(origin.server), voiceServers = setOf(origin.server))
         )
+
+        /** A dialogue or choice was painted from a downloaded chapter pack. */
+        fun storyLibrary(date: String, targetLanguage: String): AnalyticsSuccess {
+            require(targetLanguage in AnalyticsProtocol.languages)
+            return AnalyticsSuccess(
+                AnalyticsDailyFacts(
+                    date,
+                    storyLibraryUsed = true,
+                    storyLibraryTargets = setOf(targetLanguage)
+                )
+            )
+        }
     }
 }

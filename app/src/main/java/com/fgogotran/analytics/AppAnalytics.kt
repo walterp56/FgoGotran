@@ -116,6 +116,14 @@ class AppAnalytics @Inject constructor(
         recordSuccess { AnalyticsSuccess.translation(currentUtcDate(), origin, displayed) }
     }
 
+    /**
+     * Call only after a dialogue/choice was actually painted from the chapter DB.
+     * A pack hit proves the DB was downloaded and verified; a download alone does not count.
+     */
+    fun reportStoryLibraryDisplayed(targetLanguage: String) {
+        if (!BuildConfig.AWS_USAGE_ANALYTICS_ENABLED) return
+        recordSuccess { AnalyticsSuccess.storyLibrary(currentUtcDate(), targetLanguage) }
+    }
     /** Call immediately after actual playback starts, including cached audio. */
     fun reportVoicePlaybackStarted(origin: AnalyticsUsageOrigin) {
         if (!BuildConfig.AWS_USAGE_ANALYTICS_ENABLED) return

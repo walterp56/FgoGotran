@@ -3343,12 +3343,22 @@ class FgoAccessibilityService : AccessibilityService() {
         source.regions.filter { it.region.region == TextRegion.CHOICE_BUTTON }.zip(translation.choices)
             .filter { (region, _) -> region.region in displayedRegions }
             .forEach { (_, result) -> displayed.add(result) }
+        val storyDisplayed = if (translation.chapterPack && !translation.storyFallback) {
+            displayed.filter { result ->
+                result.backend == "chapter-db" && !result.isFailure && result.translatedText.isNotBlank()
+            }
+        } else {
+            emptyList()
+        }
         // Source-name fallback alone is not a successful translation workflow.
-        if (displayed.none { it.countsAsUsage && !it.isFailure && it.backend != "none" && it.translatedText.isNotBlank() }) return
+        val apiDisplayed = displayed.any { it.countsAsUsage && !it.isFailure &&
+            it.backend != "none" && it.translatedText.isNotBlank() }
+        if (!apiDisplayed && storyDisplayed.isEmpty()) return
         if (instructions.any { it.region.region == TextRegion.NAME_LABEL }) {
             translation.name?.takeIf { it.translatedText.isNotBlank() }?.let(displayed::add)
         }
-        appAnalytics.reportTranslationDisplayed(origin, displayed)
+        if (apiDisplayed) appAnalytics.reportTranslationDisplayed(origin, displayed)
+        storyDisplayed.firstOrNull()?.targetLocale?.let(appAnalytics::reportStoryLibraryDisplayed)
     }
 
     private fun maybeSpeakRenderedDialogue(

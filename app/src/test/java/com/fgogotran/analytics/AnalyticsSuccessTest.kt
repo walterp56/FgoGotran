@@ -19,6 +19,30 @@ class AnalyticsSuccessTest {
     private fun success(result: TranslateResult, source: AnalyticsUsageOrigin = origin, day: String = date) =
         checkNotNull(AnalyticsSuccess.translation(day, source, listOf(result)))
 
+    @Test fun `story pack render marks current and daily story usage once`() {
+        val first = outbox().withSuccess(AnalyticsSuccess.storyLibrary(date, "zh-Hant"))
+        assertTrue(first.state!!.storyLibraryUsed)
+        assertTrue(first.days[date]!!.known.storyLibraryUsed)
+        assertEquals(setOf("zh-Hant"), first.days[date]!!.known.storyLibraryTargets)
+        val repeat = first.withSuccess(AnalyticsSuccess.storyLibrary(date, "zh-Hant"))
+        assertEquals(first, repeat)
+    }
+
+    @Test fun `story library use does not invent a backend or api translation target`() {
+        val recorded = outbox().withSuccess(AnalyticsSuccess.storyLibrary(date, "en"))
+        assertNull(recorded.state!!.lastSuccessfulBackend)
+        assertTrue(recorded.days[date]!!.known.translationTargets.isEmpty())
+        assertTrue(recorded.days[date]!!.known.gameServers.isEmpty())
+        assertFalse(recorded.days[date]!!.known.appOpened)
+    }
+
+    @Test fun `profile changes preserve story library completion`() {
+        val recorded = outbox()
+            .withSuccess(AnalyticsSuccess.storyLibrary(date, "zh-Hans"))
+            .withProfile(AnalyticsProfile("4.0.0", 15, "en"))
+        assertTrue(recorded.state!!.storyLibraryUsed)
+    }
+
     @Test fun `fresh API display records actual backend mode server and output target`() {
         val recorded = outbox().withSuccess(success(api("qwen")))
         assertEquals("qwen", recorded.state?.lastSuccessfulBackend)
