@@ -13,7 +13,7 @@ export const CATALOG_COLUMNS = [
   'chapter_id', 'jp_title', 'cn_title', 'tw_title', 'en_title',
   'category', 'latest', 'status', 'order',
 ];
-export const CATEGORIES = new Set(['Main Story', 'Events', 'Interludes']);
+export const CATEGORIES = new Set(['Main Story', 'Events', 'Interludes', 'Valentine']);
 export const STATUSES = new Set(['finished', 'progressing']);
 
 export function parseTsv(text) {
@@ -64,7 +64,7 @@ export function readCatalog(text) {
     const status = pick('status');
     if (entries.has(id)) throw new Error('catalog.tsv has a duplicate row for ' + id);
     if (!CATEGORIES.has(category)) {
-      throw new Error('catalog.tsv ' + id + ': category must be Main Story, Events, or Interludes');
+      throw new Error('catalog.tsv ' + id + ': category must be Main Story, Events, Interludes, or Valentine');
     }
     if (!STATUSES.has(status)) {
       throw new Error('catalog.tsv ' + id + ': status must be finished or progressing');

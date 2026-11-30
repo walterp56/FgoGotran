@@ -468,6 +468,7 @@
     <string name="story_library_category_main_story">主线</string>
     <string name="story_library_category_events">活动</string>
     <string name="story_library_category_interludes">幕间</string>
+    <string name="story_library_category_valentine">巧克力</string>
     <string name="story_library_status_finished">已完成</string>
     <string name="story_library_status_progressing">进行中</string>
     <string name="story_library_coverage">译文 %1$d%% · %2$d 条</string>

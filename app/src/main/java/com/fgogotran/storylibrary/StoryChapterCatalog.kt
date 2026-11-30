@@ -55,7 +55,8 @@ data class StoryChapterCoverage(
 enum class StoryChapterCategory(val catalogValue: String) {
     MAIN_STORY("Main Story"),
     EVENTS("Events"),
-    INTERLUDES("Interludes");
+    INTERLUDES("Interludes"),
+    VALENTINE("Valentine");
 
     companion object {
         fun fromCatalog(value: String): StoryChapterCategory? =

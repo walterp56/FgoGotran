@@ -318,7 +318,7 @@ translation work itself.
 | --- | --- |
 | `chapter_id` | Story Library ID, e.g. `event-80639` (also the chapter folder name) |
 | `jp_title` `cn_title` `tw_title` `en_title` | Menu titles per locale (single line, no tabs) |
-| `category` | `Main Story`, `Events`, or `Interludes` |
+| `category` | `Main Story`, `Events`, `Interludes`, or `Valentine` |
 | `latest` | `✓` when the chapter belongs to the newest set (several rows may be ✓); blank otherwise |
 | `status` | `finished` or `progressing` |
 | `order` | Menu sort key, newest first (use the event start date) |
@@ -431,7 +431,8 @@ carries its own cache policy (`ocr-glossary-v2`).
 
 ## Android flow
 
-1. **Select.** Story Library shows **Main Story**, **Events**, and **Interludes**.
+1. **Select.** Story Library shows **Main Story**, **Events**, **Interludes**, and
+   **Valentine**.
    **Newest** filters the same catalog. Each view uses the same `chapter_id`.
    For the first event, that ID points to a versioned file such as
    `story/event-80639/v1/story.db`.

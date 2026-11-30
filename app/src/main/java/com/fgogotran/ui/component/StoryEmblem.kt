@@ -37,6 +37,7 @@ fun StoryEmblem(
         StoryChapterCategory.MAIN_STORY -> listOf(Color(0xFF27435F), Color(0xFF3A6A99))
         StoryChapterCategory.EVENTS -> listOf(Color(0xFF3D2C52), Color(0xFF6A4A8F))
         StoryChapterCategory.INTERLUDES -> listOf(Color(0xFF4A3A20), Color(0xFF8A6A2A))
+        StoryChapterCategory.VALENTINE -> listOf(Color(0xFF5A2433), Color(0xFF9A3F57))
         null -> listOf(Color(0xFF2A2A2E), Color(0xFF45454C))
     }
     Box(
@@ -62,6 +63,7 @@ internal fun storyEmblemLabel(chapter: StoryCatalogChapter, title: String): Stri
         StoryChapterCategory.MAIN_STORY -> "主"
         StoryChapterCategory.EVENTS -> "活"
         StoryChapterCategory.INTERLUDES -> "幕"
+        StoryChapterCategory.VALENTINE -> "巧"
         null -> "章"
     }
 }

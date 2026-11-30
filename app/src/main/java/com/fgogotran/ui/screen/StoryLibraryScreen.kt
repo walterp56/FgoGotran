@@ -70,6 +70,7 @@ private enum class StoryFilter(val labelRes: Int) {
     MAIN_STORY(R.string.story_library_category_main_story),
     EVENTS(R.string.story_library_category_events),
     INTERLUDES(R.string.story_library_category_interludes),
+    VALENTINE(R.string.story_library_category_valentine),
     DOWNLOADED(R.string.story_library_filter_downloaded);
 
     fun matches(chapter: StoryCatalogChapter, installedIds: Set<String>): Boolean = when (this) {
@@ -77,6 +78,7 @@ private enum class StoryFilter(val labelRes: Int) {
         MAIN_STORY -> StoryCatalogRules.category(chapter) == StoryChapterCategory.MAIN_STORY
         EVENTS -> StoryCatalogRules.category(chapter) == StoryChapterCategory.EVENTS
         INTERLUDES -> StoryCatalogRules.category(chapter) == StoryChapterCategory.INTERLUDES
+        VALENTINE -> StoryCatalogRules.category(chapter) == StoryChapterCategory.VALENTINE
         DOWNLOADED -> chapter.chapterId in installedIds
     }
 }
@@ -542,6 +544,7 @@ private fun chapterCategoryLabel(chapter: StoryCatalogChapter): String = when (S
     StoryChapterCategory.MAIN_STORY -> stringResource(R.string.story_library_category_main_story)
     StoryChapterCategory.EVENTS -> stringResource(R.string.story_library_category_events)
     StoryChapterCategory.INTERLUDES -> stringResource(R.string.story_library_category_interludes)
+    StoryChapterCategory.VALENTINE -> stringResource(R.string.story_library_category_valentine)
     null -> ""
 }
 

@@ -466,6 +466,7 @@
     <string name="story_library_category_main_story">Main Story</string>
     <string name="story_library_category_events">Events</string>
     <string name="story_library_category_interludes">Interludes</string>
+    <string name="story_library_category_valentine">Valentine</string>
     <string name="story_library_status_finished">Finished</string>
     <string name="story_library_status_progressing">In progress</string>
     <string name="story_library_coverage">%1$d%% translated · %2$d lines</string>
