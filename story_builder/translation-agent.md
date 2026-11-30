@@ -60,6 +60,11 @@ held-out set and English. Never add a permanent rule from one bad row; test on
 separate scripts and keep the old rule unless the held-out quality is at least
 as good.
 
+**Synthetic examples are style anchors, not glossary content.** The example
+blocks in the locale playbooks are short, synthetic, and static. Follow the
+demonstrated rhythm and markup, not the names or sentences; never copy an
+example into a chapter unless it independently belongs there.
+
 ## Official server alignment
 
 The target text must read like the official server build of that locale, not like
@@ -246,24 +251,27 @@ waves; workers never invent a different target for a name the table already
 fixes.
 
 ```powershell
-# 1. Create batches (writes work/event-<id>/translation/<locale>/batch-XXX.json + manifest.json)
-node story_builder/story-translation.mjs export 80639 cn
+# 1. Create batches (writes work/event-<event-id>/translation/<locale>/batch-XXX.json + manifest.json)
+node story_builder/story-translation.mjs export <event-id> cn
 
 # 2. Translate each batch and save one response JSON per batch under
-#    work/event-80639/translation/cn/responses/
+#    work/event-<event-id>/translation/cn/responses/
 #    (any file name ending in .json is read)
 
 # 3. Self-check (read-only, no TSV write). Run it per batch while you work,
 #    and again on the whole directory before handing off.
-node story_builder/story-translation.mjs check 80639 cn
-node story_builder/story-translation.mjs check 80639 cn work/event-80639/translation/cn/responses/batch-001.json
+node story_builder/story-translation.mjs check <event-id> cn
+node story_builder/story-translation.mjs check <event-id> cn work/event-<event-id>/translation/cn/responses/batch-001.json
 
 # 4. Validate and merge the responses into the cn columns of the TSV
-node story_builder/story-translation.mjs apply 80639 cn story_builder/work/event-80639/translation/cn/responses
+node story_builder/story-translation.mjs apply <event-id> cn story_builder/work/event-<event-id>/translation/cn/responses
 
 # 5. Coverage report for all locales
-node story_builder/story-translation.mjs status 80639
+node story_builder/story-translation.mjs status <event-id>
 ```
+
+Replace `<event-id>` with the Atlas event id for the chapter. `event-80639` in
+examples elsewhere is the first reference pack, not a fixed limit.
 
 ## Self-check loop (required)
 
@@ -271,7 +279,7 @@ node story_builder/story-translation.mjs status 80639
 writing a batch response file, run:
 
 ```powershell
-node story_builder/story-translation.mjs check 80639 <locale> <batch response file>
+node story_builder/story-translation.mjs check <event-id> <locale> <batch response file>
 ```
 
 and fix every `error` before starting the next batch. `check` reports, per
@@ -343,6 +351,23 @@ Response file for one batch:
   a correction), and the reviewer later promotes reviewed entries into
   `term_builder`.
 - The fields contain only the translation: no notes, labels, or explanations.
+- `event_id` must equal the batch's event id; `80639` above is only an example.
+
+## Day-by-day chapters
+
+A chapter can add subchapters over several days. Keep one pack per chapter; do
+not create separate visible Part chapters. For a re-release:
+
+- Use the new `source-inventory.json` diff to identify added/changed/removed
+  `entry_id`s. Translate only added/changed rows; leave already accepted rows
+  untouched unless the Japanese source itself changed.
+- Reuse the chapter sheet and term ledger; append new names/address decisions
+  instead of inventing a new style.
+- Run `check` only on the new/changed batches, then rebuild and validate the
+  full pack. Record the new `contentVersion`, added scripts/entries, and locale
+  coverage in the private release notes.
+- Old responses are not a source of truth after a release; apply only the new
+  responses for the changed rows.
 
 ## Deep work: per-batch analysis before writing
 

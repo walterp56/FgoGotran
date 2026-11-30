@@ -68,7 +68,7 @@ flow.
 | Artifact | Path |
 | --- | --- |
 | Atlas metadata + script inventory | `story_builder/work/atlas-event-<atlas-event-id>.json` |
-| Japanese script sources (39 for the pilot) | `story_builder/work/sources/event-<id>/<script-id>.txt` |
+| Japanese script sources (39 for the reference event) | `story_builder/work/sources/event-<id>/<script-id>.txt` |
 | Chapter TSV | `story_builder/work/event-<id>/event-<id>.tsv` |
 | Row/scene mapping and source hashes | `story_builder/work/event-<id>/source-inventory.json` |
 | Build report | `story_builder/work/event-<id>/validation.json` |

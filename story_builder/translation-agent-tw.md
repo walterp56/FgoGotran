@@ -26,7 +26,7 @@ glossary, and term proposals. Locale specifics:
   demands better writing — the hard contract in the shared workflow never
   changes.
 - **Self-check every batch**: after writing the batch response file, run
-  `node story_builder/story-translation.mjs check 80639 tw <response file>` and
+  `node story_builder/story-translation.mjs check <event-id> tw <response file>` and
   fix every error before the next batch. Never run `apply`; the lead applies.
 
 ## Baseline reference (the shared workflow overrides)
@@ -62,6 +62,22 @@ also use the `Traditional Chinese` label):
   `“…”` outside and `『…』` inside for nesting.
 - Use Traditional characters throughout (這/們/嗎/裡/說/來…), not Simplified
   forms; keep Taiwanese/HK-compatible FGO register rather than mainland slang.
+
+## Synthetic style examples
+
+These examples are static style anchors, not glossary entries. Do not copy their
+names or content into a chapter.
+
+```text
+JP: 先輩、準備できました。
+TW: 前輩，準備好了。
+
+JP: ―――静かに。
+TW: ―――安靜。
+
+JP: 「それ」は見えない。
+TW: 看不見『那個』。
+```
 
 ## Row-specific rules
 
@@ -141,8 +157,8 @@ NP, 消耗 for COST, 行動 for card selection) and players rejected it — keep
 platform wording and 繁中 register. Community slang (狗糧/農具-style nicknames)
 is not official wording.
 
-Same-content official text wins when it exists: Atlas `nice/TW/event/<id>` is
-404 for the pilot event; when available, compare TW war scripts and record the
+Same-content official text wins when it exists: Atlas `nice/TW/event/<id>` may be
+404 for some events; when available, compare TW war scripts and record the
 provenance. Never overwrite JP columns. References for the TW-only requirement:
 [GameApps](https://www.gameapps.hk/news/35642/Fate-Grand-Order/),
 [4Gamers](https://www.4gamers.com.tw/news/detail/40528/fgo-traditional-chinese-version-190926-update),

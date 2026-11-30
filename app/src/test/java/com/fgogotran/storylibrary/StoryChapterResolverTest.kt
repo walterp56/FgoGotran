@@ -10,6 +10,7 @@ import java.lang.reflect.Proxy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -75,6 +76,25 @@ class StoryChapterResolverTest {
         // The repository keeps the SQLite handle; Windows refuses to delete an open file.
         if (::repository.isInitialized) repository.invalidateActiveDatabase()
         storage.deleteChapter(CHAPTER)
+    }
+
+    /** A failed day-by-day replacement must leave the working pack untouched. */
+    @Test
+    fun `failed update preserves the installed chapter and version`() = runBlocking {
+        val installed = storage.chapterFile(CHAPTER)
+        val before = installed.readBytes()
+        val bad = StoryCatalogChapter(
+            chapterId = CHAPTER,
+            dbUrl = "http://127.0.0.1:1/story.db",
+            dbSha256 = "0".repeat(64),
+            dbSize = 3L,
+            entryCount = 1
+        )
+
+        repository.downloadAndApply(bad)
+
+        assertArrayEquals(before, installed.readBytes())
+        assertEquals("test", repository.activeVersion())
     }
 
     /** Real capture: the plate is unreadable but the line resolved from the pack. */

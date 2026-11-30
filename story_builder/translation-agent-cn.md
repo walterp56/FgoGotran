@@ -24,7 +24,7 @@ glossary, and term proposals. Locale specifics:
   demands better writing — the hard contract in the shared workflow never
   changes.
 - **Self-check every batch**: after writing the batch response file, run
-  `node story_builder/story-translation.mjs check 80639 cn <response file>` and
+  `node story_builder/story-translation.mjs check <event-id> cn <response file>` and
   fix every error before the next batch. Never run `apply`; the lead applies.
 
 ## Baseline reference (the shared workflow overrides)
@@ -60,6 +60,22 @@ differ.
   pause. Foreign spans keep their own punctuation.
 - Quotes: never use `「` or `」`; use `『』` when the target needs quotes, with
   `“…”` outside and `『…』` inside for nesting.
+
+## Synthetic style examples
+
+These examples are static style anchors, not glossary entries. Do not copy their
+names or content into a chapter.
+
+```text
+JP: 先輩、準備できました。
+CN: 前辈，准备好了。
+
+JP: ―――静かに。
+CN: ―――安静。
+
+JP: 「それ」は見えない。
+CN: 看不见『那个』。
+```
 
 ## Row-specific rules
 
@@ -136,10 +152,9 @@ source carries the meaning): 御主, 从者, 宝具, 令咒, 魔术, 魔术师, 
 for foreign-name parts, use `『』` rather than `「」` for quotes, `……`/`——` for
 pauses, no community slang (种火/狗粮-style nicknames are not official wording).
 
-Same-content official text wins when it exists: Atlas `nice/CN/event/<id>` is
-404 for the pilot event; when a localized CN event exists, compare its war
-scripts and reuse the wording (record the provenance). Never overwrite JP
-columns.
+Same-content official text wins when it exists: Atlas `nice/CN/event/<id>` may be
+404 for some events; when a localized CN event exists, compare its war scripts
+and reuse the wording (record the provenance). Never overwrite JP columns.
 
 ## Completion
 

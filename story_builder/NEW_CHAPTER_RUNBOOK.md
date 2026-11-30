@@ -1,0 +1,278 @@
+# New Chapter Runbook
+
+This is the operator runbook for translating a **new** Story Library chapter with
+one SQLite pack per chapter. It is not a guide for retranslating `event-80639`;
+leave that existing pack alone.
+
+## 0. Before starting
+
+```powershell
+git status --short
+git log -3 --oneline
+```
+
+Commit the current agent/validator/app changes first, so a translation run is not
+mixed with code changes.
+
+Do **not** reuse old response files after a policy change. A response produced
+before the current quote/punctuation rules may still contain `「」` and will fail
+`check`.
+
+## 1. Find and prepare the chapter
+
+Use the Japanese event/chapter title:
+
+```powershell
+node story_builder/story-library.mjs lookup "<JP chapter or event title>"
+```
+
+The result gives the Atlas event ID. Then stage and build the JP TSV:
+
+```powershell
+node story_builder/story-library.mjs prepare <event-id>
+```
+
+This writes under:
+
+```text
+story_builder/work/event-<event-id>/
+  event-<event-id>.tsv
+  source-inventory.json
+  validation.json
+story_builder/work/sources/event-<event-id>/
+story_builder/work/atlas-event-<event-id>.json
+```
+
+Check the status:
+
+```powershell
+node story_builder/story-library.mjs size-tokens <event-id>
+```
+
+The work folder is ignored by Git. Do not commit story scripts or TSV content.
+
+## 2. Make the chapter sheet
+
+Create a private chapter sheet before translating. Keep it under the ignored work
+folder, for example:
+
+```text
+story_builder/work/event-<event-id>/translation/chapter-sheet.json
+```
+
+Suggested shape:
+
+```json
+{
+  "chapterId": "event-<event-id>",
+  "contentVersion": "YYYY.MM.DD.1",
+  "characters": [
+    {"jp": "...", "cn": "...", "tw": "...", "en": "...", "note": "speaker label"}
+  ],
+  "addresses": [
+    {"speaker": "...", "addressee": "...", "style": "natural / title / retained suffix", "note": "..."}
+  ],
+  "terms": [
+    {"jp": "...", "cn": "...", "tw": "...", "en": "...", "source": "official / evaluated"}
+  ],
+  "wordplay": [
+    {"jp": "...", "decision": "...", "note": "..."}
+  ],
+  "punctuation": [
+    {"source": "...", "target": "...", "note": "line bars / quote exception"}
+  ]
+}
+```
+
+Rules:
+
+- Names, official terms, and speaker labels are **binding** once reviewed.
+- Do not invent a chapter-wide Series Bible; this sheet is only for the current
+  chapter.
+- Do not put story content into a tracked repo file.
+
+## 3. Export translation batches
+
+For each locale:
+
+```powershell
+node story_builder/story-translation.mjs export <event-id> cn
+node story_builder/story-translation.mjs export <event-id> tw
+node story_builder/story-translation.mjs export <event-id> en
+```
+
+Batches and manifests are written under:
+
+```text
+story_builder/work/event-<event-id>/translation/<locale>/
+```
+
+Use a fresh `responses/` directory. Do not copy responses from another chapter.
+
+## 4. Translation-agent prompt
+
+Give the worker this prompt, replacing `<locale>`, `<event-id>`, and paths.
+The worker must read the workflow files rather than the old App API prompt.
+
+```text
+You are the <locale> translation agent for FGO Story Library.
+
+Read these files in order:
+1. story_builder/translation-agent.md
+2. story_builder/translation-agent-<locale>.md
+3. story_builder/translation-worker-brief.md
+4. story_builder/work/event-<event-id>/translation/chapter-sheet.json
+   (if present; it is binding)
+
+Input batch:
+story_builder/work/event-<event-id>/translation/<locale>/batch-XXX.json
+
+Write only the response file:
+story_builder/work/event-<event-id>/translation/<locale>/responses/batch-XXX.json
+
+Rules:
+- Translate only pending rows; preserve entry IDs, names, types, and row order.
+- Preserve [%N], [&male:female], ruby, emphasis, [line N] bars, and line shape.
+- Follow the locale punctuation/quote inventory.
+- Use the chapter sheet for names, terms, address, and wordplay.
+- Do not read another chapter, old responses, or private evaluation references.
+- Return JSON only: no markdown, notes, or commentary.
+```
+
+For a **pilot**, translate one batch only and stop for review.
+
+## 5. Check before apply
+
+Run the validator on the batch or the whole response directory:
+
+```powershell
+node story_builder/story-translation.mjs check <event-id> cn `
+  story_builder/work/event-<event-id>/translation/cn/responses/batch-001.json
+
+node story_builder/story-translation.mjs check <event-id> cn `
+  story_builder/work/event-<event-id>/translation/cn/responses
+```
+
+Repeat for `tw` and `en`.
+
+Pilot review must check:
+
+- Names and speaker labels
+- Address/honorific consistency
+- `「」` vs `『』`
+- `───` line bars
+- Ruby/emphasis/placeholders
+- Natural target language
+- Term/glossary decisions
+
+Do not apply a pilot batch as partial production without the lead's explicit
+`--allow-partial` decision.
+
+## 6. Apply a complete locale
+
+`apply` is all-or-nothing per locale. Run it only after the locale covers the
+required rows:
+
+```powershell
+node story_builder/story-translation.mjs apply <event-id> cn `
+  story_builder/work/event-<event-id>/translation/cn/responses
+
+node story_builder/story-translation.mjs apply <event-id> tw `
+  story_builder/work/event-<event-id>/translation/tw/responses
+
+node story_builder/story-translation.mjs apply <event-id> en `
+  story_builder/work/event-<event-id>/translation/en/responses
+```
+
+Then:
+
+```powershell
+node story_builder/story-translation.mjs status <event-id>
+```
+
+## 7. Build and package the one DB
+
+The chapter ID is usually `event-<event-id>`, matching the work folder.
+
+```powershell
+node story_builder/build-story-db.mjs event-<event-id>
+node story_builder/build-story-db.mjs event-<event-id> --check
+```
+
+Package a new immutable version:
+
+```powershell
+node story_builder/package-story-release.mjs event-<event-id> `
+  --version YYYY.MM.DD.1 --minimum-app-version 5.0.2
+
+node story_builder/package-story-release.mjs event-<event-id> --check
+```
+
+Do not overwrite a version that users may already have cached. Use a new
+`contentVersion`.
+
+## 8. Catalog and announcements
+
+Add one row to `story_builder/catalog.tsv` for the new chapter. The generated
+catalog points the App at `latest`.
+
+Update `story_builder/announcements.json` with user-facing “what’s new” text.
+Keep story content out of the announcement; use a short release description.
+
+## 9. App verification
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+.\gradlew.bat :app:testDebugUnitTest
+.\gradlew.bat :app:assembleDebug
+```
+
+On a test device:
+
+1. Refresh the catalog.
+2. Download the new chapter.
+3. Confirm the old pack is not deleted until the new one verifies.
+4. Open the chapter and test a few dialogue/choice rows.
+5. Update to a newer release and confirm the atomic replacement.
+
+Publication/upload needs explicit authorization; this runbook stops before CDN
+publication.
+
+## 10. Day-by-day re-release
+
+One DB per chapter remains the rule.
+
+1. Run `prepare` again for the same event ID.
+2. Diff the new `source-inventory.json` against the previous release.
+3. Translate only added/changed `entry_id`s.
+4. Append the new chapter-sheet/term decisions.
+5. Bump `contentVersion`, rebuild the one DB, validate, package.
+6. Update catalog/announcements and the release record.
+7. The App downloads the full new DB and verifies before replacing the old one.
+
+Suggested private release record:
+
+```json
+{
+  "chapterId": "event-<event-id>",
+  "contentVersion": "YYYY.MM.DD.2",
+  "previousVersion": "YYYY.MM.DD.1",
+  "addedScripts": [],
+  "changedScripts": [],
+  "addedEntries": 0,
+  "changedEntries": 0,
+  "removedEntries": 0
+}
+```
+
+Revisit delta/part packs only if the pack grows large enough that a full
+replacement is no longer acceptable.
+
+## 11. Do not do
+
+- Do not retranslate `event-80639` as part of this run.
+- Do not apply old response files.
+- Do not modify Japanese columns, row order, `entry_id`, or `type`.
+- Do not publish story content to the repo.
+- Do not add a full-book Series Bible.
+- Do not change the App API prompt or `PromptBuilder.kt` for this workflow.

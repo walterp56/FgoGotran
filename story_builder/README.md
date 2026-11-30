@@ -18,6 +18,12 @@ run. JP script text comes from the raw script URLs that Atlas publishes.
 [Atlas event index](https://apps.atlasacademy.io/db/JP/events) ·
 [Official event schedule](https://news.fate-go.jp/2026/10/2026gudaguda/)
 
+The workflow is chapter-agnostic: every command below takes an Atlas event or
+Story Library chapter ID. `event-80639` is the first reference pack, not a
+workflow limit; substitute another `<event-id>` for a different chapter. The
+same applies to another chapter type (Main Story, Event, or Interlude) once its
+Atlas event/script inventory is available.
+
 JP is the source. The target locales are Simplified Chinese (`zh-Hans`),
 Traditional Chinese (`zh-Hant`), and English (`en`). Check official regional
 text in Atlas CN, TW, and NA, respectively. Measure coverage per target locale
@@ -27,7 +33,7 @@ from the actual source inventory.
 
 | Artifact | Contract |
 | --- | --- |
-| Chapter TSV | UTF-8 editable source named `<story-library-id>.tsv`. The pilot file is `event-80639.tsv`. One logical row represents a complete Japanese dialogue box or choice button. |
+| Chapter TSV | UTF-8 editable source named `<story-library-id>.tsv` (the first reference file is `event-80639.tsv`). One logical row represents a complete Japanese dialogue box or choice button. |
 | Chapter SQLite database | One read-only multilingual pack per chapter. Store chapter metadata, the Japanese entries and search keys, and translations keyed by entry ID and locale. |
 | Catalog TSV and generated manifest | Stable chapter ID, localized titles, category, latest flag, pack version, download path, SHA-256, and status and coverage per locale. The app reads the generated manifest. |
 | Private build records | `source-inventory.json` holds source hashes, per-row entry IDs and scene structure, and translation provenance. The validation report records unresolved cases and check results. Keep these files in private build storage with version-control exclusions. |
@@ -95,7 +101,8 @@ downloads one UTF-8 `<script-id>.txt` per distinct script ID from the
 `work/sources/event-80639/`, and publishes `work/event-80639/event-80639.tsv`,
 `source-inventory.json`, and `validation.json`. It is idempotent
 (`status: already_prepared`) and rebuilds incomplete output. The work folder is
-Git-ignored, and the command's JSON is the handoff record.
+Git-ignored, and the command's JSON is the handoff record. These paths use
+`80639` only as the reference event; substitute the approved `<event-id>`.
 
 Maintenance commands: `stage` stops after the source handoff, `inventory`
 writes metadata only, and `build 80639 <local-source-dir>` re-converts
@@ -136,6 +143,9 @@ node story_builder/story-translation.mjs apply 80639 cn story_builder/work/event
 node story_builder/story-translation.mjs status 80639
 ```
 
+The commands use `80639` only as the reference event; replace it with the target
+Atlas event ID. The paths become `work/event-<event-id>/...`.
+
 `export` writes `manifest.json` and `batch-XXX.json` in story order as compact
 rows (`format: "compact-v1"`: `entry_id`, `type`, `jp_name`, `jp_dialog`, and
 indexes into a batch-level glossary — about 190 bytes/row instead of ~710 for
@@ -145,8 +155,8 @@ is one `script` (or one equal part of it when it exceeds `MAX_BATCH_SIZE = 60`
 rows), it lists that id in `scripts`, and a split scene adds
 `script_part: [part, parts]`. `previous_context` therefore only ever reaches
 back inside the same scene; a batch that opens a scene starts with none. The
-pilot pack (4,521 rows, 39 scripts) exports as 94 batches instead of 114 fixed
-40-row windows, none of which splits a scene across workers. `--pretty` indents
+reference pack (4,521 rows, 39 scripts) exports as 94 batches instead of 114
+fixed 40-row windows, none of which splits a scene across workers. `--pretty` indents
 the same fields for human reading. The locale agents work offline and deep: translation
 quality is the only budget, the app prompt (`PromptBuilder.kt`) is a style
 reference rather than a template, and the shipped glossary is advisory because
@@ -197,7 +207,50 @@ then work in parallel. Deterministic tools merge approved entries by ID,
 validate the multilingual TSV, and generate SQLite and catalog artifacts. The
 coordinator verifies the handoffs and reports counts, IDs, and issue types to
 the owner. Official translations keep their wording. Generated translations
-carry their review state. [Project glossary format](../term_builder/README.md)
+carry their review state. See the operator step-by-step in
+[NEW_CHAPTER_RUNBOOK.md](NEW_CHAPTER_RUNBOOK.md); the project glossary format is
+in [term_builder/README.md](../term_builder/README.md).
+
+## Day-by-day releases (one DB per chapter)
+
+Keep **one SQLite pack per chapter**. Do not split a chapter into visible
+Part DBs or require the player to switch packs. At the current ~3 MB pack size,
+a full-pack replacement is cheaper and much simpler than a delta/part runtime.
+
+For each new subchapter release:
+
+1. Re-run `prepare` for the same event ID. It is idempotent and rebuilds the
+   source inventory from Atlas.
+2. Diff the new `source-inventory.json` against the previous release:
+   record added/changed/removed `script_id`s and `entry_id`s in the private
+   release notes. Only translate added/changed rows; never retranslate the
+   whole chapter.
+3. Bump `contentVersion` and rebuild the one full DB with
+   `build-story-db.mjs <chapter-id>`.
+4. Validate the full pack (`--check`) and package it. Update the catalog row,
+   announcement board, and user-facing “what’s new” text.
+5. The app downloads the new full DB, verifies size/SHA/entry count, and
+   atomically replaces the old file only after verification. A failed download
+   must leave the old pack active.
+
+Suggested private release record:
+
+```json
+{
+  "chapterId": "event-80639",
+  "contentVersion": "2026.11.30.4",
+  "previousVersion": "2026.11.30.3",
+  "addedScripts": [],
+  "changedScripts": [],
+  "addedEntries": 0,
+  "changedEntries": 0,
+  "removedEntries": 0,
+  "coverage": {"cn": 1, "tw": 1, "en": 1}
+}
+```
+
+Revisit delta/part packs only when the full DB or update traffic becomes large
+enough that a 3 MB replacement is no longer acceptable.
 
 ## Story Library packs (CDN)
 

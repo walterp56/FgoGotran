@@ -14,6 +14,9 @@ One response JSON per batch, written to
 must pass `check` before you start the next one. `apply` belongs to the lead:
 never run it.
 
+For a day-by-day re-release, translate only the added/changed `entry_id`s from
+the new inventory; do not rewrite already accepted rows.
+
 ```powershell
 node story_builder/story-translation.mjs check <event> <locale> <response file>
 ```
@@ -61,6 +64,7 @@ node story_builder/story-translation.mjs check <event> <locale> <response file>
 
 - One item per `entry_id` you translated; no invented IDs, no duplicates, no
   extra keys needed.
+- `event_id` must equal the batch's event id; `80639` above is only an example.
 - `name` is non-empty exactly when `jp_name` is non-empty; choices never get a
   name. `dialog` is one complete box or choice button.
 - Fields hold the translation only — no notes, labels, romaji, or explanations.

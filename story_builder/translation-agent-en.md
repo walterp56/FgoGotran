@@ -26,7 +26,7 @@ glossary, and term proposals. Locale specifics:
   demands better writing — the hard contract in the shared workflow never
   changes.
 - **Self-check every batch**: after writing the batch response file, run
-  `node story_builder/story-translation.mjs check 80639 en <response file>` and
+  `node story_builder/story-translation.mjs check <event-id> en <response file>` and
   fix every error before the next batch. Never run `apply`; the lead applies.
 
 ## Baseline reference (the shared workflow overrides)
@@ -61,6 +61,22 @@ differ.
   never use it as a dash or pause. Foreign spans keep their own punctuation.
 - Quotes: convert `「」` and `『』` to `"..."`; nested quotes use `'...'`.
 - Keep source sentences aligned; line breaks only when meaningful.
+
+## Synthetic style examples
+
+These examples are static style anchors, not glossary entries. Do not copy their
+names or content into a chapter.
+
+```text
+JP: 先輩、準備できました。
+EN: Senpai, I'm ready.
+
+JP: ―――静かに。
+EN: ―――Quiet.
+
+JP: 「それ」は見えない。
+EN: I can't see "that."
+```
 
 ## Row-specific rules
 
@@ -137,8 +153,8 @@ sentence case for dialogue.
 `「」`/`『』`→`"..."` (nested `'...'`), `...`/`—` for pauses, honorifics romanized
 (-san/-kun/-chan by context), no kana and no Han characters.
 
-Same-content official text wins when it exists: Atlas `nice/NA/event/<id>` is
-404 for the pilot event; when available, compare NA script text and record the
+Same-content official text wins when it exists: Atlas `nice/NA/event/<id>` may be
+404 for some events; when available, compare NA script text and record the
 provenance. Never overwrite JP columns. Official NA uses `Altria`, not the fan
 spelling "Artoria" ([PTT TypeMoon](https://pttcomics.com/TypeMoon/1PMSi1sI)),
 and `Mash Kyrielight` is the official NA name.

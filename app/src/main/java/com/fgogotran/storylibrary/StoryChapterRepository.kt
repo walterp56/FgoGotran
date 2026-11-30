@@ -189,7 +189,10 @@ class StoryChapterRepository @Inject constructor(
                 return
             }
             try {
-                storage.deleteChapter(chapterId)
+                // Never delete the working chapter before its replacement has
+                // downloaded, verified, and opened successfully. A day-by-day
+                // update must leave the old pack usable if the network fails.
+                runCatching { storage.downloadFile(chapterId).delete() }
                 val temp = storage.downloadFile(chapterId)
                 temp.parentFile?.mkdirs()
                 _installState.value = StoryInstallUiState(
@@ -219,8 +222,8 @@ class StoryChapterRepository @Inject constructor(
                 }
 
                 _installState.value = _installState.value.copy(phase = StoryInstallPhase.INSTALLING)
-                storage.install(temp, chapterId)
                 invalidateActiveDatabase()
+                storage.install(temp, chapterId)
                 settingsRepository.setStoryChapter(chapterId, version, actualSha)
                 settingsRepository.setStoryChapterDbEnabled(true)
                 _installState.value = StoryInstallUiState(
