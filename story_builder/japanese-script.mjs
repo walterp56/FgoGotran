@@ -20,14 +20,63 @@ const emphasis = /^#([^:]+)$/;
 const sizeCommand = /^\[f (large|small|x-large)\]/;
 const sizeKey = (value) => (value === 'x-large' ? 'xlarge' : value);
 
+function splitControlVariants(value) {
+  let depth = 0;
+  for (let index = 0; index < value.length; index++) {
+    const char = value[index];
+    if (char === '[') depth++;
+    else if (char === ']') depth--;
+    else if (char === ':' && depth === 0) {
+      return [value.slice(0, index), value.slice(index + 1)];
+    }
+  }
+  return null;
+}
+
+function expandGenderControls(text, fail) {
+  let output = '';
+  let index = 0;
+  while (index < text.length) {
+    if (!text.startsWith('[&', index)) {
+      output += text[index++];
+      continue;
+    }
+    let depth = 0;
+    let end = -1;
+    for (let cursor = index + 2; cursor < text.length; cursor++) {
+      if (text[cursor] === '[') depth++;
+      else if (text[cursor] === ']') {
+        if (depth === 0) { end = cursor; break; }
+        depth--;
+      }
+    }
+    if (end < 0) {
+      output += text[index++];
+      continue;
+    }
+    const variants = splitControlVariants(text.slice(index + 2, end));
+    if (!variants) {
+      output += text.slice(index, end + 1);
+    } else {
+      output += '[&' + displayText(variants[0], fail) + ':' + displayText(variants[1], fail) + ']';
+    }
+    index = end + 1;
+  }
+  return output;
+}
+
 function displayText(text, fail) {
+  // A line rule can be nested inside a gender/template control. Expand it before
+  // bracket parsing so the wrapper remains one well-formed tag.
+  text = text.replace(/\[line ([0-9]+)\]/gi, (_, value) => '―'.repeat(Number(value)));
+  text = expandGenderControls(text, fail);
   if (/[\[\]]/.test(text.replace(bracketTag, ''))) fail('unclosed or nested bracket tag');
   return text.replace(bracketTag, (tag, value) => {
     const ruby = /^#([^:]+):(.+)$/.exec(value);
     if (ruby) return ruby[1] + '〈' + ruby[2] + '〉';
     const mark = emphasis.exec(value);
     if (mark && !/^[0-9a-f]{6}$/i.test(mark[1])) return '⟦' + mark[1] + '⟧';
-    if (/^(?:%[0-9]+|&[^:]+:.*)$/.test(value)) return tag;
+    if (/^(?:%[0-9]+|&[^:]*:.*)$/.test(value)) return tag;
     if (value === 'r' || value === 'sr') return '\n';
     // `[line N]` is a draw command: the game (and the Atlas viewer) paints a
     // horizontal rule N character-widths long. Store it as the visible bar so the
@@ -109,7 +158,9 @@ export function parseJapaneseScriptDetailed(scriptId, source) {
     }
     if (line === '？！') {
       closeBox();
-      if (!selections.pop()) fail('choice terminator without a group');
+      // Branch labels can carry a terminator without a choice group on this
+      // script segment; there is nothing to close in that case.
+      if (selections.length) selections.pop();
       continue;
     }
     const option = choice.exec(line);

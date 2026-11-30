@@ -29,8 +29,9 @@ node story_builder/story-translation.mjs check <event> <locale> <response file>
  character_context?, previous_context, existing?, entries}
 ```
 
-- `chapter_id` is the stable identity (`event-<event-id>`, `main-<war-id>`, or
-  `interlude-<quest-id>`); `event_id` is `null` outside events.
+- `chapter_id` is the stable identity (`event-<event-id>`, `main-<war-id>`,
+  `interlude-<quest-id>`, or `valentine-<event-id>`); `event_id` is `null`
+  outside events.
 - `character_context`: speaker-specific profiles injected automatically for
   speakers in this batch. Use the matching `speaker` only; never apply one
   character's voice or verbal tic to another. Follow `conditional_*` only when

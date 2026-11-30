@@ -35,3 +35,26 @@ test('accepts choices with a cost field and an empty gender variant', () => {
     ['choice', '……[&だ:]'],
   ]);
 });
+
+test('ignores a branch terminator without an open choice group', () => {
+  const entries = parseJapaneseScript('s', script([
+    '＠A',
+    'before',
+    '[k]',
+    '[label select_end]',
+    '？！',
+    '＠B',
+    'after',
+    '[k]',
+  ]));
+  assert.deepEqual(entries.map((row) => [row.name, row.dialog]), [['A', 'before'], ['B', 'after']]);
+});
+
+test('expands nested ruby and line rules inside a gender control', () => {
+  const entries = parseJapaneseScript('s', script([
+    '＠A',
+    '[&[#所謂:いわゆる]、男:女[line 3]]',
+    '[k]',
+  ]));
+  assert.deepEqual(entries.map((row) => row.dialog), ['[&所謂〈いわゆる〉、男:女―――]']);
+});

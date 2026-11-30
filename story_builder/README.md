@@ -107,6 +107,16 @@ node story_builder/story-library.mjs lookup --interlude "<JP interlude name>"
 This prints an `atlas_quest_id` and a `chapter_id` such as
 `interlude-91100102`. Each interlude is its own small chapter/DB.
 
+Valentine chocolate scenes are per-event shop scripts, not war quests:
+
+```powershell
+node story_builder/story-library.mjs lookup --valentine "<JP Valentine event>"
+node story_builder/story-library.mjs prepare --valentine 80603
+```
+
+This creates one DB per event year, e.g. `valentine-80603`. It contains the
+scripted `event.shop[*]` scenes for that year, not the event main-story quests.
+
 **Phase 2 — approve and build the TSV.** After approval:
 
 ```powershell
@@ -115,6 +125,8 @@ node story_builder/story-library.mjs prepare 80639
 node story_builder/story-library.mjs prepare --war 501
 # or, for one interlude:
 node story_builder/story-library.mjs prepare --interlude 91100102
+# or, for one year's Valentine chocolate scenes:
+node story_builder/story-library.mjs prepare --valentine 80603
 ```
 
 `prepare` saves the Atlas event/war inventory in
@@ -125,7 +137,8 @@ the metadata into `work/sources/<chapter-id>/`, and publishes
 `validation.json`. It is idempotent (`status: already_prepared`) and rebuilds
 incomplete output. The work folder is Git-ignored, and the command's JSON is the
 handoff record. These paths use `80639` only as the reference event; substitute
-the approved `<event-id>`, `main-<war-id>`, or `interlude-<quest-id>`.
+the approved `<event-id>`, `main-<war-id>`,
+`interlude-<quest-id>`, or `valentine-<event-id>`.
 
 Maintenance commands: `stage` stops after the source handoff, `inventory`
 writes metadata only, and `build <chapter-id> <local-source-dir>` re-converts
@@ -168,6 +181,8 @@ node story_builder/story-translation.mjs export 80639 cn
 node story_builder/story-translation.mjs export main-501 cn
 # one interlude uses its quest chapter id:
 node story_builder/story-translation.mjs export interlude-91100102 cn
+# one Valentine year uses its event-shop chapter id:
+node story_builder/story-translation.mjs export valentine-80603 cn
 # translate the batches under work/<chapter-id>/translation/cn/, saving responses
 node story_builder/story-translation.mjs check 80639 cn   # read-only validation
 node story_builder/story-translation.mjs apply 80639 cn story_builder/work/event-80639/translation/cn/responses
