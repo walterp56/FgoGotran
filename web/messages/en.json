@@ -1250,6 +1250,15 @@
     "h1": "Changelog",
     "recent": "Recent updates",
     "entries": {
+      "v5_0_0": {
+        "items": [
+          "Added Story Library. Download and apply a chapter pack to match dialogue, speaker names, and choices locally and display translations offline for supported chapters.",
+          "Added search, category filters, translation progress, chapter pack updates, a Valentine filter, and announcements to Story Library.",
+          "Added dedicated story OCR and improved matching when scenes change or OCR misses characters. An optional API fallback can translate dialogue that the active pack cannot match.",
+          "Improved the display of story dialogue, ruby annotations, and choices. Bilingual mode uses the original Japanese from the chapter pack.",
+          "Updated the home screen and app icon, with separate entry points for Story Library and live API translation."
+        ]
+      },
       "v4_2_2": {
         "items": [
           "Redesigned API settings with automatic recommendations, manual configuration, and a request preview. Changing the request URL requires confirmation before reusing a saved API key.",

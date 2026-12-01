@@ -7,6 +7,7 @@ import { pageMetadata } from "@/lib/seo";
 type ChangelogEntry = { key: string; version: string; date?: string };
 
 const androidChangelogDefs: ChangelogEntry[] = [
+  { key: "v5_0_0", version: "v5.0.0", date: "2-12-2026" },
   { key: "v4_2_2", version: "v4.2.2", date: "17-11-2026" },
   { key: "v4_2_1", version: "v4.2.1", date: "9-11-2026" },
   { key: "v4_2_0", version: "v4.2.0", date: "2-11-2026" },
