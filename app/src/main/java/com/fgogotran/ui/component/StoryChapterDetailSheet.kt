@@ -85,7 +85,7 @@ fun StoryChapterDetailSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                StoryEmblem(chapter = chapter, title = title, size = 54.dp)
+                StoryEmblem(chapter = chapter, size = 54.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = title,

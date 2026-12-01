@@ -139,18 +139,14 @@ fun StoryActiveChapterHero(
             Text(
                 text = title,
                 fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                fontWeight = FontWeight.SemiBold
             )
             val japaneseTitle = chapter?.titles?.jp.orEmpty()
             if (japaneseTitle.isNotBlank() && japaneseTitle != title) {
                 Text(
                     text = japaneseTitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Text(
@@ -353,57 +349,25 @@ fun StoryChapterCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(11.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StoryEmblem(chapter = chapter, title = title)
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (newest) {
-                            StoryBadge(
-                                text = stringResource(R.string.story_library_badge_newest),
-                                color = MaterialTheme.colorScheme.onTertiary,
-                                container = MaterialTheme.colorScheme.tertiary
-                            )
-                        }
-                        if (installed && !active) {
-                            StoryBadge(
-                                text = stringResource(R.string.story_library_downloaded_badge),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                container = Color.Transparent,
-                                border = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            )
-                        }
-                    }
-                    if (chapter.titles.jp.isNotBlank() && chapter.titles.jp != title) {
-                        Text(
-                            text = chapter.titles.jp,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.bodySmall,
+                StoryEmblem(chapter = chapter)
+                Spacer(Modifier.weight(1f))
+                if (newest) {
+                    StoryBadge(
+                        text = stringResource(R.string.story_library_badge_newest),
+                        color = MaterialTheme.colorScheme.onTertiary,
+                        container = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+                if (installed && !active) {
+                    StoryBadge(
+                        text = stringResource(R.string.story_library_downloaded_badge),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        container = Color.Transparent,
+                        border = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                     )
                 }
                 Box {
@@ -446,6 +410,29 @@ fun StoryChapterCard(
                     }
                 }
             }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (chapter.titles.jp.isNotBlank() && chapter.titles.jp != title) {
+                    Text(
+                        text = chapter.titles.jp,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
 
             if (busy) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

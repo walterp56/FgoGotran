@@ -460,6 +460,11 @@
     <string name="home_story_library_applied">已套用</string>
     <string name="home_story_library_disabled_short">已停用</string>
     <string name="home_story_library_update_badge">可更新</string>
+    <string name="story_library_emblem_main">主</string>
+    <string name="story_library_emblem_event">活</string>
+    <string name="story_library_emblem_interlude">幕</string>
+    <string name="story_library_emblem_valentine">巧</string>
+    <string name="story_library_emblem_other">章</string>
     <string name="story_library_title">劇情庫</string>
     <string name="story_library_back">返回</string>
     <string name="story_library_intro">選擇章節並下載該章的劇情翻譯資料庫。套用後，翻譯只來自已下載的資料庫，不再呼叫 API。</string>

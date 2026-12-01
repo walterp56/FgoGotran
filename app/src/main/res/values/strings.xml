@@ -461,6 +461,11 @@
     <string name="home_story_library_applied">已套用</string>
     <string name="home_story_library_disabled_short">已停用</string>
     <string name="home_story_library_update_badge">可更新</string>
+    <string name="story_library_emblem_main">主</string>
+    <string name="story_library_emblem_event">活</string>
+    <string name="story_library_emblem_interlude">幕</string>
+    <string name="story_library_emblem_valentine">巧</string>
+    <string name="story_library_emblem_other">章</string>
     <string name="story_library_title">剧情库</string>
     <string name="story_library_back">返回</string>
     <string name="story_library_intro">选择章节并下载该章的剧情翻译数据库。应用后，翻译只来自已下载的数据库，不再调用 API。</string>

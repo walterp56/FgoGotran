@@ -459,6 +459,11 @@
     <string name="home_story_library_applied">Applied</string>
     <string name="home_story_library_disabled_short">Off</string>
     <string name="home_story_library_update_badge">Update</string>
+    <string name="story_library_emblem_main">M</string>
+    <string name="story_library_emblem_event">E</string>
+    <string name="story_library_emblem_interlude">I</string>
+    <string name="story_library_emblem_valentine">V</string>
+    <string name="story_library_emblem_other">C</string>
     <string name="story_library_title">Story Library</string>
     <string name="story_library_back">Back</string>
     <string name="story_library_intro">Pick a chapter and download its translation database. Once applied, translations come only from the downloaded chapter and the API is not used.</string>

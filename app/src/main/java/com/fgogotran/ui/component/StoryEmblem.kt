@@ -11,10 +11,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fgogotran.R
 import com.fgogotran.storylibrary.StoryCatalogChapter
 import com.fgogotran.storylibrary.StoryCatalogRules
 import com.fgogotran.storylibrary.StoryChapterCategory
@@ -22,14 +24,12 @@ import com.fgogotran.storylibrary.StoryChapterCategory
 /**
  * The coloured chapter thumbnail used by the story library.
  *
- * It is generated from the catalog category and the chapter title: no artwork is shipped
- * or downloaded. Main story is blue, events purple, interludes gold; the glyph is the
- * first number in the title (e.g. "7") or the category character.
+ * It is generated from the catalog category: no artwork is shipped or downloaded.
+ * Main story is blue, events purple, interludes gold; the glyph is localized.
  */
 @Composable
 fun StoryEmblem(
     chapter: StoryCatalogChapter,
-    title: String,
     modifier: Modifier = Modifier,
     size: Dp = 46.dp
 ) {
@@ -42,7 +42,7 @@ fun StoryEmblem(
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = storyEmblemLabel(chapter, title),
+            text = storyCategoryEmblemLabel(StoryCatalogRules.category(chapter)),
             color = Color(0xFFEAF2FB),
             fontSize = (size.value * 0.40f).sp,
             fontWeight = FontWeight.Bold
@@ -50,16 +50,13 @@ fun StoryEmblem(
     }
 }
 
-internal fun storyEmblemLabel(chapter: StoryCatalogChapter, title: String): String {
-    val digits = title.filter { it.isDigit() }.take(2)
-    if (digits.isNotEmpty()) return digits
-    return when (StoryCatalogRules.category(chapter)) {
-        StoryChapterCategory.MAIN_STORY -> "主"
-        StoryChapterCategory.EVENTS -> "活"
-        StoryChapterCategory.INTERLUDES -> "幕"
-        StoryChapterCategory.VALENTINE -> "巧"
-        null -> "章"
-    }
+@Composable
+internal fun storyCategoryEmblemLabel(category: StoryChapterCategory?): String = when (category) {
+    StoryChapterCategory.MAIN_STORY -> stringResource(R.string.story_library_emblem_main)
+    StoryChapterCategory.EVENTS -> stringResource(R.string.story_library_emblem_event)
+    StoryChapterCategory.INTERLUDES -> stringResource(R.string.story_library_emblem_interlude)
+    StoryChapterCategory.VALENTINE -> stringResource(R.string.story_library_emblem_valentine)
+    null -> stringResource(R.string.story_library_emblem_other)
 }
 
 internal fun storyCategoryColors(category: StoryChapterCategory?): List<Color> = when (category) {

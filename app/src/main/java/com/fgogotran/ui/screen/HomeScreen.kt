@@ -51,6 +51,7 @@ import com.fgogotran.storylibrary.StoryCatalogRules
 import com.fgogotran.storylibrary.StoryChapterCategory
 import com.fgogotran.storylibrary.StoryChapterRepository
 import com.fgogotran.ui.component.storyCategoryColors
+import com.fgogotran.ui.component.storyCategoryEmblemLabel
 import com.fgogotran.ui.theme.FgoUiColors
 import com.fgogotran.ui.theme.FgoUiStyle
 import com.fgogotran.ui.theme.LocalFgoDarkTheme
@@ -376,7 +377,7 @@ fun HomeScreen(
                 else -> stringResource(R.string.home_story_library_applied)
             }
             val storyCategory = storyChapterCategory(activeStoryChapter, storyChapterId)
-            val storyEmblem = storyChapterEmblem(storyCategory)
+            val storyEmblem = storyCategoryEmblemLabel(storyCategory)
             val storyEmblemColor = storyCategoryColors(storyCategory).first()
 
             HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
@@ -565,14 +566,6 @@ private fun storyChapterCategory(chapter: StoryCatalogChapter?, chapterId: Strin
         chapterId.startsWith("valentine-") -> StoryChapterCategory.VALENTINE
         else -> null
     }
-
-private fun storyChapterEmblem(category: StoryChapterCategory?): String = when (category) {
-    StoryChapterCategory.MAIN_STORY -> "主"
-    StoryChapterCategory.EVENTS -> "活"
-    StoryChapterCategory.INTERLUDES -> "幕"
-    StoryChapterCategory.VALENTINE -> "巧"
-    null -> "章"
-}
 
 private fun serverFeatureLabel(context: Context, server: String): String =
     if (SettingsRepository.normalizeGameServer(server) == SettingsRepository.GAME_SERVER_JP) {
