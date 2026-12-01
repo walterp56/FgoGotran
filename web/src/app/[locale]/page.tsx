@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { BookOpen, Download } from "lucide-react";
+import { ArrowRight, BookOpen, Database, Download, Languages, WifiOff } from "lucide-react";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { ExampleSlideshow, type ExampleImage } from "@/components/ExampleSlideshow";
@@ -8,6 +8,12 @@ import { SectionHeader } from "@/components/SectionHeader";
 import { featureDefs, modeCardDefs, siteConfig, summonExampleImage, type Feature } from "@/data/site";
 import { listLocalizedImages, localizedImage } from "@/lib/localizedImage";
 import { pageMetadata } from "@/lib/seo";
+
+const storyLibraryPointDefs = [
+  { id: "offline", icon: WifiOff },
+  { id: "chapter", icon: Database },
+  { id: "source", icon: Languages }
+];
 
 type HomePageProps = {
   params: Promise<{ locale: string }>;
@@ -89,6 +95,34 @@ export default async function HomePage({ params }: HomePageProps) {
           body={t("featuresBody")}
         />
         <FeatureGrid items={features} />
+      </section>
+
+      <section className="section">
+        <div className="story-library-home-panel">
+          <div className="story-library-home-copy">
+            <p className="eyebrow">{t("storyLibraryEyebrow")}</p>
+            <h2>{t("storyLibraryTitle")}</h2>
+            <p>{t("storyLibraryBody")}</p>
+            <Link className="primary-button" href="/story-library">
+              <BookOpen size={18} aria-hidden="true" />
+              {t("storyLibraryCta")}
+              <ArrowRight size={16} aria-hidden="true" />
+            </Link>
+          </div>
+          <div className="story-library-home-points">
+            {storyLibraryPointDefs.map(({ id, icon: Icon }) => (
+              <article className="story-library-home-point" key={id}>
+                <span className="story-library-home-point-icon">
+                  <Icon size={18} aria-hidden="true" />
+                </span>
+                <div>
+                  <h3>{t(`storyLibraryPoints.${id}.title`)}</h3>
+                  <p>{t(`storyLibraryPoints.${id}.body`)}</p>
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
       </section>
 
       <section className="section section-band">

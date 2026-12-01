@@ -10,6 +10,7 @@
     "apiGuide": "API Guide",
     "localGuide": "Local AI",
     "speechGuide": "Voice Guide",
+    "storyLibrary": "Story Library",
     "terms": "Terminology",
     "media": "Media",
     "changelog": "Changelog",
@@ -70,6 +71,24 @@
     "modesEyebrow": "Modes",
     "modesTitle": "Pick the translation pace that suits you",
     "modesBody": "Choose manual, semi-auto or auto for story dialogue, dedicated subtitles for summons and battles, or crop mode for other game areas.",
+    "storyLibraryEyebrow": "Story Library",
+    "storyLibraryTitle": "Read a chapter offline, without a live API",
+    "storyLibraryBody": "Download a chapter pack, apply it in the app, and let Story Mode match the Japanese text locally. One pack per chapter, translated before release.",
+    "storyLibraryCta": "Explore Story Library",
+    "storyLibraryPoints": {
+      "offline": {
+        "title": "Offline after download",
+        "body": "No live translation API call while a chapter pack is applied."
+      },
+      "chapter": {
+        "title": "One pack per chapter",
+        "body": "Main Story, Events, Interludes and Valentine scenes download separately."
+      },
+      "source": {
+        "title": "Translation",
+        "body": "Reviewable AI drafts, prepared before release."
+      }
+    },
     "features": {
       "story": {
         "title": "FGO story translation",
@@ -93,7 +112,7 @@
       },
       "api": {
         "title": "Bring your own API",
-        "body": "Works with DeepSeek, GLM, Qwen, OpenAI, Gemini, Claude, or any OpenAI-compatible service."
+        "body": "Works with GLM, Qwen, OpenAI, Gemini, Claude, or any OpenAI-compatible service."
       }
     },
     "summonImageAlt": "FGO summon dialogue with English translation subtitles"
@@ -1519,6 +1538,52 @@
         "subtitle": "APK download (code: y978)"
       }
     }
+  },
+  "storyLibrary": {
+    "title": "Story Library",
+    "description": "Download a chapter once, then read FGO story translations offline in the FgoGotran overlay.",
+    "eyebrow": "Offline story packs",
+    "h1": "Story Library",
+    "lede": "Download a chapter you care about, apply it in the app, and let Story Mode match the Japanese text locally. While a chapter pack is active, the overlay reads from that pack instead of calling a live translation API.",
+    "download": "Download APK",
+    "guide": "Read the guide",
+    "featuresEyebrow": "What it is",
+    "featuresTitle": "A local copy of the story you are reading",
+    "featuresBody": "Story Library is built for chapter-by-chapter reading, not for archiving the whole game.",
+    "features": {
+      "offline": {
+        "title": "Offline after download",
+        "body": "Once a chapter pack is applied, Story Mode resolves dialogue from the pack. No translation API call is needed while reading that chapter."
+      },
+      "chapter": {
+        "title": "One pack per chapter",
+        "body": "Main Story, Events, Interludes and Valentine chocolate scenes each get their own chapter pack and download."
+      },
+      "languages": {
+        "title": "Three target languages",
+        "body": "Downloaded packs can carry Simplified Chinese, Traditional Chinese and English translations, with speaker names and choices included."
+      }
+    },
+    "howEyebrow": "How it works",
+    "howTitle": "Download, apply, read",
+    "howBody": "The app handles the transfer and validation; you choose what to keep on the device.",
+    "steps": {
+      "choose": {
+        "title": "Choose a chapter",
+        "body": "Open Story Library and pick a chapter from the catalog, or search the chapter list."
+      },
+      "apply": {
+        "title": "Download and apply",
+        "body": "The app verifies the pack, stages it, and activates it only after validation. The old pack is kept until the replacement is ready."
+      },
+      "read": {
+        "title": "Read in Story Mode",
+        "body": "Enable Story Mode and keep the pack active. The overlay matches the current scene locally."
+      }
+    },
+    "sourceEyebrow": "Source and translation",
+    "sourceTitle": "Atlas Academy source, DeepSeek translation",
+    "sourceBody": "JP script text, quest and event inventory, and regional reference text come from Atlas Academy. Chapter translations are produced with DeepSeek through the story builder, then stored as reviewable AI drafts in the pack."
   },
   "about": {
     "title": "About FgoGotran",

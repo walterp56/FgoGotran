@@ -12,6 +12,7 @@ const routes = [
   "/api-guide",
   "/local-guide",
   "/speech-guide",
+  "/story-library",
   ...apiProviderGuides.map((guide) => `/api-guide/${guide.slug}`),
   "/terms",
   "/media",

@@ -41,6 +41,7 @@ export const navItems: NavItem[] = [
   { href: "/api-guide", key: "apiGuide", primary: true },
   { href: "/local-guide", key: "localGuide", primary: true },
   { href: "/speech-guide", key: "speechGuide" },
+  { href: "/story-library", key: "storyLibrary" },
   { href: "/terms", key: "terms" },
   { href: "/media", key: "media" },
   { href: "/changelog", key: "changelog" },

@@ -10,6 +10,7 @@
     "apiGuide": "API 指南",
     "localGuide": "本地 AI",
     "speechGuide": "语音指南",
+    "storyLibrary": "剧情库",
     "terms": "术语表",
     "media": "媒体",
     "changelog": "更新记录",
@@ -40,6 +41,24 @@
     "modesEyebrow": "Modes",
     "modesTitle": "选择适合你的翻译节奏",
     "modesBody": "剧情可选手动、半自动或全自动，召唤和战斗可用专门的字幕模式，也能用裁剪模式框选特殊画面。",
+    "storyLibraryEyebrow": "剧情库",
+    "storyLibraryTitle": "离线阅读章节，不再依赖实时 API",
+    "storyLibraryBody": "下载章节包，在 App 中套用，让剧情模式在本地匹配日文文本。一个章节一个剧情包，翻译在发布前完成。",
+    "storyLibraryCta": "了解剧情库",
+    "storyLibraryPoints": {
+      "offline": {
+        "title": "下载后离线使用",
+        "body": "套用章节包后，阅读时不需要调用实时翻译 API。"
+      },
+      "chapter": {
+        "title": "一个章节一个包",
+        "body": "主线、活动、幕间和情人节剧情分别下载。"
+      },
+      "source": {
+        "title": "翻译",
+        "body": "发布前完成的可审查 AI 草稿。"
+      }
+    },
     "features": {
       "story": {
         "title": "FGO 剧情翻译",
@@ -63,7 +82,7 @@
       },
       "api": {
         "title": "自带 API 适配",
-        "body": "可接入 DeepSeek、GLM、Qwen、OpenAI、Gemini、Claude 或兼容 OpenAI 格式的服务。"
+        "body": "可接入 GLM、Qwen、OpenAI、Gemini、Claude 或兼容 OpenAI 格式的服务。"
       }
     },
     "summonImageAlt": "FGO 召唤字幕的简体中文翻译示例"
@@ -1519,6 +1538,52 @@
       "title": "召唤字幕",
       "body": "自动翻译从者召唤台词及游戏内回放，以字幕显示译文，不用逐句点击。"
     }
+  },
+  "storyLibrary": {
+    "title": "剧情库",
+    "description": "下载一次章节，即可在 FgoGotran 悬浮层中离线阅读 FGO 剧情翻译。",
+    "eyebrow": "离线剧情包",
+    "h1": "剧情库",
+    "lede": "选择你在意的章节，下载并在 App 中套用，让剧情模式在本地匹配日文文本。章节包启用后，悬浮层会从该剧情包读取内容，不再调用实时翻译 API。",
+    "download": "下载 APK",
+    "guide": "阅读使用指南",
+    "featuresEyebrow": "它是什么",
+    "featuresTitle": "为正在阅读的剧情保留一份本地副本",
+    "featuresBody": "剧情库按章节使用，不是把整个游戏存档到手机。",
+    "features": {
+      "offline": {
+        "title": "下载后离线使用",
+        "body": "套用章节包后，剧情模式会直接从包内解析对白。阅读该章节时不需要调用翻译 API。"
+      },
+      "chapter": {
+        "title": "一个章节一个包",
+        "body": "主线、活动、幕间和情人节巧克力剧情分别使用自己的章节包和下载项。"
+      },
+      "languages": {
+        "title": "三种目标语言",
+        "body": "剧情包可以包含简体中文、繁体中文和英文翻译，并保留角色名与选项文本。"
+      }
+    },
+    "howEyebrow": "使用流程",
+    "howTitle": "下载、套用、阅读",
+    "howBody": "下载、校验和安装由 App 处理；你只需要决定保留哪些章节。",
+    "steps": {
+      "choose": {
+        "title": "选择章节",
+        "body": "打开剧情库，从目录中选择章节，或直接搜索章节列表。"
+      },
+      "apply": {
+        "title": "下载并套用",
+        "body": "App 会校验剧情包、暂存文件，并在验证通过后才启用。替换完成前，旧剧情包仍然可用。"
+      },
+      "read": {
+        "title": "在剧情模式中阅读",
+        "body": "启用剧情模式并保持章节包处于套用状态。悬浮层会在本地匹配当前场景。"
+      }
+    },
+    "sourceEyebrow": "来源与翻译",
+    "sourceTitle": "Atlas Academy 来源，DeepSeek 翻译",
+    "sourceBody": "日文剧本文本、任务与活动清单、各地区参考文本来自 Atlas Academy。章节翻译由 DeepSeek 在构建流程中生成，并以可审查的 AI 草稿形式保存在剧情包中。"
   },
   "about": {
     "title": "关于 FgoGotran",
