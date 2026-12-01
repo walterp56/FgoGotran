@@ -5,9 +5,11 @@ FgoGotran is an Android floating translation tool for **Fate/Grand Order JP stor
 | At a glance | |
 | --- | --- |
 | Source content | FGO JP story dialogue, choices, speaker names, and battle subtitles |
+| Story Library source | Atlas Academy JP scripts and quest metadata; regional text used as reference |
+| Story Library translation | Prebuilt with DeepSeek; stored as reviewed/draft chapter packs |
 | Interface and output | Supports Simplified Chinese, Traditional Chinese, and English; the interface can also follow the system language |
 | Platform | Android 11+ |
-| Translation backend | User-provided cloud API key or authenticated local OpenAI-compatible server |
+| Translation backend | Live OCR: user-provided cloud API key or authenticated local OpenAI-compatible server. Story Library: prebuilt DeepSeek packs. |
 | Local AI | FgoGotran Local for Windows 10/11 x64 with llama.cpp |
 
 ## Resources
@@ -32,6 +34,7 @@ FgoGotran is an Android floating translation tool for **Fate/Grand Order JP stor
 - Translation cache with a session LOG for reviewing recognized and translated text.
 - Live voice subtitles from eligible FGO playback audio.
 - Optional Azure TTS read-aloud.
+- Story Library with downloadable offline chapter packs for selected chapters.
 - Localized update checks and release notes.
 - Provider presets for DeepSeek, Zhipu GLM, Alibaba Qwen, OpenAI, Gemini, Claude, and custom or local endpoints.
 
@@ -61,6 +64,29 @@ Punctuation Wait Time: 0
 | Crop | Lets you select a screen region for OCR and translation. |
 | Summon subtitles | Automatically translates Servant summoning dialogue and in-game replays into subtitles, with no need to tap for each line. |
 | Battle subtitles | Locks onto the battle subtitle area for short in-battle dialogue. |
+
+## Story Library
+
+Story Library is the offline story path. A user downloads a chapter pack, applies
+it, and Story Mode matches OCR text against the active pack instead of calling a
+live translation API.
+
+- **Source:** Atlas Academy provides the JP script text, quest/event inventory,
+  and regional official text references.
+- **Translation:** chapter packs are translated with DeepSeek through the
+  `story_builder` translation-agent workflow before release.
+- **Runtime:** the Android app does not call Atlas Academy or DeepSeek for Story
+  Library; it downloads the published SQLite pack from the CDN and reads it
+  locally.
+- **Updates:** one SQLite database per chapter. Day-by-day releases add or change
+  only affected rows; existing translations are not automatically retranslated.
+- **Quality state:** translations are stored with coverage and review provenance;
+  they are AI drafts/reviews, not official localizations.
+
+Atlas Academy is a source and indexing service, not the rights holder. FGO story
+text and all related content remain the property of their respective rights
+holders. See [story_builder/README.md](story_builder/README.md) for the build and
+translation workflow.
 
 ## Local AI with FgoGotran Local
 
@@ -146,6 +172,7 @@ app/                 Android app source and localized UI resources
 web/                 Localized Next.js website and static export
 web/messages/        Website text catalogs
 FgoGotranLocal/      Windows local-AI setup and control interface
+story_builder/       Atlas source preparation, DeepSeek translation, and SQLite story packs
 term_builder/        Glossary TSVs and database build scripts
 scripts/             APK, DB, voice, and preview release workflows
 ```
@@ -197,6 +224,10 @@ Licensed under the [Apache License 2.0](LICENSE).
 
 FgoGotran is an independent, unofficial project. It is not affiliated with, endorsed by, sponsored by, or approved by TYPE-MOON, Aniplex, Lasengle, or any other owner, publisher, or rights holder for Fate/Grand Order. It is also not affiliated with or endorsed by any third-party translation, speech, hosting, or AI service provider.
 
+Story Library material is prepared from data published by Atlas Academy and translated with DeepSeek. Atlas Academy and DeepSeek are independent third-party services; their names and trademarks belong to their respective owners. Atlas Academy is an indexing and reference service, not the rights holder for FGO content.
+
+Story Library translations are machine-generated AI drafts or reviews, not official localizations. They may contain errors, omissions, or terminology differences. The coverage and status shown in the app describe the build and review state of a pack; they are not a guarantee of accuracy.
+
 Fate/Grand Order and all related names, characters, artwork, audio, trademarks, and other game content belong to their respective rights holders. Third-party service names and trademarks belong to their respective owners. FgoGotran’s Apache 2.0 license applies only to material owned by the project and does not grant any rights to third-party game content, trademarks, or services.
 
-FgoGotran is provided on an “as is” and “as available” basis, without warranties of any kind. You are solely responsible for how you use the software, including compliance with FGO’s terms of service, applicable laws, and the terms of any translation, speech, or hosting service you configure. The developers do not condone use that violates those terms and are not responsible for account restrictions, data loss, service interruptions, or other consequences arising from use of the software.
+FgoGotran is provided on an “as is” and “as available” basis, without warranties of any kind. You are solely responsible for how you use the software, including compliance with FGO’s terms of service, applicable laws, and the terms of any translation, speech, or hosting service you configure. You are also responsible for confirming that you have the right to download, use, or redistribute any Story Library pack. The developers do not condone use that violates those terms and are not responsible for account restrictions, data loss, service interruptions, or other consequences arising from use of the software.

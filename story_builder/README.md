@@ -1,39 +1,65 @@
-# FgoGotran Story Library Design
+# FgoGotran Story Library Pipeline
 
-## Scope
+## Status
 
-Story Library is a new feature inside FgoGotran. A user selects a story,
-downloads its database, and taps **Apply**. Story Mode matches text from OCR
-against the active database and renders the selected language in the overlay.
-The existing Chapter feature has its own workflow and is outside this design.
+Story Library is an operational pipeline, not a first-run setup design. A chapter
+is prepared from Atlas Academy data, translated with DeepSeek, built into a
+read-only SQLite pack, packaged, and served from the CDN. The app downloads and
+applies a pack, then Story Mode matches OCR against the active pack and renders the
+selected language in the overlay.
 
-The first pack is the full JP event **真冬の水着スペシャル ぐだぐだぷにぷにウォーズ！
-～史上最低の爆弾娘～**. Its Story Library ID is `event-80639` and its Atlas event
-ID is `80639`. Cover the prologue through the epilogue and any event-linked
-bonus or raid scenes that contain unique story dialogue. Validate the full pack
-offline and test only one accessible section in FGO. The event ID and schedule
-are verified. Atlas's JP war metadata resolves this event to 39 script
-occurrences and 39 distinct script IDs; `stage` confirms that inventory on each
-run. JP script text comes from the raw script URLs that Atlas publishes.
+The current catalog carries **Main Story**, **Events**, and **Interludes**.
+**Valentine** is supported by the same lookup, preparation, translation, build,
+and package path, but does not yet have a public catalog row. The pipeline is
+chapter-agnostic:
+
+| Chapter type | Story Library ID | Atlas source |
+| --- | --- | --- |
+| Main Story | `main-<warId>` | `main` quests of one war |
+| Event | `event-<eventId>` | quests of one event war |
+| Interlude | `interlude-<questId>` | one `friendship` quest |
+| Valentine | `valentine-<eventId>` | `event.shop[*]` scripts for one year |
+
+Every command below takes a source/chapter ID and runs the same prepare → translate
+→ apply → build → package flow. `event-80639` is a reference chapter used for
+regression checks, not a workflow boundary. Its Atlas event ID is `80639`;
+Atlas's JP war metadata resolves it to 39 script occurrences and 39 distinct
+script IDs. JP script text comes from the raw script URLs that Atlas publishes.
 [Atlas event index](https://apps.atlasacademy.io/db/JP/events) ·
 [Official event schedule](https://news.fate-go.jp/2026/10/2026gudaguda/)
-
-The workflow is chapter-agnostic: every command below takes an Atlas event or
-Story Library chapter ID. `event-80639` is the first reference pack, not a
-workflow limit; substitute another `<event-id>` for a different chapter. The
-same applies to another chapter type (Main Story, Event, or Interlude) once its
-Atlas event/script inventory is available.
 
 JP is the source. The target locales are Simplified Chinese (`zh-Hans`),
 Traditional Chinese (`zh-Hant`), and English (`en`). Check official regional
 text in Atlas CN, TW, and NA, respectively. Measure coverage per target locale
 from the actual source inventory.
 
+## Source and translation
+
+- **Atlas Academy is the source/index for story preparation.** The builder reads
+  JP script text, event/war/quest metadata, script occurrence IDs, and the CN/TW/NA
+  reference text exposed by Atlas Academy. The relevant entry points are the
+  [Atlas event index](https://apps.atlasacademy.io/db/JP/events),
+  [Atlas API](https://api.atlasacademy.io), and the raw script URLs that Atlas
+  publishes.
+- **Atlas is not the rights holder.** It is an index and reference service. FGO
+  story text, characters, audio, and artwork remain the property of their
+  respective rights holders.
+- **DeepSeek performs the translation.** Chapter rows are translated through the
+  `story-translation.mjs` agent workflow with DeepSeek. Each target starts as an
+  `ai_draft`; review status and provenance are recorded with the chapter build.
+  Official regional text is a reference, not something to copy blindly.
+- **Build-time only.** Atlas and DeepSeek are called during preparation and
+  translation, never by the Android app at runtime. The released artifact is a
+  read-only SQLite chapter pack served from the CDN.
+- **Day-by-day updates.** One database per chapter. A release only adds or changes
+  affected rows; existing translations are not automatically retranslated unless
+  the JP source for that row changes.
+
 ## Data and catalog
 
 | Artifact | Contract |
 | --- | --- |
-| Chapter TSV | UTF-8 editable source named `<story-library-id>.tsv` (the first reference file is `event-80639.tsv`). One logical row represents a complete Japanese dialogue box or choice button. |
+| Chapter TSV | UTF-8 editable source named `<story-library-id>.tsv` (for example, `event-80639.tsv`). One logical row represents a complete Japanese dialogue box or choice button. |
 | Chapter SQLite database | One read-only multilingual pack per chapter. Store chapter metadata, the Japanese entries and search keys, and translations keyed by entry ID and locale. |
 | Catalog TSV and generated manifest | Stable chapter ID, localized titles, category, latest flag, pack version, download path, SHA-256, and status and coverage per locale. The app reads the generated manifest. |
 | Private build records | `source-inventory.json` holds source hashes, per-row entry IDs and scene structure, and translation provenance. The validation report records unresolved cases and check results. Keep these files in private build storage with version-control exclusions. |
@@ -434,8 +460,8 @@ carries its own cache policy (`ocr-glossary-v2`).
 1. **Select.** Story Library shows **Main Story**, **Events**, **Interludes**, and
    **Valentine**.
    **Newest** filters the same catalog. Each view uses the same `chapter_id`.
-   For the first event, that ID points to a versioned file such as
-   `story/event-80639/v1/story.db`.
+   For a chapter, that ID points to a versioned file such as
+   `story/main-501/releases/2026.12.01.1/story.db`.
 2. **Download and apply.** Verify the checksum, supported schema, source region,
    chapter ID, and version before **Apply** activates the staged pack. **Update**
    checks the catalog and activates the replacement only after validation.
@@ -549,5 +575,6 @@ accept. Android device latency is still to be measured.
    [CDN release pattern](../term_builder/README.md#cdn-release-package) ·
    [FGO scenario guidelines](https://static.fate-go.jp/guidelines/)
 
-This is a design document. Running the agent, implementing the feature, and
-publishing are separate actions.
+This document describes the working Story Library pipeline. Preparation,
+translation, database build, packaging, and publication are separate operations;
+publication still requires confirmed redistribution rights and an approved release.
