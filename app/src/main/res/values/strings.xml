@@ -456,9 +456,11 @@
     <string name="dialogue_playback_pause_long">较长</string>
     <string name="dialogue_playback_pause_value">%1$d · %2$s</string>
     <string name="home_story_library_title">剧情库</string>
+    <string name="home_story_library_emblem">剧</string>
     <string name="home_story_library_summary">选择章节下载离线剧情翻译，或在剧情库中切换到 API 翻译。</string>
-    <string name="home_story_library_active_plain">已套用：%1$s</string>
-    <string name="home_story_library_disabled">已停用：%1$s</string>
+    <string name="home_story_library_choose">选择章节</string>
+    <string name="home_story_library_applied">已套用</string>
+    <string name="home_story_library_disabled_short">已停用</string>
     <string name="home_story_library_update_badge">可更新</string>
     <string name="story_library_title">剧情库</string>
     <string name="story_library_back">返回</string>

@@ -341,20 +341,12 @@ fun HomeScreen(
                 onClick = { showOverlayPermissionDisclosure(context, dialogTheme) }
             )
 
-            Text(
-                text = stringResource(R.string.home_optional_stability),
-                style = MaterialTheme.typography.labelLarge,
-                color = FgoUiColors.text(darkAlpha = 0.68f, secondary = true),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp)
-            )
-
             val batteryColor = if (isIgnoringBatteryOptimizations) FgoUiColors.success else FgoUiColors.warning
             val batteryText = if (isIgnoringBatteryOptimizations) stringResource(R.string.home_battery_optimization_off) else stringResource(R.string.home_battery_optimization_on)
             StatusActionCard(
                 label = stringResource(R.string.home_battery_optimization),
                 statusText = batteryText,
+                secondary = stringResource(R.string.home_optional_stability),
                 statusColor = batteryColor,
                 enabled = isIgnoringBatteryOptimizations,
                 actionText = stringResource(R.string.home_action_settings),
@@ -369,10 +361,36 @@ fun HomeScreen(
             val catalogStoryVersion = activeStoryChapter?.contentVersion
             val storyUpdateAvailable = !catalogStoryVersion.isNullOrBlank() &&
                 catalogStoryVersion != storyChapterVersion.orEmpty()
-            val storyStateText = when {
+            val storyCardTitle = if (storyChapterId.isBlank()) {
+                stringResource(R.string.home_story_library_choose)
+            } else {
+                activeStoryTitle
+            }
+            val storyCardSubtitle = when {
                 storyChapterId.isBlank() -> stringResource(R.string.home_story_library_summary)
-                !storyChapterEnabled -> stringResource(R.string.home_story_library_disabled, activeStoryTitle)
-                else -> stringResource(R.string.home_story_library_active_plain, activeStoryTitle)
+                !storyChapterEnabled -> stringResource(R.string.home_story_library_disabled_short)
+                else -> stringResource(R.string.home_story_library_applied)
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.home_story_library_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                if (storyUpdateAvailable) {
+                    Text(
+                        text = stringResource(R.string.home_story_library_update_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FgoUiColors.blueText
+                    )
+                }
             }
 
             Card(
@@ -381,28 +399,48 @@ fun HomeScreen(
                 border = FgoUiStyle.cardBorder,
                 colors = FgoUiColors.cardColors()
             ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = stringResource(R.string.home_story_library_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (storyUpdateAvailable) {
+                Column {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(46.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = stringResource(R.string.home_story_library_emblem),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
                             Text(
-                                text = stringResource(R.string.home_story_library_update_badge),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = FgoUiColors.blueText
+                                text = storyCardTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = storyCardSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Icon(
+                            painter = painterResource(R.drawable.ic_settings_chevron_right),
+                            contentDescription = null,
+                            tint = FgoUiColors.blueText,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                    Text(
-                        text = storyStateText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
 
@@ -633,7 +671,8 @@ private fun StatusActionCard(
     statusColor: Color,
     enabled: Boolean,
     actionText: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    secondary: String? = null
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -669,6 +708,14 @@ private fun StatusActionCard(
                     color = statusColor,
                     modifier = Modifier.padding(start = 18.dp)
                 )
+                if (secondary != null) {
+                    Text(
+                        text = secondary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 18.dp)
+                    )
+                }
             }
             TextButton(
                 modifier = Modifier.widthIn(max = 160.dp),
