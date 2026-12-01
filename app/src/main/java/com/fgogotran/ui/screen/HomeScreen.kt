@@ -263,9 +263,10 @@ fun HomeScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(scrollState)
                 .padding(padding)
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .verticalScroll(scrollState)
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+                .padding(bottom = 76.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
