@@ -10,6 +10,20 @@ export type MediaDefinition = {
 
 export const mediaItems: MediaDefinition[] = [
   {
+    key: "bili4",
+    title: "【FgoGotran】FGO 剧情库实测！下载一次，看翻译剧情",
+    platform: "Bilibili",
+    href: "https://www.bilibili.com/video/BV1Cq1qzrE1f/",
+    embedSrc: "https://player.bilibili.com/player.html?bvid=BV1Cq1qzrE1f&page=1&high_quality=1&autoplay=0"
+  },
+  {
+    key: "yt4",
+    title: "【FgoGotran】FGO 劇情庫實測！下載一次，看翻譯劇情",
+    platform: "YouTube",
+    href: "https://www.youtube.com/watch?v=Lc9JPAmdqc0",
+    embedSrc: "https://www.youtube.com/embed/Lc9JPAmdqc0"
+  },
+  {
     key: "bili3",
     title: "【FgoGotran】FGO 日服即时翻译再升级！FgoGotran 本地 AI、语音翻译与战斗字幕演示",
     platform: "Bilibili",
