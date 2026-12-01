@@ -104,4 +104,24 @@ object StoryCatalogRules {
     fun isDownloadable(chapter: StoryCatalogChapter): Boolean =
         chapter.available && !chapter.dbUrl.isNullOrBlank() && !chapter.dbSha256.isNullOrBlank() &&
             chapter.dbSize > 0L
+
+    /**
+     * Matches the chapter id and every localised title, including the Japanese
+     * original. Whitespace and common Japanese separators are ignored so that
+     * searching without `・`, `～`, or spaces still finds the chapter.
+     */
+    fun matchesQuery(chapter: StoryCatalogChapter, query: String): Boolean {
+        val needle = query.trim()
+        if (needle.isEmpty()) return true
+        val values = listOf(chapter.chapterId, chapter.titles.jp, chapter.titles.cn, chapter.titles.tw, chapter.titles.en)
+        if (values.any { it.contains(needle, ignoreCase = true) }) return true
+        val normalizedNeedle = normalizeForSearch(needle)
+        if (normalizedNeedle.isEmpty()) return false
+        return values.any { normalizeForSearch(it).contains(normalizedNeedle) }
+    }
+
+    private fun normalizeForSearch(value: String): String =
+        value.lowercase().filterNot { character ->
+            character.isWhitespace() || character in "・～~!！?？、。,.「」『』【】"
+        }
 }

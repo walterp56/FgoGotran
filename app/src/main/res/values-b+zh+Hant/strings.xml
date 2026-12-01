@@ -455,7 +455,6 @@
     <string name="dialogue_playback_pause_long">較長</string>
     <string name="dialogue_playback_pause_value">%1$d · %2$s</string>
     <string name="home_story_library_title">劇情庫</string>
-    <string name="home_story_library_emblem">劇</string>
     <string name="home_story_library_summary">選擇章節下載離線劇情翻譯，或在劇情庫中切換到 API 翻譯。</string>
     <string name="home_story_library_choose">選擇章節</string>
     <string name="home_story_library_applied">已套用</string>

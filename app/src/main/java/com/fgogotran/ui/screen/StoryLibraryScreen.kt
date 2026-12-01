@@ -561,11 +561,8 @@ private fun chapterStatusText(chapter: StoryCatalogChapter): String = stringReso
 private fun chapterStatusColor(chapter: StoryCatalogChapter) =
     if (StoryCatalogRules.isFinished(chapter)) FgoUiColors.success else FgoUiColors.warning
 
-private fun StoryCatalogChapter.matchesQuery(query: String): Boolean {
-    if (chapterId.contains(query, ignoreCase = true)) return true
-    return listOf(titles.jp, titles.cn, titles.tw, titles.en)
-        .any { it.contains(query, ignoreCase = true) }
-}
+private fun StoryCatalogChapter.matchesQuery(query: String): Boolean =
+    StoryCatalogRules.matchesQuery(this, query)
 
 private fun catalogGeneratedAt(iso: String): String? {
     if (iso.isBlank()) return null

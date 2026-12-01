@@ -454,7 +454,6 @@
     <string name="dialogue_playback_pause_long">Longer</string>
     <string name="dialogue_playback_pause_value">%1$d · %2$s</string>
     <string name="home_story_library_title">Story Library</string>
-    <string name="home_story_library_emblem">S</string>
     <string name="home_story_library_summary">Download a chapter translation, or switch between the chapter database and API translation.</string>
     <string name="home_story_library_choose">Choose a chapter</string>
     <string name="home_story_library_applied">Applied</string>

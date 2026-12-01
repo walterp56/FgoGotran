@@ -46,8 +46,11 @@ import com.fgogotran.accessibility.FgoAccessibilityService
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.runner.FgoRunnerService
+import com.fgogotran.storylibrary.StoryCatalogChapter
 import com.fgogotran.storylibrary.StoryCatalogRules
+import com.fgogotran.storylibrary.StoryChapterCategory
 import com.fgogotran.storylibrary.StoryChapterRepository
+import com.fgogotran.ui.component.storyCategoryColors
 import com.fgogotran.ui.theme.FgoUiColors
 import com.fgogotran.ui.theme.FgoUiStyle
 import com.fgogotran.ui.theme.LocalFgoDarkTheme
@@ -371,6 +374,9 @@ fun HomeScreen(
                 !storyChapterEnabled -> stringResource(R.string.home_story_library_disabled_short)
                 else -> stringResource(R.string.home_story_library_applied)
             }
+            val storyCategory = storyChapterCategory(activeStoryChapter, storyChapterId)
+            val storyEmblem = storyChapterEmblem(storyCategory)
+            val storyEmblemColor = storyCategoryColors(storyCategory).first()
 
             HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
             Row(
@@ -407,14 +413,14 @@ fun HomeScreen(
                     ) {
                         Surface(
                             shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = storyEmblemColor,
                             modifier = Modifier.size(46.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = stringResource(R.string.home_story_library_emblem),
+                                    text = storyEmblem,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    color = Color(0xFFEAF2FB)
                                 )
                             }
                         }
@@ -548,6 +554,23 @@ private fun ServerPreference(
             }
         }
     }
+}
+
+private fun storyChapterCategory(chapter: StoryCatalogChapter?, chapterId: String): StoryChapterCategory? =
+    chapter?.let { StoryCatalogRules.category(it) } ?: when {
+        chapterId.startsWith("main-") -> StoryChapterCategory.MAIN_STORY
+        chapterId.startsWith("event-") -> StoryChapterCategory.EVENTS
+        chapterId.startsWith("interlude-") -> StoryChapterCategory.INTERLUDES
+        chapterId.startsWith("valentine-") -> StoryChapterCategory.VALENTINE
+        else -> null
+    }
+
+private fun storyChapterEmblem(category: StoryChapterCategory?): String = when (category) {
+    StoryChapterCategory.MAIN_STORY -> "主"
+    StoryChapterCategory.EVENTS -> "活"
+    StoryChapterCategory.INTERLUDES -> "幕"
+    StoryChapterCategory.VALENTINE -> "巧"
+    null -> "章"
 }
 
 private fun serverFeatureLabel(context: Context, server: String): String =

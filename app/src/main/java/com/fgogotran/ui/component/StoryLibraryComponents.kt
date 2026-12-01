@@ -143,6 +143,16 @@ fun StoryActiveChapterHero(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            val japaneseTitle = chapter?.titles?.jp.orEmpty()
+            if (japaneseTitle.isNotBlank() && japaneseTitle != title) {
+                Text(
+                    text = japaneseTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
                 text = statusText,
                 style = MaterialTheme.typography.bodySmall,
@@ -378,6 +388,15 @@ fun StoryChapterCard(
                                 border = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                             )
                         }
+                    }
+                    if (chapter.titles.jp.isNotBlank() && chapter.titles.jp != title) {
+                        Text(
+                            text = chapter.titles.jp,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Text(
                         text = meta,

@@ -92,6 +92,13 @@ fun StoryChapterDetailSheet(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold
                     )
+                    if (chapter.titles.jp.isNotBlank() && chapter.titles.jp != title) {
+                        Text(
+                            text = chapter.titles.jp,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Text(
                         text = categoryLabel,
                         style = MaterialTheme.typography.bodySmall,
