@@ -60,9 +60,6 @@ import com.fgogotran.ui.component.StoryChapterDetailSheet
 import com.fgogotran.ui.component.StorySettingsSheet
 import com.fgogotran.ui.theme.FgoUiColors
 import com.fgogotran.ui.theme.FgoUiStyle
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 
 private enum class StoryFilter(val labelRes: Int) {
@@ -366,37 +363,6 @@ fun StoryLibraryScreen(
                     onDelete = { deleteChapterId = chapter.chapterId }
                 )
             }
-
-            item(key = "footer") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    TextButton(
-                        colors = FgoUiColors.textButtonColors(),
-                        onClick = {
-                            scope.launch {
-                                repository.refreshCatalog(force = true)
-                                repository.refreshAnnouncements(force = true)
-                            }
-                        }
-                    ) {
-                        Text(
-                            text = stringResource(R.string.story_library_refresh),
-                            color = FgoUiColors.blueText
-                        )
-                    }
-                    catalogGeneratedAt(catalog.generatedAt)?.let { updated ->
-                        Text(
-                            text = stringResource(R.string.story_library_last_updated, updated),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
         }
     }
 
@@ -563,13 +529,3 @@ private fun chapterStatusColor(chapter: StoryCatalogChapter) =
 
 private fun StoryCatalogChapter.matchesQuery(query: String): Boolean =
     StoryCatalogRules.matchesQuery(this, query)
-
-private fun catalogGeneratedAt(iso: String): String? {
-    if (iso.isBlank()) return null
-    return runCatching {
-        val instant = Instant.parse(iso)
-        DateTimeFormatter.ofPattern("MM-dd HH:mm")
-            .withZone(ZoneId.systemDefault())
-            .format(instant)
-    }.getOrNull()
-}

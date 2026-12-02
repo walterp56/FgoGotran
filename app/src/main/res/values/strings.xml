@@ -485,7 +485,6 @@
     <string name="story_library_apply">应用</string>
     <string name="story_library_update">更新</string>
     <string name="story_library_remove">删除</string>
-    <string name="story_library_refresh">重新整理</string>
     <string name="story_library_downloading">下载中 %1$d%%</string>
     <string name="story_library_verifying">正在校验…</string>
     <string name="story_library_installing">正在安装…</string>
@@ -523,7 +522,6 @@
     <string name="story_library_retry">重试</string>
     <string name="story_library_delete_title">删除章节？</string>
     <string name="story_library_delete_message">将移除「%1$s」的本机文件。</string>
-    <string name="story_library_last_updated">最后更新 %1$s</string>
     <string name="story_library_updated_badge">有新版本</string>
     <string name="story_library_downloaded_badge">已下载</string>
     <string name="story_library_search_results">搜索结果</string>

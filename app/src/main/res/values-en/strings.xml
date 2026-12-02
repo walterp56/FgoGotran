@@ -483,7 +483,6 @@
     <string name="story_library_apply">Apply</string>
     <string name="story_library_update">Update</string>
     <string name="story_library_remove">Remove</string>
-    <string name="story_library_refresh">Refresh</string>
     <string name="story_library_downloading">Downloading %1$d%%</string>
     <string name="story_library_verifying">Verifying…</string>
     <string name="story_library_installing">Installing…</string>
@@ -521,7 +520,6 @@
     <string name="story_library_retry">Retry</string>
     <string name="story_library_delete_title">Delete chapter?</string>
     <string name="story_library_delete_message">This removes the local database for \"%1$s\".</string>
-    <string name="story_library_last_updated">Last updated %1$s</string>
     <string name="story_library_updated_badge">Update available</string>
     <string name="story_library_downloaded_badge">Downloaded</string>
     <string name="story_library_search_results">Search results</string>
