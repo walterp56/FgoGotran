@@ -43,11 +43,12 @@ class ChoicePlateBackgroundTest {
 
     private fun draw(field: Bitmap): Pair<Bitmap, RectF> {
         val bitmap = Bitmap.createBitmap(2340, 1080, Bitmap.Config.ARGB_8888)
-        val fill = ChoicePlateGeometry.fill(slot, 2340, 1080)
+        val fill = ChoicePlateGeometry.overlayFill(slot, 2340, 1080)
         val path = ChoicePlateGeometry.fillPath(slot, 2340, 1080)
+        val fieldDestination = ChoicePlateGeometry.fieldDestination(slot, 2340, 1080)
         val canvas = Canvas(bitmap)
         canvas.drawPath(path, Paint().apply { color = Color.BLACK })
-        ChoicePlateBackground.draw(canvas, path, fill, field)
+        ChoicePlateBackground.draw(canvas, path, fieldDestination, field)
         return bitmap to fill
     }
 
@@ -130,7 +131,7 @@ class ChoicePlateBackgroundTest {
         ).first(File::isFile).readText().replace("\r\n", "\n")
         assertEquals(
             2,
-            Regex("ChoicePlateBackground\\.draw\\(canvas, clearPath, clearBox, choicePlateField\\)")
+            Regex("ChoicePlateBackground\\.draw\\(canvas, clearPath, fieldDestination, choicePlateField\\)")
                 .findAll(renderer)
                 .count()
         )

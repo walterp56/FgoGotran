@@ -3,27 +3,19 @@ package com.fgogotran.overlay
 import android.graphics.Path
 import android.graphics.RectF
 
-/**
- * The opaque fill of one choice plate, which the overlay clears before drawing the translation.
- *
- * FGO centres the plate on the 1920x1080 story viewport and wraps it in a pale border, so the
- * fixed slot is wider than the plate. Measured on story screenshots: the fill runs 452–1889
- * inside the 430–1900 slot, and sits 8 px inside the slot's top and bottom edges. The fill is
- * not a rectangle: its top-left and bottom-right corners are cut at 45 degrees, so a rectangle
- * painted over the plate covers artwork outside those two corners and visibly blocks the
- * plate's shape. Clearing the measured hexagon keeps the border and the two chamfers intact.
- */
+/** Reference-space bounds for FGO's choice plate within the wider recognition and tap slot. */
 object ChoicePlateGeometry {
-    /** Measured plate fill width in the 1920x1080 reference space. */
     private const val REFERENCE_WIDTH = 1438f
-
-    /** Measured gap between the fixed slot and the plate fill at its top and bottom edge. */
     private const val VERTICAL_INSET = 8f
+    private const val INNER_SIDE_INSET = 2f
+    private const val INNER_TOP_INSET = 1f
+    private const val INNER_BOTTOM_INSET = 2f
+    private const val CORNER_WIDTH = 36f
+    private const val CORNER_HEIGHT = 32f
+    private const val FIELD_OFFSET_X = 3f
+    private const val FIELD_OFFSET_Y = -0.5f
 
-    /** Measured 45-degree cut on the plate's top-left and bottom-right corners. */
-    private const val CORNER_CHAMFER = 32f
-
-    /** The plate fill of [slot] in screen coordinates, as a bounding box. */
+    /** Nominal plate bounds used to limit choice OCR and align the field texture. */
     fun fill(slot: RectF, screenWidth: Int, screenHeight: Int): RectF {
         val scale = scale(screenWidth, screenHeight)
         val halfWidth = REFERENCE_WIDTH * scale / 2f
@@ -38,20 +30,37 @@ object ChoicePlateGeometry {
         )
     }
 
-    /**
-     * The plate outline as x,y pairs: a hexagon whose top-left and bottom-right corners are
-     * cut at 45 degrees, matching the shape the game draws.
-     */
+    /** Leave the native blue bevel visible on all four sides. */
+    fun overlayFill(slot: RectF, screenWidth: Int, screenHeight: Int): RectF {
+        val scale = scale(screenWidth, screenHeight)
+        return fill(slot, screenWidth, screenHeight).apply {
+            inset(INNER_SIDE_INSET * scale, 0f)
+            top += INNER_TOP_INSET * scale
+            bottom -= INNER_BOTTOM_INSET * scale
+        }
+    }
+
+    /** Align the lattice independently from the clip applied to the inner fill. */
+    fun fieldDestination(slot: RectF, screenWidth: Int, screenHeight: Int): RectF {
+        val scale = scale(screenWidth, screenHeight)
+        return fill(slot, screenWidth, screenHeight).apply {
+            offset(FIELD_OFFSET_X * scale, FIELD_OFFSET_Y * scale)
+        }
+    }
+
+    /** The inner plate polygon, including the wider horizontal corner cuts. */
     fun outlinePoints(slot: RectF, screenWidth: Int, screenHeight: Int): FloatArray {
-        val fill = fill(slot, screenWidth, screenHeight)
-        val chamfer = CORNER_CHAMFER * scale(screenWidth, screenHeight)
+        val fill = overlayFill(slot, screenWidth, screenHeight)
+        val scale = scale(screenWidth, screenHeight)
+        val cornerWidth = CORNER_WIDTH * scale
+        val cornerHeight = CORNER_HEIGHT * scale
         return floatArrayOf(
-            fill.left + chamfer, fill.top,
+            fill.left + cornerWidth, fill.top,
             fill.right, fill.top,
-            fill.right, fill.bottom - chamfer,
-            fill.right - chamfer, fill.bottom,
+            fill.right, fill.bottom - cornerHeight,
+            fill.right - cornerWidth, fill.bottom,
             fill.left, fill.bottom,
-            fill.left, fill.top + chamfer
+            fill.left, fill.top + cornerHeight
         )
     }
 

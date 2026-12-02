@@ -26,12 +26,12 @@ object ChoicePlateBackground {
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     /** Draws [field] over an already cleared plate, clipped to the plate outline. */
-    fun draw(canvas: Canvas, path: Path, fill: RectF, field: Bitmap?) {
+    fun draw(canvas: Canvas, path: Path, destination: RectF, field: Bitmap?) {
         if (field == null || field.isRecycled) return
-        if (fill.width() <= 0f || fill.height() <= 0f) return
+        if (destination.width() <= 0f || destination.height() <= 0f) return
         canvas.save()
         canvas.clipPath(path)
-        canvas.drawBitmap(field, null, fill, bitmapPaint)
+        canvas.drawBitmap(field, null, destination, bitmapPaint)
         canvas.restore()
     }
 }

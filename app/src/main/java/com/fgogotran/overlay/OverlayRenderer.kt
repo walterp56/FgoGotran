@@ -797,19 +797,13 @@ class OverlayRenderer @Inject constructor(
         // Clear the plate's own fill: the slot is wider than the plate, and the plate cuts its
         // top-left and bottom-right corners, so a plain rectangle covers artwork beside them
         // and blocks the plate's shape.
-        val clearBox = ChoicePlateGeometry.fill(box, canvas.width, canvas.height)
+        val clearBox = ChoicePlateGeometry.overlayFill(box, canvas.width, canvas.height)
         val clearPath = ChoicePlateGeometry.fillPath(box, canvas.width, canvas.height)
-        val textInsetX = 70f * scale
-
-        val textArea = RectF(
-            box.left + textInsetX,
-            box.top + 12f * scale,
-            box.right - textInsetX,
-            box.bottom - 12f * scale
-        )
+        val fieldDestination = ChoicePlateGeometry.fieldDestination(box, canvas.width, canvas.height)
+        val textArea = choiceTextArea(box, clearBox.centerX(), scale)
         val runs = fitBilingualChoice(instruction, paint, scale, textArea, clearBox) ?: return
         canvas.drawPath(clearPath, choiceClearPaint)
-        ChoicePlateBackground.draw(canvas, clearPath, clearBox, choicePlateField)
+        ChoicePlateBackground.draw(canvas, clearPath, fieldDestination, choicePlateField)
         val textBounds = choicePaintBounds(clearPath)
         val current = reusableChoiceText
         val text = if (current?.width == textBounds.width() && current.height == textBounds.height()) {
@@ -827,7 +821,7 @@ class OverlayRenderer @Inject constructor(
         drawChoiceRuns(textCanvas, paint, scale, textArea, runs, clearBox, clearPath)
         canvas.drawBitmap(text, null, textBounds, null)
         choices?.add(choiceRenderRegion(instruction.region.boundingBox, scale, paint, textArea,
-            runs, clearBox, clearPath))
+            runs, clearBox, clearPath, fieldDestination))
     }
 
     /**
@@ -855,20 +849,15 @@ class OverlayRenderer @Inject constructor(
         // Clear the plate's own fill: the slot is wider than the plate, and the plate cuts its
         // top-left and bottom-right corners, so a plain rectangle covers artwork beside them
         // and blocks the plate's shape.
-        val clearBox = ChoicePlateGeometry.fill(box, canvas.width, canvas.height)
+        val clearBox = ChoicePlateGeometry.overlayFill(box, canvas.width, canvas.height)
         val clearPath = ChoicePlateGeometry.fillPath(box, canvas.width, canvas.height)
-        val textInsetX = 70f * scale
+        val fieldDestination = ChoicePlateGeometry.fieldDestination(box, canvas.width, canvas.height)
 
         canvas.drawPath(clearPath, choiceClearPaint)
-        ChoicePlateBackground.draw(canvas, clearPath, clearBox, choicePlateField)
+        ChoicePlateBackground.draw(canvas, clearPath, fieldDestination, choicePlateField)
 
         // ── 2. Render CN choice text (center-aligned) ──
-        val textArea = RectF(
-            box.left + textInsetX,
-            box.top + 12f * scale,
-            box.right - textInsetX,
-            box.bottom - 12f * scale
-        )
+        val textArea = choiceTextArea(box, clearBox.centerX(), scale)
         val textColor = instruction.textColor ?: FGO_TEXT_COLOR
         paint.apply {
             color = textColor
@@ -884,7 +873,7 @@ class OverlayRenderer @Inject constructor(
 
         // Center the text horizontally within the button bounding box
         val textWidth = paint.measureRenderText(text)
-        val x = box.centerX() - textWidth / 2f
+        val x = textArea.centerX() - textWidth / 2f
         val y = box.centerY() + paint.textSize / 3f + 4f * scale
 
         canvas.save()
@@ -892,7 +881,14 @@ class OverlayRenderer @Inject constructor(
         drawShadowedText(canvas, paint, text, x, y, textColor, scale)
         canvas.restore()
         choices?.add(choiceRenderRegion(instruction.region.boundingBox, scale, paint, textArea,
-            listOf(ChoiceTextRun(text, x, y, paint.textSize, textColor)), clearBox, clearPath))
+            listOf(ChoiceTextRun(text, x, y, paint.textSize, textColor)), clearBox, clearPath, fieldDestination))
+    }
+
+    private fun choiceTextArea(slot: RectF, plateCenterX: Float, scale: Float): RectF {
+        val halfWidth = slot.width() / 2f - 70f * scale
+        val verticalInset = 12f * scale
+        return RectF(plateCenterX - halfWidth, slot.top + verticalInset,
+            plateCenterX + halfWidth, slot.bottom - verticalInset)
     }
 
     private data class ChoiceTextRun(
@@ -930,7 +926,7 @@ class OverlayRenderer @Inject constructor(
 
     private fun choiceRenderRegion(
         hitBounds: Rect, scale: Float, sourcePaint: Paint, textArea: RectF,
-        runs: List<ChoiceTextRun>, clearBox: RectF, clearPath: Path
+        runs: List<ChoiceTextRun>, clearBox: RectF, clearPath: Path, fieldDestination: RectF
     ): ChoiceRenderRegion {
         val paintBounds = choicePaintBounds(clearPath)
         val frozenPaint = Paint(sourcePaint)
@@ -938,11 +934,12 @@ class OverlayRenderer @Inject constructor(
         val frozenClearBox = RectF(clearBox)
         val frozenPath = Path(clearPath)
         val frozenTextArea = RectF(textArea)
+        val frozenFieldDestination = RectF(fieldDestination)
         val frozenRuns = runs.toList()
         val visual = ChoiceSelectionVisualPlan(frozenClearBox, CHOICE_CLEAR_RADIUS * scale,
             drawBackground = { target ->
                 target.drawPath(frozenPath, frozenClearPaint)
-                ChoicePlateBackground.draw(target, frozenPath, frozenClearBox, choicePlateField)
+                ChoicePlateBackground.draw(target, frozenPath, frozenFieldDestination, choicePlateField)
             },
             drawText = { target ->
                 drawChoiceRuns(target, Paint(frozenPaint), scale, frozenTextArea, frozenRuns, frozenClearBox, frozenPath)
