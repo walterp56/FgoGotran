@@ -15,6 +15,20 @@ import org.junit.Test
 
 /** Read-only DB benchmark and pure fixtures; never launches FGO or changes settings/glossary. */
 class GlossaryOcrDeviceTest {
+    @Test fun mixedDashCorrectionReachesThePackagedTraditionalName() {
+        val row = CharacterNameEntity(jpName = "Ｕ－オルガマリー", cnName = "U－奥尔加玛丽", enName = "U-Olga Marie")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val overrides = context.assets.open(TRADITIONAL_GLOSSARY_ASSET).bufferedReader().use { reader ->
+            TraditionalGlossaryOverrides.parse(reader.lineSequence())
+        }
+        val corrector = GlossaryOcrCorrector(listOf(row), emptyList())
+        for (source in listOf("Uーオルガマリー", "U一オルガマリー")) {
+            val fixed = corrector.correctName(source)
+            val matched = requireNotNull(NameBoxLookupPolicy.findCharacter(fixed.text, listOf(row), english = false))
+            assertEquals("U－奧爾嘉瑪麗", overrides.findTarget(listOf(matched.jpName), matched.cnName))
+        }
+    }
+
     @Test fun nativeCorrectionsPreserveAnnotationsAndStoredNameGender() {
         val row = CharacterNameEntity(jpName = "ニキチッチ", cnName = "尼基季奇", enName = "Nikitich", gender = "女性")
         val term = TermEntity(jpTerm = row.jpName, cnTerm = row.cnName, enTerm = row.enName, category = "character", gender = row.gender)

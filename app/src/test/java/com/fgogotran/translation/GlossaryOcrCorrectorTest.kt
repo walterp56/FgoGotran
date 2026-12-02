@@ -35,6 +35,61 @@ class GlossaryOcrCorrectorTest {
         }
     }
 
+    @Test fun `mixed names recover only a dash that completes a known surface`() {
+        val olga = CharacterNameEntity(jpName = "Ｕ－オルガマリー", cnName = "U－奥尔加玛丽")
+        val flare = CharacterNameEntity(jpName = "Ｅ－フレアマリー", cnName = "E－火玛丽")
+        val matcher = corrector(listOf(olga, flare))
+        for (source in listOf("Uーオルガマリー", "U一オルガマリー", "Ｕｰオルガマリー")) {
+            val result = matcher.correctName(source)
+            assertTrue(GlossaryOcrCorrector.mightNeedCorrection(source))
+            assertEquals("U-オルガマリー", NameBoxLookupPolicy.lookupKey(result.text))
+            assertEquals(1, result.edits.single().start)
+            assertEquals(olga.cnName, NameBoxLookupPolicy.findTranslation(result.text, listOf(olga), false))
+        }
+        assertEquals("E-フレアマリーへ向かう", matcher.correctText("E一フレアマリーへ向かう").text)
+        for (literal in listOf("U-オルガマリー", "Wーオルガマリー", "Uーオルガマリー（？）", "Uーオルガマリーたち")) {
+            assertFalse(matcher.correctName(literal).changed, literal)
+        }
+        assertFalse(matcher.correctText("QUーオルガマリー").changed)
+        assertFalse(GlossaryOcrCorrector.mightNeedCorrection("オルガマリー、ストーム・ボーダー"))
+
+        val literal = CharacterNameEntity(jpName = "Uーオルガマリー", cnName = "自訂")
+        val withExact = corrector(listOf(literal, olga))
+        assertFalse(withExact.correctName(literal.jpName).changed)
+        assertFalse(withExact.correctText("${literal.jpName}です。").changed)
+    }
+
+    @Test fun `name and term lookup recover migrated spellings without OCR aliases`() {
+        val caenis = CharacterNameEntity(jpName = "カイニス", cnName = "凯妮斯")
+        val nikitich = CharacterNameEntity(jpName = "ドブルイニャ・ニキチッチ", cnName = "多布雷尼亚·尼基季奇",
+            aliases = "ドブルイニャニキチッチ")
+        val olga = CharacterNameEntity(jpName = "オルガマリー", cnName = "奥尔加玛丽")
+        val names = listOf(caenis, nikitich, olga)
+        val terms = listOf(
+            TermEntity(jpTerm = "カルデニア", cnTerm = "迦勒迪尼亚", category = "place"),
+            TermEntity(jpTerm = "ボーダー", cnTerm = "Border", category = "place"),
+            TermEntity(jpTerm = "ストーム・ボーダー", cnTerm = "Storm Border", category = "place", aliases = "ストームボーダー"),
+            TermEntity(jpTerm = "シャドウ・ボーダー", cnTerm = "Shadow Border", category = "place", aliases = "シャドウボーダー")
+        )
+        val matcher = GlossaryOcrCorrector(names, terms)
+        for ((misread, name) in listOf("力イニス" to caenis, "ドブルイニャ・二キチッチ" to nikitich,
+            "ドブルイニャ二キチッチ" to nikitich, "オルガマリ一" to olga)) {
+            val fixed = matcher.correctName(misread)
+            assertTrue(fixed.changed, misread)
+            assertEquals(name.cnName, NameBoxLookupPolicy.findTranslation(fixed.text, names, false))
+        }
+        for ((misread, spelling) in listOf("カルデ二ア" to "カルデニア", "ボーダ一" to "ボーダー",
+            "ストーム・ボーダ一" to "ストーム・ボーダー", "ストームボーダ一" to "ストームボーダー",
+            "シャドウ・ボーダ一" to "シャドウ・ボーダー", "シャドウボーダ一" to "シャドウボーダー")) {
+            assertEquals("${spelling}へ向かう", matcher.correctText("${misread}へ向かう").text)
+        }
+        for (literal in listOf("一人", "第一", "ボーダ一人", "ボーダ一つ", "ボーダ一か月", "カルデ二アへリ")) {
+            assertFalse(matcher.correctText(literal).changed, literal)
+        }
+        assertEquals("ストーム・ボーダーが来た", matcher.correctText("ス卜ーム・ボーダーが来た").text)
+        assertFalse(matcher.correctText("ス卜ーム・ボーダーが来た", playerName = "ス卜ーム").changed)
+    }
+
     @Test fun `whole labels do not drop state punctuation or fabricate parts`() {
         val matcher = corrector()
         for (source in listOf("二キチッチ（偽）", "二キチッチさん", "二キチッチ？", "二キチッチ1", "二キチッチ・何者")) {
@@ -118,8 +173,8 @@ class GlossaryOcrCorrectorTest {
         val material = listOf("existing", "key", "")
         assertSame(material, extendGlossaryOcrCacheMaterial(material, glossaryOcrCachePolicy(corrector().correctName("ニキチッチ"))))
         val policy = glossaryOcrCachePolicy(null, corrector().correctName("二キチッチ"))
-        assertEquals("ocr-glossary-v2", policy)
-        assertEquals(material + "ocr=ocr-glossary-v2", extendGlossaryOcrCacheMaterial(material, policy))
+        assertEquals("ocr-glossary-v3", policy)
+        assertEquals(material + "ocr=ocr-glossary-v3", extendGlossaryOcrCacheMaterial(material, policy))
     }
 
     @Test fun `snapshot is reused and invalidation reloads local overrides`() = runBlocking {

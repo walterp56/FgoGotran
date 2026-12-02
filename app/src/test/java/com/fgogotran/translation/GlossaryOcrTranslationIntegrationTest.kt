@@ -31,6 +31,7 @@ import io.ktor.http.content.OutgoingContent
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.util.date.GMTDate
 import io.ktor.utils.io.ByteReadChannel
+import java.io.File
 import java.lang.reflect.Proxy
 import kotlin.test.*
 import kotlinx.coroutines.runBlocking
@@ -59,11 +60,12 @@ class GlossaryOcrTranslationIntegrationTest {
     private val sentRequests = mutableListOf<HttpRequestData>()
     private val nikitich = CharacterNameEntity(jpName = "ニキチッチ", cnName = "尼基季奇", enName = "Nikitich", gender = "女性")
     private val nobbu = CharacterNameEntity(jpName = "ノッブ", cnName = "阿信", enName = "Nobu")
+    private val uOlga = CharacterNameEntity(jpName = "Ｕ－オルガマリー", cnName = "U－奥尔加玛丽", enName = "U-Olga Marie")
 
     @Before fun setup() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val local = dao(LocalGlossaryDao::class.java, emptyList<Any>())
-        val terms = dao(TermDao::class.java, listOf(nikitich, nobbu))
+        val terms = dao(TermDao::class.java, listOf(nikitich, nobbu, uOlga))
         settings = SettingsRepository(app, local)
         settings.saveApiSettings(settings.recommendedApiProfile("deepseek").copy(
             apiKey = "offline-fixture-only", model = "deepseek-chat"
@@ -298,6 +300,46 @@ class GlossaryOcrTranslationIntegrationTest {
             assertEquals(expected, translator.translate("二キチッチ", translateAsName = true).translatedText)
         }
         assertTrue(requests.isEmpty(), "known short names must not need API fallback")
+    }
+
+    @Test(timeout = 30_000) fun uOlgaDashMisreadsResolveOnFirstAndRepeatedSceneWithoutAnApiRequest() = runBlocking {
+        // This manifest-free Robolectric fixture does not mount the production assets.
+        val overrides = File("src/main/assets", TRADITIONAL_GLOSSARY_ASSET).useLines { lines ->
+            TraditionalGlossaryOverrides.parse(lines, ::nameLookup)
+        }
+        Translator::class.java.getDeclaredField("traditionalGlossary\$delegate").apply { isAccessible = true }
+            .set(translator, lazyOf(overrides))
+        for ((target, expected) in listOf("zh-Hant" to "U－奧爾嘉瑪麗", "zh-Hans" to "U－奥尔加玛丽", "en" to "U-Olga Marie")) {
+            settings.setTargetLanguage(target)
+            for (source in listOf("Uーオルガマリー", "U一オルガマリー")) {
+                val input = SceneTranslateInput(source, null, emptyList())
+                repeat(2) {
+                    val result = translator.translateScene(input).name
+                    assertEquals("character-db", result?.backend)
+                    assertEquals(expected, result?.translatedText)
+                }
+            }
+        }
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test(timeout = 30_000) fun cropBattleAndSummonKeepTheirOutputFormatWithTheCorrectedSource() = runBlocking {
+        val source = "Uーオルガマリーが来た。"
+        val translation = "U－奥尔加玛丽来了。"
+        answers += Json.encodeToString(listOf(translation))
+        assertFalse(translator.translate(source, cropMode = true, useTranslationCache = false).isFailure)
+
+        answers += translation
+        assertFalse(translator.translate(source, promptProfile = TranslationPromptProfile.BATTLE_SUBTITLE,
+            useTranslationCache = false).isFailure)
+
+        answers += Json.encodeToString(listOf(translation, "去迎接她吧。"))
+        val summon = translator.translate("$source\n迎えに行こう。", promptProfile = TranslationPromptProfile.DIALOGUE_SUBTITLE,
+            subtitleRowCount = 2, useTranslationCache = false)
+        assertFalse(summon.isFailure)
+        assertEquals(2, summon.dialogueSubtitleRows.size)
+        assertEquals(3, requests.size)
+        assertTrue(requests.all { "U-オルガマリー" in it && "Uーオルガマリー" !in it })
     }
 
     @Test(timeout = 30_000) fun scenePromptGetsCorrectedRagSpeakerGenderAndRawInputStaysIntact() = runBlocking {

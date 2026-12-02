@@ -75,10 +75,10 @@ jp_term	cn_term	en_term	en_components	category	aliases
 アルターエゴ	Alterego	Alter Ego		class	Alter Ego,他人格
 フォーリナー	Foreigner	Foreigner		class	降临者
 プリテンダー	Pretender	Pretender		class	身披角色者
-ストーム・ボーダー	Storm Border	Storm Border		place	ストームボーダー,ストーム・ボーダ一,ストームボーダ一,ストーム・ホーダー,ストームホーダー,ストーム・ポーダー,ストームポーダー,Storm Border,StormBorder
-ボーダー	Border	Border		place	ボーダ一,ホーダー,ポーダー,Border
+ストーム・ボーダー	Storm Border	Storm Border		place	ストームボーダー,ストーム・ホーダー,ストームホーダー,ストーム・ポーダー,ストームポーダー,Storm Border,StormBorder
+ボーダー	Border	Border		place	ホーダー,ポーダー,Border
 アンビースト	UnBeast	UnBeast		class	越兽
-シャドウ・ボーダー	Shadow Border	Shadow Border		place	シャドウボーダー,シャドウ・ボーダ一,シャドウボーダ一,シャドウ・ホーダー,シャドウホーダー,シャドウ・ポーダー,シャドウポーダー,Shadow Border,ShadowBorder
+シャドウ・ボーダー	Shadow Border	Shadow Border		place	シャドウボーダー,シャドウ・ホーダー,シャドウホーダー,シャドウ・ポーダー,シャドウポーダー,Shadow Border,ShadowBorder
 汎人類史	泛人类史	Proper Human History		game_term	
 人理定礎	人理奠基	Human Order Foundation		game_term	
 剪定事象	剪定事象	Pruned Event		game_term	
@@ -119,7 +119,7 @@ jp_term	cn_term	en_term	en_components	category	aliases
 リリン	莉莉恩	Lilin		game_term	
 サクラファイブ	Sakura Five	Sakura Five		game_term	
 タマモナイン	Tamamo Nine	Tamamo Nine		game_term	
-カルデニア	迦勒迪尼亚	Chaldenia		place	カルデ二ア
+カルデニア	迦勒迪尼亚	Chaldenia		place
 アルスィア	Althea	Althea		game_term	
 パラディーン	Paladin	Paladin		class	圣骑士
 シールダー・パラディーン	Shielder・Paladin	Shielder Paladin		class	圣骑士盾兵
