@@ -10,6 +10,7 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.FrameLayout
 import com.fgogotran.ocr.OcrEngineId
+import com.fgogotran.storylibrary.DialogueSize
 import com.fgogotran.text.EmphasisRange
 import com.fgogotran.text.EmphasisText
 import java.io.File
@@ -112,6 +113,107 @@ class RubySpacingGraphicsTest {
                         frame.panels.single().rows.joinToString("") { it.text }.filterNot(Char::isWhitespace))
                 }
             }
+        } finally { source.recycle() }
+    }
+
+    @Test fun `bilingual dialogue fits both languages and ruby through all story sizes`() = withFonts {
+        val settings = DialoguePlaybackSettings(DialogueTextSpeed.NORMAL, 1)
+        val sourceText = "大令呪〈シリウスライト〉。\n宙〈ソラ〉へ。"
+        val renderer = OverlayRenderer(RuntimeEnvironment.getApplication())
+        for ((width, height) in listOf(1920 to 1080, 1280 to 720)) {
+            val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                val mapped = FgoViewportGeometry.map(FgoReferenceRect(35, 830, 1805, 1055), width, height)
+                val bounds = Rect(mapped.left, mapped.top, mapped.right, mapped.bottom)
+                val region = ClassifiedRegion(TextRegion.DIALOGUE_BOX, emptyList(), bounds, OcrEngineId.PADDLE_OCR)
+                for ((target, translation) in listOf(
+                    "zh-Hans" to "大令咒〈Sirius Light〉。\n前往宇宙〈天空〉。",
+                    "zh-Hant" to "大令咒〈Sirius Light〉。\n前往宇宙〈天空〉。",
+                    "en" to "Great Spell〈Sirius Light〉.\nInto the sky〈heavens〉."
+                )) for (size in DialogueSize.entries) for (ruby in listOf(true, false)) {
+                    val instruction = RenderInstruction(region, translation, sourceText = sourceText,
+                        targetLocale = target, showOriginalText = true, dialogueSize = size, showAnnotations = ruby)
+                    val label = "$width/$target/$size/ruby=$ruby"
+                    renderer.prepareDialoguePlayback(source, listOf(instruction), settings).use { frame ->
+                        val panel = frame.panels.singleOrNull() ?: fail("Missing dialogue: $label")
+                        assertEquals(sourceText, panel.originalRows.joinToString("\n") { it.text }, label)
+                        assertEquals(RubyRenderText.body(translation).filterNot(Char::isWhitespace),
+                            panel.rows.joinToString("") { it.text }.filterNot(Char::isWhitespace), label)
+                        assertEquals(if (ruby) 2 else 0, panel.rows.sumOf { it.readings.size }, label)
+                        val plane = BilingualDialogueGeometry.renderPlane(
+                            DialogueRect(bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(),
+                                bounds.bottom.toFloat()), FgoViewportLayout.viewportScaleForScreen(width, height))
+                        assertTrue(panel.bounds.top >= kotlin.math.floor(plane.top).toInt() &&
+                            panel.bounds.bottom <= kotlin.math.ceil(plane.bottom).toInt(), label)
+                    }
+                }
+            } finally { source.recycle() }
+        }
+    }
+
+    @Test fun `normal bilingual dialogue keeps the same fitted sizes across one and two lines`() = withFonts {
+        val context = RuntimeEnvironment.getApplication()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+            typeface = FgoTypefaceProvider.storyTypeface(context, "zh-Hant")
+        }
+        val renderer = OverlayRenderer(context)
+        val settings = DialoguePlaybackSettings(DialogueTextSpeed.NORMAL, 1)
+        val scenes = listOf(
+            "開口問的人是你吧。" to "聞いたのは君の方だろう。",
+            "我說啊，從以前就想講了，\n你那副故作嚴肅的臉，能不能想辦法改一改？" to
+                "なあ、まえから言おうと思ってたが、\nその深刻ぶった顔、何とかならんか。"
+        )
+        try {
+            for ((width, height) in listOf(2340 to 1080, 1280 to 720)) {
+                val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                try {
+                    val scale = FgoViewportLayout.viewportScaleForScreen(width, height)
+                    val (translatedSize, originalSize) = if (height == 1080) 47f to 31f else 30f to 20f
+                    val bounds = FgoViewportLayout.regionsForScreen(width, height).dialogueRender
+                    val region = ClassifiedRegion(TextRegion.DIALOGUE_BOX, emptyList(), bounds, OcrEngineId.PADDLE_OCR)
+                    for ((translated, original) in scenes) {
+                        val instruction = RenderInstruction(region, translated, sourceText = original,
+                            targetLocale = "zh-Hant", showOriginalText = true)
+                        renderer.prepareDialoguePlayback(source, listOf(instruction), settings).use { frame ->
+                            val panel = frame.panels.single()
+                            val label = "${width}x$height, ${translated.lines().size} rows per language"
+                            assertEquals(translated, panel.rows.joinToString("\n") { it.text }, label)
+                            assertEquals(original, panel.originalRows.joinToString("\n") { it.text }, label)
+                            for ((rows, size) in listOf(panel.rows to translatedSize, panel.originalRows to originalSize)) {
+                                paint.textSize = size
+                                for (row in rows) {
+                                    val end = row.text.length
+                                    val expected = paint.getRunAdvance(row.text, 0, end, 0, end, false, end)
+                                    assertEquals(expected, row.advances.last(), 0.01f, "$label, target size $size")
+                                }
+                            }
+                            assertTrue(panel.bounds.bottom <= kotlin.math.ceil(bounds.bottom + 2f * scale).toInt(), label)
+                        }
+                    }
+                } finally { source.recycle() }
+            }
+        } finally { renderer.releaseBuffers() }
+    }
+
+    @Test fun `long bilingual choice stays selectable and impossible choice leaves game pixels visible`() = withFonts {
+        val width = 1280
+        val height = 720
+        val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val renderer = OverlayRenderer(RuntimeEnvironment.getApplication())
+        try {
+            val bounds = FgoViewportLayout.regionsForScreen(width, height).choiceSlotLayouts.first().single()
+            val region = ClassifiedRegion(TextRegion.CHOICE_BUTTON, emptyList(), bounds, OcrEngineId.PADDLE_OCR)
+            val instruction = RenderInstruction(region, "Proceed toward the next target〈Chaldea〉. ".repeat(4).trim(),
+                sourceText = "大令呪〈シリウスライト〉を起動する", targetLocale = "en", showOriginalText = true)
+            val rendered = renderer.renderWithChoices(source, listOf(instruction))
+            val choice = rendered.choices.single()
+            assertEquals(bounds, choice.hitBounds)
+            assertNotNull(choice.selectionVisual).capture(choice.paintBounds).close()
+
+            val impossible = instruction.copy(sourceText = "国".repeat(2500))
+            val fallback = renderer.renderWithChoices(source, listOf(impossible))
+            assertTrue(fallback.choices.isEmpty())
+            assertTrue(fallback.bitmap.sameAs(source))
         } finally { source.recycle() }
     }
 

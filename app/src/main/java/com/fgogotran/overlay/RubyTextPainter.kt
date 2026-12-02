@@ -29,12 +29,30 @@ internal object RubyTextPainter {
         bounds: RectF,
         minimumTop: Float,
         gap: Float
+    ): List<PlannedAnnotation>? = planComplete(paint, text, x, baseline, bounds, minimumTop, gap,
+        shrinkReadings = false)
+
+    /** Preserve the choice plate's adaptive ruby sizing while requiring every annotation to fit. */
+    fun planChoice(
+        paint: Paint, text: RubyRenderText.Text, x: Float, baseline: Float, bounds: RectF, gap: Float
+    ): List<PlannedAnnotation>? = planComplete(paint, text, x, baseline, bounds, bounds.top, gap,
+        shrinkReadings = true)
+
+    private fun planComplete(
+        paint: Paint, text: RubyRenderText.Text, x: Float, baseline: Float, bounds: RectF,
+        minimumTop: Float, gap: Float, shrinkReadings: Boolean
     ): List<PlannedAnnotation>? {
         if (text.annotations.isEmpty()) return emptyList()
         val result = mutableListOf<PlannedAnnotation>()
-        val rubyPaint = Paint(paint).apply { textSize = paint.textSize * SIZE_RATIO }
+        val preferredSize = paint.textSize * SIZE_RATIO
+        val rubyPaint = Paint(paint)
         val baseInk = Rect()
         val readingInk = Rect()
+        val rowTop = if (shrinkReadings) {
+            val rowInk = Rect()
+            paint.getTextBounds(text.body, 0, text.body.length, rowInk)
+            baseline + rowInk.top
+        } else Float.POSITIVE_INFINITY
         var previousRight = bounds.left
         for (annotation in text.annotations) {
             if (annotation.emphasis) {
@@ -43,15 +61,23 @@ internal object RubyTextPainter {
                 continue
             }
             paint.getTextBounds(text.body, annotation.start, annotation.end, baseInk)
-            val baseTop = baseline + baseInk.top
+            val baseTop = minOf(baseline + baseInk.top, rowTop)
             val baseLeft = x + paint.getRunAdvance(text.body, 0, text.body.length, 0, text.body.length, false, annotation.start)
             val endpoint = baseLeft + baseInk.right
             if (endpoint > bounds.right) return null
-            rubyPaint.getTextBounds(annotation.reading, 0, annotation.reading.length, readingInk)
-            val ink = RubyEndAlignment.InkBounds(readingInk.left.toFloat(), readingInk.top.toFloat(),
-                readingInk.right.toFloat(), readingInk.bottom.toFloat())
-            val placement = RubyEndAlignment.exact(rubyPaint.textSize, endpoint, previousRight,
-                baseTop - gap - maxOf(bounds.top, minimumTop), ink) ?: return null
+            fun measure(size: Float): RubyEndAlignment.InkBounds {
+                rubyPaint.textSize = size
+                rubyPaint.getTextBounds(annotation.reading, 0, annotation.reading.length, readingInk)
+                return RubyEndAlignment.InkBounds(readingInk.left.toFloat(), readingInk.top.toFloat(),
+                    readingInk.right.toFloat(), readingInk.bottom.toFloat())
+            }
+            val availableHeight = baseTop - gap - maxOf(bounds.top, minimumTop)
+            val placement = if (shrinkReadings) {
+                RubyEndAlignment.fit(preferredSize, endpoint, previousRight, availableHeight, ::measure)
+            } else {
+                RubyEndAlignment.exact(preferredSize, endpoint, previousRight, availableHeight, measure(preferredSize))
+            } ?: return null
+            val ink = placement.ink
             val y = baseTop - gap - ink.bottom
             result += PlannedAnnotation(annotation.reading, placement.textSize, placement.drawX, y,
                 placement.drawX + ink.left, y + ink.top, endpoint, y + ink.bottom)

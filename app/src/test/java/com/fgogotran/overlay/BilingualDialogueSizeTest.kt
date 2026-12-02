@@ -6,18 +6,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-/**
- * Bilingual dialogue keeps the Japanese original (blue) at one fixed size while the
- * translated row follows the game's `[f small]` / `[f large]` / `[f x-large]` marker.
- */
 @RunWith(RobolectricTestRunner::class)
 class BilingualDialogueSizeTest {
 
     @Test
-    fun `translation follows the pack size while japanese stays fixed`() {
+    fun `normal and small dialogue balance both languages while large markers keep the translation preference`() {
         val scale = 1.5f
         assertEquals(
-            53f * scale,
+            70f,
             OverlayRenderer.bilingualTranslationPreferredSize(DialogueSize.NORMAL, scale),
             0.001f
         )
@@ -36,7 +32,13 @@ class BilingualDialogueSizeTest {
             OverlayRenderer.bilingualTranslationPreferredSize(DialogueSize.EXTRA_LARGE, scale),
             0.001f
         )
-        val original = OverlayRenderer.bilingualOriginalPreferredSize(scale)
-        assertEquals(26f * scale, original, 0.001f)
+        for (size in DialogueSize.entries) {
+            val original = when (size) {
+                DialogueSize.NORMAL -> 46f
+                DialogueSize.SMALL -> 30f * scale
+                DialogueSize.LARGE, DialogueSize.EXTRA_LARGE -> 40f * scale
+            }
+            assertEquals(original, OverlayRenderer.bilingualOriginalPreferredSize(size, scale), 0.001f)
+        }
     }
 }

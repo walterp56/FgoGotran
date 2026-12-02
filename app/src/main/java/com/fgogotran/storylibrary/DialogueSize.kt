@@ -6,8 +6,8 @@ package com.fgogotran.storylibrary
  * The builder writes the game's font command as a marker at the head of the JP
  * source row (`⟬L⟭` for `[f large]`, `⟬S⟭` for `[f small]`, `⟬XL⟭` for
  * `[f x-large]`). The marker is not text: the app strips it from every displayed
- * string, and it never enters a lookup key. Only the translated dialogue render
- * scale follows it; the bilingual Japanese original stays at its fixed blue size.
+ * string, and it never enters a lookup key. Translated dialogue follows the
+ * size scale. The bilingual Japanese original uses a smaller target for [SMALL].
  *
  * The scales are measured from the game's own glyph advance (a full-width CJK
  * cell, so the advance equals the em box):
