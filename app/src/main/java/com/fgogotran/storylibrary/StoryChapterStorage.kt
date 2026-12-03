@@ -34,8 +34,6 @@ class StoryChapterStorage @Inject constructor(
         return file.isFile && file.length() > 0L
     }
 
-    fun installedBytes(chapterId: String): Long = chapterFile(chapterId).takeIf(File::isFile)?.length() ?: 0L
-
     fun deleteChapter(chapterId: String) {
         val file = chapterFile(chapterId)
         if (file.exists() && !file.delete()) {

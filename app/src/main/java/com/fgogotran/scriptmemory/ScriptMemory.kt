@@ -171,7 +171,6 @@ class ScriptMemory @Inject constructor(
         gramCount = cursor.getInt(6)
     )
 
-    private fun speakerOf(normalized: String): String = normalizeSpeaker(normalized)
     companion object {
         internal const val MIN_QUERY_LENGTH = 4
         internal const val MIN_SCORE = 0.55

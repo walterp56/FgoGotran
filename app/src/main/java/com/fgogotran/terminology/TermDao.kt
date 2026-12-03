@@ -17,9 +17,6 @@ interface TermDao {
     @Query("SELECT cn_name FROM character_names WHERE jp_name = :jpName LIMIT 1")
     suspend fun findExactCharacterName(jpName: String): String?
 
-    @Query("SELECT cn_term FROM terms WHERE jp_term = :jpTerm LIMIT 1")
-    suspend fun findExactTerm(jpTerm: String): String?
-
     @Query("SELECT COUNT(*) FROM character_names")
     suspend fun characterNameCount(): Int
 

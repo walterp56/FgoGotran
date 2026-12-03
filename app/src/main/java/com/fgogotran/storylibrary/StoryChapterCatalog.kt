@@ -71,7 +71,6 @@ object StoryCatalogRules {
     const val ANNOUNCEMENTS_URL = "https://cdn.fgogotran.com/story/latest/announcements.json"
     const val SUPPORTED_SCHEMA_VERSION = 1
     const val FINISHED = "finished"
-    const val PROGRESSING = "progressing"
 
     fun title(chapter: StoryCatalogChapter, targetLocale: String): String {
         val titles = chapter.titles

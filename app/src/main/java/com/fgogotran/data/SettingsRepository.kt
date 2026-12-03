@@ -357,9 +357,6 @@ class SettingsRepository @Inject constructor(
                 else -> AI_VOICE_LANGUAGE_CN_TRANSLATION
             }
 
-        fun isReadTextCompatible(targetLanguage: String, aiVoiceLanguage: String?): Boolean =
-            normalizeAiVoiceLanguage(aiVoiceLanguage) == readTextLanguageFor(targetLanguage)
-
         /** Keeps the remembered read text when it matches the target, otherwise uses the required one. */
         fun resolveReadTextLanguage(targetLanguage: String, aiVoiceLanguage: String?): String {
             val required = readTextLanguageFor(targetLanguage)
@@ -374,13 +371,6 @@ class SettingsRepository @Inject constructor(
 
         fun normalizeGameServer(server: String): String =
             server.takeIf { it in SUPPORTED_GAME_SERVERS } ?: DEFAULT_GAME_SERVER
-
-        fun gameServerDisplayName(server: String): String = when (normalizeGameServer(server)) {
-            GAME_SERVER_CN -> "简中服"
-            GAME_SERVER_TW -> "繁中服"
-            GAME_SERVER_EN -> "美服"
-            else -> "日服"
-        }
 
         fun normalizeAzureSpeechRegion(region: String): String =
             region.trim().lowercase()
@@ -1109,12 +1099,6 @@ class SettingsRepository @Inject constructor(
     suspend fun setAiVoiceEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_AI_VOICE_ENABLED] = enabled }
         FgoLogger.debug(tag, "Setting updated: ai_voice_enabled=$enabled")
-    }
-
-    suspend fun setAiVoiceLanguage(language: String) {
-        val normalized = normalizeAiVoiceLanguage(language)
-        context.dataStore.edit { it[KEY_AI_VOICE_LANGUAGE] = normalized }
-        FgoLogger.debug(tag, "Setting updated: ai_voice_language=$normalized")
     }
 
     suspend fun setAiVoiceApiHintsEnabled(enabled: Boolean) {

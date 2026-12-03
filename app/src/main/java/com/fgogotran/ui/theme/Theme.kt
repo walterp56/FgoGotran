@@ -118,10 +118,6 @@ internal object FgoUiColors {
             containerColor = if (LocalFgoDarkTheme.current) darkContainerColor else MaterialTheme.colorScheme.surface
         )
 
-    @Composable
-    fun sectionContainer(darkColor: Color): Color =
-        if (LocalFgoDarkTheme.current) darkColor else MaterialTheme.colorScheme.surfaceContainerHigh
-
     /** Neutral light badge backgrounds keep the purple icons and labels restrained. */
     @Composable
     fun accentContainer(darkColor: Color): Color =

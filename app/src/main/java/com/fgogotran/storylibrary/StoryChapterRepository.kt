@@ -300,8 +300,6 @@ class StoryChapterRepository @Inject constructor(
 
     suspend fun activeVersion(): String = settingsRepository.storyChapterVersion.first()
 
-    suspend fun hasInstalledFile(chapterId: String): Boolean = storage.hasChapter(chapterId)
-
     /** IDs among [chapters] whose database file already exists on this device. */
     suspend fun installedChapterIds(chapters: List<StoryCatalogChapter>): Set<String> =
         chapters.filter { storage.hasChapter(it.chapterId) }

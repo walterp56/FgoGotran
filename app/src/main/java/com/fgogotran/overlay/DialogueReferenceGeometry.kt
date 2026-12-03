@@ -19,5 +19,4 @@ internal object DialogueReferenceGeometry {
     const val TEXT_MARGIN = TEXT_LEFT - OCR_LEFT
     const val TEXT_RIGHT_INSET = TEXT_MARGIN
     const val TEXT_RIGHT = RENDER_RIGHT - TEXT_RIGHT_INSET
-    const val TEXT_WIDTH = TEXT_RIGHT - TEXT_LEFT
 }

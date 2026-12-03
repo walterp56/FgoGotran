@@ -248,8 +248,6 @@ class FgoAccessibilityService : AccessibilityService() {
     private val isEffectiveFgoForeground: Boolean
         get() = foregroundTestOverride.isEffective(foregroundTestOverrideEnabled, isFgoForeground)
 
-    fun isFgoForegroundActive(): Boolean = isEffectiveFgoForeground
-
     private var lastManualRenderedSourceText = ""
     private var lastSemiAutoRenderedSourceText = ""
     private var lastSemiAutoChoiceRenderedSourceText = ""
@@ -315,7 +313,6 @@ class FgoAccessibilityService : AccessibilityService() {
 
     private val unsupportedFgoLikePackageLoggedAt = LinkedHashMap<String, Long>()
     companion object {
-        const val FGO_PACKAGE = FgoPackages.JP
         private const val APP_PACKAGE = "com.fgogotran"
         private const val DETECTION_INTERVAL = 120L
         private const val STORY_BACKGROUND_IDLE_INTERVAL = 400L

@@ -29,7 +29,6 @@ object DialogueSubtitleLayout {
 }
 
 object DialogueSubtitleStyle {
-    const val MAX_LINES = 2
     fun textSizePx(width: Int, height: Int): Float = 52f * FgoViewportGeometry.referenceScale(width, height)
     fun displayText(text: String): String = text.trim().replace(Regex("[\\r\\n]+"), " ")
 
