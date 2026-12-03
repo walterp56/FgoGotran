@@ -80,22 +80,19 @@ class ManualTranslationRefreshWorkflowTest {
     }
 
     @Test
-    fun `dialogue and choice shortcuts cannot avoid a requested fresh API answer`() {
+    fun `dialogue and choice shortcuts still honor requested fresh API answers`() {
         val single = function(translator, "translate")
-        assertTrue(single.contains("if (!forceFreshTranslation) translationMemory.lookupNormalized(normalizedText)"))
+        assertFalse(single.contains("translationMemory"))
         assertTrue(single.contains("if (!forceFreshTranslation) findCharacterNameTranslation("))
         assertTrue(single.contains("if (!forceFreshTranslation && !EmphasisText.has(normalizedText) && !TextNormalizer.hasRubyAnnotations(normalizedText))"))
         val batch = function(translator, "translateBatch")
-        assertTrue(batch.contains("val officialMemory = if (forceFreshTranslation) null else translationMemory.lookupNormalized(normalizedText)"))
+        assertFalse(batch.contains("officialMemory"))
         for (lookup in listOf("findCharacterNameTranslation", "findTermTranslation")) {
             assertTrue(batch.contains("if (forceFreshTranslation || hasRuby) null else $lookup("), lookup)
         }
         val scene = function(translator, "translateScene")
-        assertEquals(2, Regex("if \\(!forceFreshTranslation\\) translationMemory.lookupNormalized\\(normalized\\)")
-            .findAll(scene).count())
-        assertTrue(scene.contains("if (!forceFreshTranslation && dialogueResult == null &&"))
-        assertEquals(2, Regex("if \\(!forceFreshTranslation && choiceResults\\[index] == null &&")
-            .findAll(scene).count())
+        assertFalse(scene.contains("translationMemory"))
+        assertTrue(scene.contains("if (!forceFreshTranslation && !EmphasisText.has(normalized)"))
     }
 
     @Test

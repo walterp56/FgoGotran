@@ -89,7 +89,7 @@ class StoryChapterSurfaceTest {
         db = Room.inMemoryDatabaseBuilder(app, TranslationCacheDb::class.java).build()
         translator = Translator(
             settings, UserProfile(settings), terms, local, PromptBuilder(),
-            CharacterContextRepository(app), db, TranslationMemory(app),
+            CharacterContextRepository(app), db,
             DiagnosticEventStore(app), ScriptMemory(app),
             StoryChapterResolver(app, settings, repository), app
         )

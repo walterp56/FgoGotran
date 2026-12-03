@@ -58,7 +58,7 @@ class ChineseHonorificNormalizationTest {
         db = Room.inMemoryDatabaseBuilder(app, TranslationCacheDb::class.java).build()
         translator = Translator(settings, UserProfile(settings), terms,
             local, PromptBuilder(), CharacterContextRepository(app), db,
-            TranslationMemory(app), DiagnosticEventStore(app), ScriptMemory(app), StoryChapterResolver(app, settings, StoryChapterRepository(settings, StoryChapterStorage(app))), app)
+            DiagnosticEventStore(app), ScriptMemory(app), StoryChapterResolver(app, settings, StoryChapterRepository(settings, StoryChapterStorage(app))), app)
     }
 
     @After fun tearDown() {

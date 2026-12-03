@@ -73,7 +73,8 @@ class GlossaryOcrTranslationIntegrationTest {
         settings.setTargetLanguage("zh-Hans")
         db = Room.inMemoryDatabaseBuilder(app, TranslationCacheDb::class.java).build()
         translator = Translator(settings, UserProfile(settings), terms, local, PromptBuilder(),
-            CharacterContextRepository(app), db, TranslationMemory(app), DiagnosticEventStore(app), ScriptMemory(app), StoryChapterResolver(app, settings, StoryChapterRepository(settings, StoryChapterStorage(app))), app)
+            CharacterContextRepository(app), db,
+            DiagnosticEventStore(app), ScriptMemory(app), StoryChapterResolver(app, settings, StoryChapterRepository(settings, StoryChapterStorage(app))), app)
         val engine = object : HttpClientEngineBase("glossary-ocr-offline") {
             override val config = HttpClientEngineConfig()
             override val supportedCapabilities = setOf(HttpTimeout)

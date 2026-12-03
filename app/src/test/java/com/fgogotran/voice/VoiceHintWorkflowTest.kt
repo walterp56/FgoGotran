@@ -49,7 +49,7 @@ class VoiceHintWorkflowTest {
             val db = Room.inMemoryDatabaseBuilder(app, TranslationCacheDb::class.java).build()
             promptDb = db
             Translator(settings, UserProfile(settings), unusedDao(TermDao::class.java), local,
-                PromptBuilder(), CharacterContextRepository(app), db, TranslationMemory(app),
+                PromptBuilder(), CharacterContextRepository(app), db,
                 DiagnosticEventStore(app), ScriptMemory(app), StoryChapterResolver(app, settings, StoryChapterRepository(settings, StoryChapterStorage(app))), app).also { promptTranslator = it }
         }
         return Translator::class.java.declaredMethods.single { it.name == name && it.parameterCount == args.size }

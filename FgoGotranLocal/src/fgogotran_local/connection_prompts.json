@@ -6,8 +6,8 @@
         "app/src/main/java/com/fgogotran/translation/PromptBuilder.kt": "a788c0d5d6992bdb00f2e811234fe3a10e944fecfe3197973bb20d58c4998f11",
         "app/src/main/java/com/fgogotran/translation/GeneralPromptRequests.kt": "bd0ed2e95901f1c6445069369188ede5047cd9be44b16fa77b5c4c9fe061bb7f",
         "app/src/main/java/com/fgogotran/translation/TranslationGlossaryBuilder.kt": "1c03e07909d94b8f8e4491ff36406292cda4782c940b5d2f636f1c2c62bb9df7",
-        "app/src/main/java/com/fgogotran/translation/Translator.kt": "c81ae485819c92fa00acdb2cf671ca23705b9a5e6a5546fa05d03a6ca79f5922",
-        "term_builder/term.tsv": "a85228ce70bc77b87ad027492489eb5262ee6248e2465421d023da61aa65b2c3"
+        "app/src/main/java/com/fgogotran/translation/Translator.kt": "2f27464ad5e1b43cc5568f979817c7ea3ec67ca19cb868409ff548eb2b1d2d51",
+        "term_builder/term.tsv": "5aac244d95586738907b1f667cba829670b9578c3c78bf83c52d2a610a0b6355"
     },
     "requests": {
         "zh-Hans": {

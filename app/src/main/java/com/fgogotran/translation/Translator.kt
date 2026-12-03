@@ -326,7 +326,6 @@ class Translator @Inject constructor(
     private val promptBuilder: PromptBuilder,
     private val characterContextRepository: CharacterContextRepository,
     private val cacheDb: TranslationCacheDb,
-    private val translationMemory: TranslationMemory,
     private val diagnosticEventStore: DiagnosticEventStore,
     private val scriptMemory: ScriptMemory,
     private val storyChapterResolver: StoryChapterResolver,
@@ -1258,15 +1257,6 @@ class Translator @Inject constructor(
                 }
             }
         } else if (alignedSubtitleRows == 0) {
-            if (!forceFreshTranslation) translationMemory.lookupNormalized(normalizedText)?.let {
-                FgoLogger.info(tag, "Official CN memory HIT")
-                return TranslateResult(
-                    sanitizeCacheTranslation(normalizedText, it, config.targetLanguage),
-                    "official-cn",
-                    true
-                ).forTargetLocale(config, punctuationSourceText)
-            }
-
             if (!forceFreshTranslation) findCharacterNameTranslation(
                 normalizedText,
                 allowAmbiguousDialogueName = false,
@@ -1848,17 +1838,6 @@ class Translator @Inject constructor(
                 continue
             }
 
-            val officialMemory = if (forceFreshTranslation) null else translationMemory.lookupNormalized(normalizedText)
-            if (officialMemory != null) {
-                FgoLogger.info(tag, "Batch official CN memory HIT[$index]")
-                results[index] = TranslateResult(
-                    sanitizeCacheTranslation(normalizedText, officialMemory, config.targetLanguage),
-                    "official-cn",
-                    true
-                )
-                continue
-            }
-
             // Base-only lookup hits would discard ruby before the API can translate it.
             val hasRuby = EmphasisText.has(normalizedText) || TextNormalizer.hasRubyAnnotations(normalizedText)
             val characterTranslation = if (forceFreshTranslation || hasRuby) null else findCharacterNameTranslation(
@@ -2275,15 +2254,7 @@ class Translator @Inject constructor(
                 dialogueResult = TranslateResult("", "none", true)
                 return@let
             }
-            if (!forceFreshTranslation) translationMemory.lookupNormalized(normalized)?.let {
-                FgoLogger.info(tag, "Official CN memory HIT dialogue")
-                dialogueResult = TranslateResult(
-                    sanitizeCacheTranslation(normalized, it, config.targetLanguage),
-                    "official-cn",
-                    true
-                )
-            }
-            if (!forceFreshTranslation && dialogueResult == null && !EmphasisText.has(normalized) && !TextNormalizer.hasRubyAnnotations(normalized)) {
+            if (!forceFreshTranslation && !EmphasisText.has(normalized) && !TextNormalizer.hasRubyAnnotations(normalized)) {
                 findTermTranslation(normalized, targetLanguage = config.targetLanguage, useTraditionalOverrides = usesTraditionalOverrides(config))?.let {
                     FgoLogger.info(tag, "Term exact HIT dialogue")
                     dialogueResult = TranslateResult(
@@ -2305,15 +2276,7 @@ class Translator @Inject constructor(
                 choiceResults[index] = TranslateResult("", "none", true)
                 return@forEachIndexed
             }
-            if (!forceFreshTranslation) translationMemory.lookupNormalized(normalized)?.let {
-                FgoLogger.info(tag, "Official CN memory HIT choice[$index]")
-                choiceResults[index] = TranslateResult(
-                    sanitizeCacheTranslation(normalized, it, config.targetLanguage),
-                    "official-cn",
-                    true
-                )
-            }
-            if (!forceFreshTranslation && choiceResults[index] == null && !EmphasisText.has(normalized) && !TextNormalizer.hasRubyAnnotations(normalized)) {
+            if (!forceFreshTranslation && !EmphasisText.has(normalized) && !TextNormalizer.hasRubyAnnotations(normalized)) {
                 findTermTranslation(normalized, targetLanguage = config.targetLanguage, useTraditionalOverrides = usesTraditionalOverrides(config))?.let {
                     FgoLogger.info(tag, "Term exact HIT choice[$index]")
                     choiceResults[index] = TranslateResult(
@@ -3748,16 +3711,6 @@ class Translator @Inject constructor(
             if (!stateText.any(::isJapaneseKana)) return fallback
         }
 
-        val englishTarget = SettingsRepository.normalizeTargetLanguage(targetLanguage) ==
-            SettingsRepository.TARGET_LANGUAGE_ENGLISH
-        if (!englishTarget) {
-            translationMemory.lookupNormalized(stateText)?.let {
-                val state = sanitizeNameStateTranslation(stateText, it, targetLanguage)
-                if (isUsableNameStateTranslation(stateText, state, targetLanguage)) {
-                    return TranslateResult(state, "official-cn", true)
-                }
-            }
-        }
         findTermTranslation(stateText, targetLanguage)?.let {
             val state = sanitizeNameStateTranslation(stateText, it, targetLanguage)
             if (isUsableNameStateTranslation(stateText, state, targetLanguage)) {

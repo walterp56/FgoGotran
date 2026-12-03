@@ -67,8 +67,8 @@ class EnglishGlossaryPunctuationTest {
     }
 
     @Test
-    fun `API translation cache official memory and failures are never rewritten`() {
-        for (backend in listOf("deepseek", "gpt", "gemini", "cache", "official-cn", "none")) {
+    fun `API translation cache and failures are never rewritten`() {
+        for (backend in listOf("deepseek", "gpt", "gemini", "cache", "none")) {
             val original = result("Goff", backend)
             assertSame(original, original.withEnglishGlossaryPunctuation("ゴッフ！？", "en"), backend)
         }

@@ -162,7 +162,7 @@ class NameBoxLookupPolicyTest {
     }
 
     @Test
-    fun `name-only fallback cannot reenter general memory term or fuzzy shortcuts`() {
+    fun `name-only fallback cannot reenter general term or fuzzy shortcuts`() {
         val single = function(translatorSource(), "translate")
         val admission = single.substringAfter("if (translateAsName) {").substringBefore("val useSakuraPrompt")
         val nonNameBranch = "} else if (alignedSubtitleRows == 0) {"
@@ -171,7 +171,7 @@ class NameBoxLookupPolicyTest {
         assertTrue(names.contains("findExactVisibleCharacterNameTranslation(normalizedText, config.targetLanguage,"))
         assertTrue(names.contains("useTraditionalOverrides = usesTraditionalOverrides(config)"))
         assertTrue(names.contains("!forceFreshTranslation && !EmphasisText.has(normalizedText) && !TextNormalizer.hasRubyAnnotations(normalizedText)"))
-        for (lookup in listOf("translationMemory.lookupNormalized", "findCharacterNameTranslation(", "findTermTranslation(")) {
+        for (lookup in listOf("findCharacterNameTranslation(", "findTermTranslation(")) {
             assertFalse(names.contains(lookup), lookup)
             assertTrue(admission.substringAfter(nonNameBranch).contains(lookup), lookup)
         }
