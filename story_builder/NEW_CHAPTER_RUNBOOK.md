@@ -151,7 +151,7 @@ Use a fresh `responses/` directory. Do not copy responses from another chapter.
 
 Batches include a `character_context` entry automatically when a speaker in the
 batch has a profile in
-`app/src/main/assets/translation/character_context_prompts.tsv`. The worker must
+`term_builder/character_context_prompts.tsv`. The worker must
 use it only for that speaker and follow conditional guidance only when the
 Japanese matches `source_pattern`; do not copy the rules to another character.
 

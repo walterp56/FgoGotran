@@ -75,7 +75,7 @@ a generic translation.
    and reuse its wording; it outranks every draft. Record that provenance.
 2. **The repo's official lexicon is mandatory for listed meanings.**
    `term_builder/term.tsv` (CN, EN), `term_builder/character_names.tsv` (CN, EN),
-   and `app/src/main/assets/translation/traditional_glossary_overrides.tsv`
+   and `term_builder/traditional_glossary_overrides.tsv`
    (reviewed TW spellings) encode official-server terms and names. Use those
    targets exactly when the source carries that meaning.
 3. **Extrapolate official style for new content.** Newest-chapter terms are not
@@ -170,7 +170,7 @@ wording and must not appear in the TSV.
 
 - In-repo official terminology and name spellings: `term_builder/term.tsv`,
   `term_builder/character_names.tsv`,
-  `app/src/main/assets/translation/traditional_glossary_overrides.tsv`.
+  `term_builder/traditional_glossary_overrides.tsv`.
 - TW must stay Taiwan-side, not mainland: the 2019 TW client incident where
   mainland terms appeared — [GameApps](https://www.gameapps.hk/news/35642/Fate-Grand-Order/),
   [4Gamers](https://www.4gamers.com.tw/news/detail/40528/fgo-traditional-chinese-version-190926-update).
@@ -303,7 +303,7 @@ smaller than the old one-object-per-row shape, so reading a batch is cheap:
   `main-<war-id>`, `interlude-<quest-id>`, or `valentine-<event-id>`). On a Main
   Story, interlude, or Valentine chapter `event_id` is `null`; do not invent one.
 - `character_context` appears only when a speaker in this batch has a profile in
-  `app/src/main/assets/translation/character_context_prompts.tsv`. Each entry has
+  `term_builder/character_context_prompts.tsv`. Each entry has
   `speaker`, `aliases`, `base_general`, `base_english`, `source_pattern`,
   `conditional_general`, and `conditional_english`. Use it only for that speaker;
   never apply one character's voice or verbal tic to another character. Follow
@@ -391,7 +391,7 @@ response file:
    files themselves when a name matters:
    `term_builder/character_names.tsv` (`jp_name`, `cn_name`, `en_name`,
    `gender`, `aliases`) for people, `term_builder/term.tsv` for terms, and
-   `app/src/main/assets/translation/traditional_glossary_overrides.tsv` for
+   `term_builder/traditional_glossary_overrides.tsv` for
    reviewed zh-Hant spellings. The batch glossary only carries the rows that
    matched that row's text and is capped, so an absent target is not evidence
    that the term is new.

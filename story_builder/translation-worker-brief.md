@@ -114,7 +114,7 @@ node story_builder/story-translation.mjs check <event> <locale> <response file>
   such as 玛修·基列莱特, 松永弹正. Traditional characters are an error. Never
   use `「」`; use `『』` for quotes.
 - **tw**: Traditional (zh-Hant) only, official zh-Hant terms and the reviewed
-  spellings in `app/src/main/assets/translation/traditional_glossary_overrides.tsv`
+  spellings in `term_builder/traditional_glossary_overrides.tsv`
   (`reviewed zh-Hant override` in a glossary note means copy it exactly); never
   mainland 中國用語 or Simplified forms. Simplified characters are an error.
   Never use `「」`; use `『』` for quotes.

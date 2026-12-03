@@ -14,7 +14,7 @@ from pathlib import Path
 from build_db import split_parallel_components
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_OVERRIDES = ROOT / "app/src/main/assets/translation/traditional_glossary_overrides.tsv"
+DEFAULT_OVERRIDES = ROOT / "term_builder/traditional_glossary_overrides.tsv"
 HEADER = ("jp_source", "cn_reference", "zh_hant")
 NAME_PUNCTUATION = set("・･·•.．。、,，!！?？:：;；()（）[]［］{}｛｝「」『』<>＜＞《》〈〉")
 OCR_NAME_FOLD = str.maketrans("一二工－-ァィゥェォャュョ", "ーニエーーアイウエオヤユヨ")

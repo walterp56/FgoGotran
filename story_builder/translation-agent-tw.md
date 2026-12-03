@@ -121,7 +121,7 @@ TW: 看不見『那個』。
 
 - `term_builder/term.tsv` provides the CN reference (`cn_term`) and English
   target; render the term naturally in Traditional Chinese.
-- `app/src/main/assets/translation/traditional_glossary_overrides.tsv`
+- `term_builder/traditional_glossary_overrides.tsv`
   (`jp_source`, `cn_reference`, `zh_hant`) holds reviewed Traditional spellings
   for character names and terms. When the batch glossary note says
   `reviewed zh-Hant override`, use `target` exactly; otherwise use the CN

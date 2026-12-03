@@ -152,7 +152,7 @@ async function loadGlossary(overlayPath) {
   const terms = await readOptionalTsv(join(repoRoot, 'term_builder', 'term.tsv'));
   const names = await readOptionalTsv(join(repoRoot, 'term_builder', 'character_names.tsv'));
   const overrides = await readOptionalTsv(
-    join(repoRoot, 'app', 'src', 'main', 'assets', 'translation', 'traditional_glossary_overrides.tsv'));
+    join(repoRoot, 'term_builder', 'traditional_glossary_overrides.tsv'));
   const overrideBySource = new Map();
   for (const row of overrides.rows) {
     if (row.length < 3 || !row[0].trim() || !row[2].trim()) continue;
@@ -186,7 +186,7 @@ async function loadOfficialNames() {
   if (officialNamesCache) return officialNamesCache;
   const names = await readOptionalTsv(join(repoRoot, 'term_builder', 'character_names.tsv'));
   const overrides = await readOptionalTsv(
-    join(repoRoot, 'app', 'src', 'main', 'assets', 'translation', 'traditional_glossary_overrides.tsv'));
+    join(repoRoot, 'term_builder', 'traditional_glossary_overrides.tsv'));
   const cnNames = new Set();
   for (const row of names.rows) {
     if (row.length < 3) continue;
@@ -205,7 +205,7 @@ async function loadOfficialNames() {
 
 async function loadCharacterContexts() {
   const source = await readOptionalTsv(
-    join(repoRoot, 'app', 'src', 'main', 'assets', 'translation', 'character_context_prompts.tsv'));
+    join(repoRoot, 'term_builder', 'character_context_prompts.tsv'));
   return buildCharacterContextIndex([source.header, ...source.rows]);
 }
 

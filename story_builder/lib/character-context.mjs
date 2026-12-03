@@ -1,6 +1,7 @@
 // Speaker-specific character guidance for Story Library batches.
-// The source is the App's character_context_prompts.tsv; this module only
-// selects the profiles for speakers present in one batch.
+// The source is term_builder/character_context_prompts.tsv (packaged to CDN for
+// the app); this module only selects the profiles for speakers present in one
+// batch.
 
 const HEADER = [
   'speaker_id',

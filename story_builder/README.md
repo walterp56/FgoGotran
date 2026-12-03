@@ -229,7 +229,7 @@ rows), it lists that id in `scripts`, and a split scene adds
 `script_part: [part, parts]`. `previous_context` therefore only ever reaches
 back inside the same scene; a batch that opens a scene starts with none. When a
 speaker in the batch has a profile in
-`app/src/main/assets/translation/character_context_prompts.tsv`, the batch also
+`term_builder/character_context_prompts.tsv`, the batch also
 carries only that speaker's `character_context` (base style, source pattern, and
 conditional guidance). It is not a full character bible. The reference pack
 (4,521 rows, 39 scripts) exports as 94 batches instead of 114 fixed 40-row

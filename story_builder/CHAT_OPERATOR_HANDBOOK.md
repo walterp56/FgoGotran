@@ -185,7 +185,7 @@ It is per chapter, not a full-series bible.
 For each locale, the assistant gives the worker the prompt in
 [NEW_CHAPTER_RUNBOOK.md](NEW_CHAPTER_RUNBOOK.md), replacing locale, event ID, and
 batch paths. Speaker-specific `character_context` is injected automatically from
-`app/src/main/assets/translation/character_context_prompts.tsv`; the worker reads
+`term_builder/character_context_prompts.tsv`; the worker reads
 it from the batch and applies it only to the matching speaker.
 
 The worker reads:
