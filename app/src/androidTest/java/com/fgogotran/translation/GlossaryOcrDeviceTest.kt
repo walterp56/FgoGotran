@@ -8,6 +8,7 @@ import com.fgogotran.terminology.CharacterNameEntity
 import com.fgogotran.terminology.TermEntity
 import com.fgogotran.text.EmphasisRange
 import com.fgogotran.text.EmphasisText
+import com.fgogotran.translation.assets.TranslationAssetStore
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -18,9 +19,10 @@ class GlossaryOcrDeviceTest {
     @Test fun mixedDashCorrectionReachesThePackagedTraditionalName() {
         val row = CharacterNameEntity(jpName = "Ｕ－オルガマリー", cnName = "U－奥尔加玛丽", enName = "U-Olga Marie")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val overrides = context.assets.open(TRADITIONAL_GLOSSARY_ASSET).bufferedReader().use { reader ->
-            TraditionalGlossaryOverrides.parse(reader.lineSequence())
-        }
+        val overrides = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("translation/${TranslationAssetStore.TRADITIONAL_GLOSSARY}").bufferedReader().use { reader ->
+                TraditionalGlossaryOverrides.parse(reader.lineSequence())
+            }
         val corrector = GlossaryOcrCorrector(listOf(row), emptyList())
         for (source in listOf("Uーオルガマリー", "U一オルガマリー")) {
             val fixed = corrector.correctName(source)

@@ -14,6 +14,7 @@ import com.fgogotran.terminology.CharacterNameEntity
 import com.fgogotran.terminology.LocalCharacterNameEntity
 import com.fgogotran.terminology.LocalGlossaryDao
 import com.fgogotran.terminology.TermDao
+import com.fgogotran.translation.assets.TranslationAssetStore
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.runBlocking
 import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
@@ -56,8 +57,10 @@ class ChineseHonorificNormalizationTest {
             }
         }
         db = Room.inMemoryDatabaseBuilder(app, TranslationCacheDb::class.java).build()
+        val assets = TranslationAssetStore(app)
+        seedTranslationAssets(assets)
         translator = Translator(settings, UserProfile(settings), terms,
-            local, PromptBuilder(), CharacterContextRepository(app), db,
+            local, PromptBuilder(), CharacterContextRepository(assets), assets, db,
             DiagnosticEventStore(app), ScriptMemory(app), StoryChapterResolver(app, settings, StoryChapterRepository(settings, StoryChapterStorage(app))), app)
     }
 
@@ -83,11 +86,9 @@ class ChineseHonorificNormalizationTest {
     }
 
     @Test fun exactNameBoxKeepsReviewedTraditionalSpellingThroughBothTranslationPaths() = runBlocking {
-        val glossary = listOf(File("src/main/assets/$TRADITIONAL_GLOSSARY_ASSET"),
-            File("app/src/main/assets/$TRADITIONAL_GLOSSARY_ASSET")).first(File::isFile)
-        val overrides = glossary.useLines { TraditionalGlossaryOverrides.parse(it) }
-        val field = Translator::class.java.getDeclaredField("traditionalGlossary\$delegate").apply { isAccessible = true }
-        field.set(translator, lazyOf(overrides))
+        val overrides = termBuilderFile("traditional_glossary_overrides.tsv")
+            .useLines { TraditionalGlossaryOverrides.parse(it) }
+        setTraditionalGlossaryForTest(translator, overrides)
 
         val canonical = "オキタ・Ｊ・ソウジ"
         val alias = "オキタ・ノ・ソウジ"
@@ -176,8 +177,8 @@ class ChineseHonorificNormalizationTest {
 
     @Test fun conversionTableCoversCurrentChineseHonorificsAndReviewedGlossaryCharacters() {
         val root = generateSequence(File(requireNotNull(System.getProperty("user.dir"))).absoluteFile) { it.parentFile }
-            .first { File(it, "app/src/main/assets/translation/traditional_glossary_overrides.tsv").isFile }
-        val glossary = File(root, "app/src/main/assets/translation/traditional_glossary_overrides.tsv")
+            .first { File(it, "term_builder/traditional_glossary_overrides.tsv").isFile }
+        val glossary = File(root, "term_builder/traditional_glossary_overrides.tsv")
             .readLines(Charsets.UTF_8).drop(1).map { it.split('\t') }.filter { it.size >= 3 }.joinToString("") { it[2] }
         val source = File(root, "app/src/main/java/com/fgogotran/translation/Translator.kt").readText()
         val policies = source.substringAfter("private val wrongSanHonorificSuffixes")

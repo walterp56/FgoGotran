@@ -1,9 +1,8 @@
 package com.fgogotran.translation
 
-import android.content.Context
 import com.fgogotran.data.SettingsRepository
+import com.fgogotran.translation.assets.TranslationAssetStore
 import com.fgogotran.util.FgoLogger
-import dagger.hilt.android.qualifiers.ApplicationContext
 import java.text.Normalizer
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,26 +38,43 @@ data class CharacterContextProfile internal constructor(
 
 @Singleton
 class CharacterContextRepository @Inject constructor(
-    @ApplicationContext private val context: Context
+    private val assetStore: TranslationAssetStore
 ) {
-    private val index by lazy(LazyThreadSafetyMode.SYNCHRONIZED, ::loadIndex)
+    @Volatile
+    private var cachedIndex: CharacterContextIndex? = null
+
     internal fun prepareGeneralContext(
         profile: CharacterContextProfile, japaneseSource: String, targetLanguage: String
     ): PreparedGeneralCharacterContext = prepareGeneralCharacterContext(profile, japaneseSource, targetLanguage)
 
     fun warmUp() {
-        index
+        currentIndex()
+    }
+
+    /** Drops the in-memory index after a CDN asset install. */
+    fun reload() {
+        cachedIndex = null
     }
 
     fun resolveProfileOrNull(japaneseSpeakerName: String?): CharacterContextProfile? {
         val key = normalizeCharacterContextSpeakerName(japaneseSpeakerName.orEmpty())
         if (key.isBlank()) return null
-        return index.profilesByAlias[key]
+        return currentIndex().profilesByAlias[key]
     }
 
+    private fun currentIndex(): CharacterContextIndex =
+        cachedIndex ?: synchronized(this) {
+            cachedIndex ?: loadIndex().also { cachedIndex = it }
+        }
+
     private fun loadIndex(): CharacterContextIndex {
+        val input = assetStore.open(TranslationAssetStore.CHARACTER_CONTEXT)
+            ?: run {
+                FgoLogger.info(TAG, "Character context asset is not installed yet")
+                return CharacterContextIndex.EMPTY
+            }
         return runCatching {
-            context.assets.open(ASSET_PATH).bufferedReader(Charsets.UTF_8).use { reader ->
+            input.bufferedReader(Charsets.UTF_8).use { reader ->
                 buildCharacterContextIndex(parseCharacterContextProfiles(reader.lineSequence()))
             }
         }.onSuccess { loaded ->
@@ -74,7 +90,6 @@ class CharacterContextRepository @Inject constructor(
 
     private companion object {
         const val TAG = "CharacterContext"
-        const val ASSET_PATH = "translation/character_context_prompts.tsv"
     }
 }
 

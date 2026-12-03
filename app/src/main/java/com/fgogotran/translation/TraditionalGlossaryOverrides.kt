@@ -4,8 +4,6 @@ import com.fgogotran.data.SettingsRepository
 import java.security.MessageDigest
 import java.text.Normalizer
 
-internal const val TRADITIONAL_GLOSSARY_ASSET = "translation/traditional_glossary_overrides.tsv"
-
 internal fun usesTraditionalGlossaryOverrides(targetLanguage: String, general: Boolean): Boolean =
     general && SettingsRepository.normalizeTargetLanguage(targetLanguage) ==
         SettingsRepository.TARGET_LANGUAGE_TRADITIONAL

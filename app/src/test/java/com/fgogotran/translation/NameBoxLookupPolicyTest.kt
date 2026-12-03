@@ -226,8 +226,7 @@ class NameBoxLookupPolicyTest {
         assertEquals("克吕提厄·梵高", find("クリュティエ＝ヴァン・ゴッホ", rows))
         assertEquals("男性", rows.single { it.jpName == "ヴィンセント・ヴァン・ゴッホ" }.gender)
         assertTrue(rows.filterNot { it.jpName == "ヴィンセント・ヴァン・ゴッホ" }.all { it.gender == "女性" })
-        val overrides = listOf(File("src/main/assets/$TRADITIONAL_GLOSSARY_ASSET"),
-            File("app/src/main/assets/$TRADITIONAL_GLOSSARY_ASSET")).first(File::isFile)
+        val overrides = termBuilderFile("traditional_glossary_overrides.tsv")
             .useLines { TraditionalGlossaryOverrides.parse(it) }
         for ((label, expected) in listOf("ヴァン・ゴッホ" to "梵谷", "ヴァンゴッホ" to "梵谷",
             "クリュティエ＝ヴァン・ゴッホ" to "克呂提厄·梵谷")) {

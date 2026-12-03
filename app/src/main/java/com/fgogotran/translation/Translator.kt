@@ -24,6 +24,7 @@ import com.fgogotran.terminology.CharacterNameEntity
 import com.fgogotran.terminology.LocalGlossaryDao
 import com.fgogotran.terminology.TermDao
 import com.fgogotran.terminology.TermEntity
+import com.fgogotran.translation.assets.TranslationAssetStore
 import com.fgogotran.util.FgoLogger
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpRequestTimeoutException
@@ -325,6 +326,7 @@ class Translator @Inject constructor(
     private val localGlossaryDao: LocalGlossaryDao,
     private val promptBuilder: PromptBuilder,
     private val characterContextRepository: CharacterContextRepository,
+    private val translationAssetStore: TranslationAssetStore,
     private val cacheDb: TranslationCacheDb,
     private val diagnosticEventStore: DiagnosticEventStore,
     private val scriptMemory: ScriptMemory,
@@ -371,13 +373,32 @@ class Translator @Inject constructor(
     private var cachedTermSourceLookup: Map<String, String> = emptyMap()
     private var cachedCharacterSourceLookup: Map<String, String> = emptyMap()
     @Volatile private var localCharacterOverrideKeys: Set<String> = emptySet()
-    private val traditionalGlossary by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        runCatching {
-            context.assets.open(TRADITIONAL_GLOSSARY_ASSET).bufferedReader(Charsets.UTF_8).use { reader ->
-                TraditionalGlossaryOverrides.parse(reader.lineSequence(), ::normalizeNameLookup)
+    @Volatile private var traditionalGlossaryCache: TraditionalGlossaryOverrides? = null
+
+    private fun traditionalGlossary(): TraditionalGlossaryOverrides {
+        traditionalGlossaryCache?.let { return it }
+        synchronized(this) {
+            traditionalGlossaryCache?.let { return it }
+            val input = translationAssetStore.open(TranslationAssetStore.TRADITIONAL_GLOSSARY)
+            val loaded = if (input == null) {
+                FgoLogger.info(tag, "Traditional glossary asset is not installed yet")
+                TraditionalGlossaryOverrides.EMPTY
+            } else {
+                runCatching {
+                    input.bufferedReader(Charsets.UTF_8).use { reader ->
+                        TraditionalGlossaryOverrides.parse(reader.lineSequence(), ::normalizeNameLookup)
+                    }
+                }.onFailure {
+                    FgoLogger.warn(tag, "Failed to load traditional glossary overrides", it)
+                }.getOrDefault(TraditionalGlossaryOverrides.EMPTY)
             }
-        }.onFailure { FgoLogger.warn(tag, "Failed to load traditional glossary overrides", it) }
-            .getOrDefault(TraditionalGlossaryOverrides.EMPTY)
+            traditionalGlossaryCache = loaded
+            return loaded
+        }
+    }
+
+    fun reloadTraditionalGlossary() {
+        traditionalGlossaryCache = null
     }
     private var cachedTermLookup: Map<String, String>? = null
     private var cachedTermLookupEn: Map<String, String>? = null
@@ -5756,7 +5777,7 @@ class Translator @Inject constructor(
         if (!enabled) return null
         val sources = listOf(source, canonicalSource).filter(String::isNotBlank).distinct()
         if (sources.any { normalizeNameLookup(it) in localCharacterOverrideKeys }) return null
-        return traditionalGlossary.findTarget(sources, reference,
+        return traditionalGlossary().findTarget(sources, reference,
             convertedReference = if (allowConvertedReference) ::toTraditionalChinese else null)
     }
 
@@ -6953,7 +6974,7 @@ class Translator @Inject constructor(
             speakerGender = normalizeCharacterGender(generalSpeakerGender),
             targetLanguage = normalizedTargetLanguage,
             traditionalGlossaryIdentity = if (usesTraditionalGlossaryOverrides(
-                normalizedTargetLanguage, !usesSakuraPrompt(config))) traditionalGlossary.cacheIdentity else "",
+                normalizedTargetLanguage, !usesSakuraPrompt(config))) traditionalGlossary().cacheIdentity else "",
             referenceMarkSources = listOf(normalizedText) + choiceTexts
         )
         val finalHashMaterial = extendChinesePostprocessingCacheMaterial(

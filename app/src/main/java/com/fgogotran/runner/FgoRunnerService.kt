@@ -32,6 +32,7 @@ import com.fgogotran.speech.RealtimeVoiceTranslationController
 import com.fgogotran.speech.RealtimeVoiceTranslationState
 import com.fgogotran.terminology.GlossaryUpdateManager
 import com.fgogotran.translation.SessionTranslationHistory
+import com.fgogotran.translation.assets.TranslationAssetUpdateManager
 import com.fgogotran.util.FgoLogger
 import com.fgogotran.voice.VoiceDataUpdateManager
 import dagger.hilt.android.AndroidEntryPoint
@@ -51,6 +52,7 @@ class FgoRunnerService : Service() {
 
     @Inject lateinit var overlay: FgoRunnerOverlay
     @Inject lateinit var glossaryUpdateManager: GlossaryUpdateManager
+    @Inject lateinit var translationAssetUpdateManager: TranslationAssetUpdateManager
     @Inject lateinit var voiceDataUpdateManager: VoiceDataUpdateManager
     @Inject lateinit var settingsRepository: SettingsRepository
     @Inject lateinit var realtimeVoiceTranslationController: RealtimeVoiceTranslationController
@@ -166,6 +168,9 @@ class FgoRunnerService : Service() {
         displayManager?.registerDisplayListener(displayListener, mainHandler)
         serviceScope.launch {
             glossaryUpdateManager.updateIfNeeded()
+        }
+        serviceScope.launch {
+            translationAssetUpdateManager.updateIfNeeded()
         }
         serviceScope.launch {
             voiceDataUpdateManager.updateIfNeeded()

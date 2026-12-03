@@ -26,9 +26,9 @@ class AtlasStoryPromptEvaluationTest {
         val outputPath = requireNotNull(System.getenv("FGO_ATLAS_EVAL_OUTPUT"))
         val file = File(fixturePath)
         val fixture = Json.parseToJsonElement(file.readText(Charsets.UTF_8)).jsonObject
-        val profiles = File(root, "app/src/main/assets/translation/character_context_prompts.tsv")
+        val profiles = File(root, "term_builder/character_context_prompts.tsv")
             .useLines(Charsets.UTF_8) { buildCharacterContextIndex(parseCharacterContextProfiles(it)) }
-        val overrides = File(root, "app/src/main/assets/translation/traditional_glossary_overrides.tsv")
+        val overrides = File(root, "term_builder/traditional_glossary_overrides.tsv")
             .useLines(Charsets.UTF_8) { TraditionalGlossaryOverrides.parse(it) }
         val converter = Transliterator.getInstance("Hans-Hant")
         val productionOnly = System.getenv("FGO_ATLAS_EVAL_PRODUCTION_ONLY") == "true"

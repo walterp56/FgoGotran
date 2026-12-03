@@ -18,6 +18,7 @@ import com.fgogotran.terminology.CharacterNameEntity
 import com.fgogotran.terminology.LocalGlossaryDao
 import com.fgogotran.terminology.TermDao
 import com.fgogotran.terminology.TermEntity
+import com.fgogotran.translation.assets.TranslationAssetStore
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineBase
 import io.ktor.client.engine.HttpClientEngineConfig
@@ -72,8 +73,10 @@ class GlossaryOcrTranslationIntegrationTest {
         ))
         settings.setTargetLanguage("zh-Hans")
         db = Room.inMemoryDatabaseBuilder(app, TranslationCacheDb::class.java).build()
+        val assets = TranslationAssetStore(app)
+        seedTranslationAssets(assets)
         translator = Translator(settings, UserProfile(settings), terms, local, PromptBuilder(),
-            CharacterContextRepository(app), db,
+            CharacterContextRepository(assets), assets, db,
             DiagnosticEventStore(app), ScriptMemory(app), StoryChapterResolver(app, settings, StoryChapterRepository(settings, StoryChapterStorage(app))), app)
         val engine = object : HttpClientEngineBase("glossary-ocr-offline") {
             override val config = HttpClientEngineConfig()
@@ -305,11 +308,10 @@ class GlossaryOcrTranslationIntegrationTest {
 
     @Test(timeout = 30_000) fun uOlgaDashMisreadsResolveOnFirstAndRepeatedSceneWithoutAnApiRequest() = runBlocking {
         // This manifest-free Robolectric fixture does not mount the production assets.
-        val overrides = File("src/main/assets", TRADITIONAL_GLOSSARY_ASSET).useLines { lines ->
+        val overrides = termBuilderFile("traditional_glossary_overrides.tsv").useLines { lines ->
             TraditionalGlossaryOverrides.parse(lines, ::nameLookup)
         }
-        Translator::class.java.getDeclaredField("traditionalGlossary\$delegate").apply { isAccessible = true }
-            .set(translator, lazyOf(overrides))
+        setTraditionalGlossaryForTest(translator, overrides)
         for ((target, expected) in listOf("zh-Hant" to "U－奧爾嘉瑪麗", "zh-Hans" to "U－奥尔加玛丽", "en" to "U-Olga Marie")) {
             settings.setTargetLanguage(target)
             for (source in listOf("Uーオルガマリー", "U一オルガマリー")) {

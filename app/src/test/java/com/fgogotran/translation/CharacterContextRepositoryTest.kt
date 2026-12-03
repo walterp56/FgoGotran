@@ -196,9 +196,7 @@ class CharacterContextRepositoryTest {
 }
 
 internal fun loadBeniEnmaCharacterContextForTest(): CharacterContextProfile {
-    val relativePath = "src/main/assets/translation/character_context_prompts.tsv"
-    val asset = File(relativePath).takeIf(File::isFile) ?: File("app/$relativePath")
-    return asset.useLines(Charsets.UTF_8) { lines ->
+    return termBuilderFile("character_context_prompts.tsv").useLines(Charsets.UTF_8) { lines ->
         parseCharacterContextProfiles(lines).single { it.speakerId == "紅閻魔" }
     }
 }

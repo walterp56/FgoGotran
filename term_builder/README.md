@@ -9,6 +9,8 @@ Edit these files when adding or correcting translations:
 ```text
 term_builder/character_names.tsv
 term_builder/term.tsv
+term_builder/character_context_prompts.tsv
+term_builder/traditional_glossary_overrides.tsv
 ```
 
 The editable TSV files use UTF-8. Keep them as UTF-8 text and do not save them as ANSI, Big5, or CP950, or Japanese text may become corrupted.
@@ -155,21 +157,41 @@ organization
 
 `build_db.py` can also add component records for separator-based terms when the Japanese and Chinese text split into the same number of parts. Curated TSV rows still win over generated component rows.
 
-## Traditional Chinese character and term exceptions
+## `character_context_prompts.tsv`
+
+Optional reviewed character-voice and speech-tic instructions for the general
+translation model. This is prompt data, not a glossary or a story pack. Keep it
+small and review every row: an edit can change translation style and cache
+identity.
+
+Columns:
+
+```tsv
+speaker_id	aliases	base_general	base_english	source_pattern	conditional_general	conditional_english	prompt_sakura
+SPEAKER_ID	ALIAS_1|ALIAS_2	BASE_CN_PROMPT	BASE_EN_PROMPT	JP_REGEX	CONDITIONAL_CN_PROMPT	CONDITIONAL_EN_PROMPT	SAKURA_CN_PROMPT
+```
+
+`aliases` is `|`-separated. `source_pattern` and both conditional prompts must
+be either all blank or all supplied. Keep `source_pattern` at 160 characters or
+fewer. `base_general`, `base_english`, and `prompt_sakura` are required.
+
+## `traditional_glossary_overrides.tsv`
 
 The existing glossary DB remains shared. General-model Traditional Chinese requests
 can select a reviewed character name or term from
-`app/src/main/assets/translation/traditional_glossary_overrides.tsv` instead of
-relying on character conversion alone. Its only columns are `jp_source`, `cn_reference`,
-and `zh_hant`. The original Chinese reference must still match the current glossary.
-This covers character names and glossary terms, including places, organizations,
-skills, and Noble Phantasms; no `kind` column is needed. Add only differences that
-the existing character conversion cannot reliably express, rather than copying
-every glossary entry. Reviewed names use the app's middle-dot separator style.
-Matched exception targets retain their reviewed spelling in RAG and exact-term
-lookups; other entries continue to use the existing character conversion.
-Aliases use the existing glossary; local player names and Sakura requests bypass
-the exception selector. Update the APK to distribute changes to this small table.
+`term_builder/traditional_glossary_overrides.tsv` instead of relying on character
+conversion alone. Its only columns are `jp_source`, `cn_reference`, and `zh_hant`.
+The original Chinese reference must still match the current glossary. This covers
+character names and glossary terms, including places, organizations, skills, and
+Noble Phantasms; no `kind` column is needed. Add only differences that the
+existing character conversion cannot reliably express, rather than copying every
+glossary entry. Reviewed names use the app's middle-dot separator style. Matched
+exception targets retain their reviewed spelling in RAG and exact-term lookups;
+other entries continue to use the existing character conversion. Aliases use the
+existing glossary; local player names and Sakura requests bypass the exception
+selector.
+
+## Traditional Chinese character and term exceptions
 
 Run the read-only audit from the repo root:
 
@@ -184,7 +206,37 @@ can be added after manual verification. Candidates require review: the fallback
 character map used for screening is not a measurement of Android ICU, and speaker-map alignments can be
 ambiguous. No candidate is automatically added to the exception table.
 `--report PATH` explicitly writes a report; by default output is stdout only.
-No DB rebuild, schema migration, or CDN publication is needed for this table.
+Package changed rows for CDN with the translation-asset packager described below.
+
+## Translation asset CDN package
+
+The character-context and Traditional glossary TSVs are packaged together for
+upload under `cdn.fgogotran.com/translation-assets/`:
+
+```powershell
+python term_builder\py\package_translation_assets.py `
+  --content-version 2026.12.03.1
+
+python term_builder\py\package_translation_assets.py --check
+```
+
+Output:
+
+```text
+release/cdn/translation-assets/releases/2026.12.03.1/
+  character_context_prompts.tsv
+  traditional_glossary_overrides.tsv
+release/cdn/translation-assets/latest/manifest.json
+```
+
+Upload the whole `release/cdn/translation-assets/` tree. The manifest records
+the per-file URL, SHA-256, size, row count, and minimum app version. `--check`
+revalidates the latest manifest, files, hashes, sizes, and TSV headers.
+
+The Android app downloads this package into its private
+`translation_assets` cache and reloads the character-context and Traditional
+glossary indexes after installation. There is no APK fallback for these two
+files; the fallback is the empty index until the first successful CDN update.
 
 ## Build
 

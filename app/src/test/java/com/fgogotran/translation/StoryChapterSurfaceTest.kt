@@ -13,6 +13,7 @@ import com.fgogotran.storylibrary.StoryOcrNormalizer
 import com.fgogotran.terminology.LocalGlossaryDao
 import com.fgogotran.terminology.TermDao
 import com.fgogotran.terminology.TermEntity
+import com.fgogotran.translation.assets.TranslationAssetStore
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineBase
 import io.ktor.client.engine.HttpClientEngineConfig
@@ -87,9 +88,11 @@ class StoryChapterSurfaceTest {
         settings.setStoryChapterDbEnabled(true)
         repository = StoryChapterRepository(settings, storage)
         db = Room.inMemoryDatabaseBuilder(app, TranslationCacheDb::class.java).build()
+        val assets = TranslationAssetStore(app)
+        seedTranslationAssets(assets)
         translator = Translator(
             settings, UserProfile(settings), terms, local, PromptBuilder(),
-            CharacterContextRepository(app), db,
+            CharacterContextRepository(assets), assets, db,
             DiagnosticEventStore(app), ScriptMemory(app),
             StoryChapterResolver(app, settings, repository), app
         )

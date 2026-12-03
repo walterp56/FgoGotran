@@ -19,7 +19,7 @@ class GeneralPromptEvaluationFixtureTest {
     private val cases = fixture.getValue("cases").jsonArray.map(JsonElement::jsonObject)
     private val targets = fixture.getValue("targets").jsonArray.map { it.jsonPrimitive.content }
     private val builder = PromptBuilder()
-    private val profileIndex = File(root, "app/src/main/assets/translation/character_context_prompts.tsv")
+    private val profileIndex = File(root, "term_builder/character_context_prompts.tsv")
         .useLines(Charsets.UTF_8) { buildCharacterContextIndex(parseCharacterContextProfiles(it)) }
 
     @Test
@@ -46,7 +46,7 @@ class GeneralPromptEvaluationFixtureTest {
                     "app/src/main/java/com/fgogotran/translation/Translator.kt",
                     "app/src/main/java/com/fgogotran/translation/CharacterContextRepository.kt",
                     "app/src/main/java/com/fgogotran/translation/GeneralCharacterContext.kt",
-                    "app/src/main/assets/translation/character_context_prompts.tsv",
+                    "term_builder/character_context_prompts.tsv",
                     "term_builder/term.tsv", "term_builder/character_names.tsv"
                 )) put(relative, sha256(File(root, relative).readBytes()))
             })

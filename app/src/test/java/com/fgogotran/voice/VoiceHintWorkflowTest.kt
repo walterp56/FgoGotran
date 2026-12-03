@@ -11,6 +11,7 @@ import com.fgogotran.scriptmemory.ScriptMemory
 import com.fgogotran.terminology.LocalGlossaryDao
 import com.fgogotran.terminology.TermDao
 import com.fgogotran.translation.*
+import com.fgogotran.translation.assets.TranslationAssetStore
 import io.ktor.client.HttpClient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -48,8 +49,10 @@ class VoiceHintWorkflowTest {
             val settings = SettingsRepository(app, local)
             val db = Room.inMemoryDatabaseBuilder(app, TranslationCacheDb::class.java).build()
             promptDb = db
+            val assets = TranslationAssetStore(app)
+            seedTranslationAssets(assets)
             Translator(settings, UserProfile(settings), unusedDao(TermDao::class.java), local,
-                PromptBuilder(), CharacterContextRepository(app), db,
+                PromptBuilder(), CharacterContextRepository(assets), assets, db,
                 DiagnosticEventStore(app), ScriptMemory(app), StoryChapterResolver(app, settings, StoryChapterRepository(settings, StoryChapterStorage(app))), app).also { promptTranslator = it }
         }
         return Translator::class.java.declaredMethods.single { it.name == name && it.parameterCount == args.size }

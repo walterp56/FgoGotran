@@ -10,6 +10,7 @@ import com.fgogotran.terminology.LocalCharacterNameEntity
 import com.fgogotran.terminology.LocalGlossaryDao
 import com.fgogotran.terminology.TermDao
 import com.fgogotran.terminology.TermEntity
+import com.fgogotran.translation.assets.TranslationAssetStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -108,7 +109,7 @@ class TraditionalGlossaryIntegrationTest {
                     .apply { isAccessible = true }
                 val convert = Translator::class.java.getDeclaredMethod("toTraditionalChinese", String::class.java)
                     .apply { isAccessible = true }
-                context.assets.open(TRADITIONAL_GLOSSARY_ASSET).bufferedReader(Charsets.UTF_8).useLines { rows ->
+                instrumentation.context.assets.open("translation/${TranslationAssetStore.TRADITIONAL_GLOSSARY}").bufferedReader(Charsets.UTF_8).useLines { rows ->
                     rows.drop(1).filter(String::isNotBlank).forEach { row ->
                         val (source, reference, expected) = row.split('\t')
                         val term = TermEntity(jpTerm = source, cnTerm = reference, category = "character")

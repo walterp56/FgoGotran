@@ -107,8 +107,7 @@ class TraditionalGlossaryOverridesTest {
     }
 
     @Test fun bundledTableContainsCharactersAndTermsInExactlyThreeColumns() {
-        val file = listOf(File("src/main/assets/$TRADITIONAL_GLOSSARY_ASSET"),
-            File("app/src/main/assets/$TRADITIONAL_GLOSSARY_ASSET")).first(File::isFile)
+        val file = termBuilderFile("traditional_glossary_overrides.tsv")
         val index = file.useLines { TraditionalGlossaryOverrides.parse(it) }
         assertEquals("奧伯隆", index.findTarget(listOf("オベロン"), "奥伯龙"))
         assertEquals("紫苑", index.findTarget(listOf("シオン"), "希翁"))
