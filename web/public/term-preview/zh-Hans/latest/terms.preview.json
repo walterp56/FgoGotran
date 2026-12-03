@@ -536,14 +536,14 @@
     "cn_term": "Storm Border",
     "en_term": "Storm Border",
     "category": "place",
-    "aliases": "Storm Border, StormBorder, ストームホーダー, ストームボーダー, ストームボーダ一, ストームポーダー, ストーム・ホーダー, ストーム・ボーダ一, ストーム・ポーダー"
+    "aliases": "Storm Border, StormBorder, ストームホーダー, ストームボーダー, ストームポーダー, ストーム・ホーダー, ストーム・ポーダー"
   },
   {
     "jp_term": "ボーダー",
     "cn_term": "Border",
     "en_term": "Border",
     "category": "place",
-    "aliases": "Border, ホーダー, ボーダ一, ポーダー"
+    "aliases": "Border, ホーダー, ポーダー"
   },
   {
     "jp_term": "アンビースト",
@@ -557,7 +557,7 @@
     "cn_term": "Shadow Border",
     "en_term": "Shadow Border",
     "category": "place",
-    "aliases": "Shadow Border, ShadowBorder, シャドウホーダー, シャドウボーダー, シャドウボーダ一, シャドウポーダー, シャドウ・ホーダー, シャドウ・ボーダ一, シャドウ・ポーダー"
+    "aliases": "Shadow Border, ShadowBorder, シャドウホーダー, シャドウボーダー, シャドウポーダー, シャドウ・ホーダー, シャドウ・ポーダー"
   },
   {
     "jp_term": "汎人類史",
@@ -844,7 +844,7 @@
     "cn_term": "迦勒迪尼亚",
     "en_term": "Chaldenia",
     "category": "place",
-    "aliases": "カルデ二ア"
+    "aliases": ""
   },
   {
     "jp_term": "アルスィア",

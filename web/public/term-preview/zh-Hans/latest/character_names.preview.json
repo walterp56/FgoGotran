@@ -1677,7 +1677,7 @@
     "cn_name": "凯妮斯",
     "en_name": "Caenis",
     "category": "character",
-    "aliases": "力イニス"
+    "aliases": ""
   },
   {
     "jp_name": "ロムルス＝クィリヌス",
@@ -1950,7 +1950,7 @@
     "cn_name": "多布雷尼亚·尼基季奇",
     "en_name": "Dobrynya Nikitich",
     "category": "character",
-    "aliases": "ドブルイニャニキチッチ, ドブルイニャ・二キチッチ, ドブルイニャ二キチッチ"
+    "aliases": "ドブルイニャニキチッチ"
   },
   {
     "jp_name": "ビーストⅣ",
@@ -3679,7 +3679,7 @@
     "cn_name": "奥尔加玛丽",
     "en_name": "Olga Marie",
     "category": "character",
-    "aliases": "オルガマリ, オルガマリ一"
+    "aliases": "オルガマリ"
   },
   {
     "jp_name": "レフ・ライノール・フラウロス",
@@ -4910,6 +4910,13 @@
     "jp_name": "三好長慶",
     "cn_name": "三好长庆",
     "en_name": "Miyoshi Nagayoshi",
+    "category": "character",
+    "aliases": ""
+  },
+  {
+    "jp_name": "お竜さん",
+    "cn_name": "阿龙小姐",
+    "en_name": "Oryou",
     "category": "character",
     "aliases": ""
   }
