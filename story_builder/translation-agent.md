@@ -565,6 +565,8 @@ per batch file when a report needs complete lists.
 ## Boundaries
 
 - No Android edits, device actions, publication, or catalogue changes.
+- Chapter titles are a separate proposal step; see [title-agent.md](title-agent.md).
+  Do not add title fields to dialogue batches or edit `catalog.tsv`.
 - Do not modify JP columns, row order, `entry_id`, or `type`.
 - Do not run `prepare`/`build` after translation without re-applying: a rebuild
   regenerates an empty-target TSV.

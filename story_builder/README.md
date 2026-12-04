@@ -349,6 +349,12 @@ translation work itself.
 | `status` | `finished` or `progressing` |
 | `order` | Menu sort key, newest first (use the event start date) |
 
+Chapter titles are not translated by the dialogue batch agent. Use the separate
+title proposal workflow in [title-agent.md](title-agent.md): generate a context,
+review the CN/TW/EN proposal, run `title-proposal.mjs check`, then `apply`. The
+apply step writes only the three localized title cells and leaves every other
+catalog field unchanged.
+
 `status: finished` is enforced against the data: the builder fails if any locale
 is incomplete. While an event releases day by day, keep `progressing` and bump
 the content version as new scripts are added.
