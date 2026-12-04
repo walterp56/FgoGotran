@@ -21,6 +21,9 @@ object FgoTypefaceProvider {
     @Volatile
     private var cachedEnglishTypeface: Typeface? = null
 
+    internal fun japaneseOriginalTypeface(context: Context): Typeface =
+        storyTypeface(context, SettingsRepository.TARGET_LANGUAGE_ENGLISH)
+
     fun storyTypeface(
         context: Context,
         targetLocale: String = SettingsRepository.TARGET_LANGUAGE_SIMPLIFIED

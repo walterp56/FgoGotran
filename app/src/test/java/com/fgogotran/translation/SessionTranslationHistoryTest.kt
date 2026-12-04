@@ -147,6 +147,17 @@ class SessionTranslationHistoryTest {
     }
 
     @Test
+    fun `duplicate refreshes raw speaker font without adding a LOG row`() {
+        val entry = SessionTranslationEntry(speakerName = "沖田", dialogueText = "先等等。", speakerNameIsOriginal = true)
+        SessionTranslationHistory.add(entry)
+        val existing = SessionTranslationHistory.entries.value.single()
+
+        SessionTranslationHistory.add(entry.copy(speakerNameIsOriginal = false))
+
+        assertEquals(existing.copy(speakerNameIsOriginal = false), SessionTranslationHistory.entries.value.single())
+    }
+
+    @Test
     fun `duplicate refreshes prepared source without changing LOG content or row identity`() {
         val raw = "おかあさん〈マスター〉、いい？"
         val original = SessionTranslationEntry(

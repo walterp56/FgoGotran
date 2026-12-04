@@ -2,13 +2,24 @@ package com.fgogotran.overlay
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.fgogotran.ocr.OcrEngineId
+import com.fgogotran.storylibrary.DialogueSize
+import com.fgogotran.translation.SessionTranslationEntry
+import com.fgogotran.ui.overlay.HistoryContentSizing
+import com.fgogotran.ui.overlay.addHistoryEntryViews
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
+import java.util.Locale
 
 /** Real Android font/ruby/bitmap checks. No OCR, network, service or paid translation calls. */
 class DialoguePlaybackRenderTest {
@@ -29,6 +40,72 @@ class DialoguePlaybackRenderTest {
             RenderInstruction(region(TextRegion.NAME_LABEL, Rect(35, 740, 600, 828)), "Kadoc", targetLocale = locale),
             RenderInstruction(region(TextRegion.CHOICE_BUTTON, Rect(300, 420, 1600, 555)), "Continue", targetLocale = locale)
         )
+    }
+
+    @Test fun japanesePlaybackAdvancesUseTheOriginalFontForEveryTranslationTarget() {
+        val renderer = OverlayRenderer(context)
+        val source = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+        val japanese = "全て遠き理想郷〈アヴァロン〉"
+        val expectedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = FgoTypefaceProvider.storyTypeface(context, "en")
+            textLocale = Locale.JAPAN
+            isSubpixelText = true
+            isLinearText = true
+        }
+        val sizes = listOf(DialogueSize.NORMAL to 31f, DialogueSize.SMALL to 30f, DialogueSize.LARGE to 40f)
+        try {
+            for ((locale, translated) in listOf("zh-Hans" to "出发吧。", "zh-Hant" to "出發吧。", "en" to "Let's go.")) {
+                for ((size, expectedSize) in sizes) {
+                    expectedPaint.textSize = expectedSize
+                    val instruction = RenderInstruction(region(TextRegion.DIALOGUE_BOX, Rect(35, 830, 1805, 1055)),
+                        translated, japanese, targetLocale = locale, showOriginalText = true, dialogueSize = size)
+                    renderer.prepareDialoguePlayback(source, listOf(instruction),
+                        DialoguePlaybackSettings(DialogueTextSpeed.HALF, 3)).use { frame ->
+                        val row = frame.panels.single().originalRows.single()
+                        assertEquals(japanese, row.text)
+                        for (index in row.ends.indices) {
+                            assertEquals("$locale/$size advance at ${row.ends[index]}", expectedPaint.getRunAdvance(japanese, 0,
+                                japanese.length, 0, japanese.length, false, row.ends[index]), row.advances[index], 0.1f)
+                        }
+                    }
+                }
+            }
+        } finally { source.recycle(); renderer.releaseBuffers() }
+    }
+
+    @Test fun historyUsesJapaneseFontOnlyForSourceRowsAndRawSpeaker() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            fun textViews(view: View): Sequence<TextView> = when (view) {
+                is TextView -> sequenceOf(view)
+                is ViewGroup -> (0 until view.childCount).asSequence().flatMap { textViews(view.getChildAt(it)) }
+                else -> emptySequence()
+            }
+            val original = "全て遠き理想郷〈アヴァロン〉"
+            val choice = "了解しました、所長"
+            val sizing = HistoryContentSizing.forScreen(1920, 1080)
+            val targetTypeface = FgoTypefaceProvider.storyTypeface(context, "zh-Hant")
+            val japaneseTypeface = FgoTypefaceProvider.storyTypeface(context, "en")
+            val entry = SessionTranslationEntry(speakerName = "マシュ", speakerNameIsOriginal = true,
+                dialogueText = "先等等。", originalDialogueText = original,
+                choices = listOf("明白了，所長"), originalChoices = listOf(choice), targetLocale = "zh-Hant")
+            val container = LinearLayout(context)
+            addHistoryEntryViews(container, entry, targetTypeface, sizing, showAnnotations = true)
+            val texts = textViews(container).associateBy { it.text.toString() }
+            for (sourceText in listOf("マシュ", original, choice)) {
+                val view = texts.getValue(sourceText)
+                assertSame(japaneseTypeface, view.typeface)
+                assertEquals(Locale.JAPAN, view.textLocale)
+            }
+            assertEquals(sizing.originalTextSizePx, texts.getValue(original).textSize, 0f)
+            for (translated in listOf("「", "先等等。」", "明白了，所長")) {
+                assertSame(targetTypeface, texts.getValue(translated).typeface)
+            }
+
+            container.removeAllViews()
+            addHistoryEntryViews(container, entry.copy(speakerName = null, speakerNameIsOriginal = false,
+                dialogueSubtitleOccurrence = true), targetTypeface, sizing, showAnnotations = true)
+            assertSame(japaneseTypeface, textViews(container).single { it.text.toString() == original }.typeface)
+        }
     }
 
     @Test fun dialogueAndNameExitTailRetainsNativePixelsTogether() {
@@ -215,7 +292,8 @@ class DialoguePlaybackRenderTest {
         val renderer = OverlayRenderer(context)
         val input = instructions("zh-Hant", true).first().copy(
             translatedText = "準備好了。\n觀星臺〈迦勒底〉就在前方。",
-            sourceText = "ここで待っていてください。\n星見台〈カルデア〉は前方です。")
+            sourceText = "ここで待っていてください。\n星見台〈カルデア〉は前方です。",
+            textColor = Color.WHITE)
         val frame = renderer.prepareDialoguePlayback(source, listOf(input), DialoguePlaybackSettings(DialogueTextSpeed.HALF))
         val partial = frame.bitmap.copy(Bitmap.Config.ARGB_8888, true)
         try {

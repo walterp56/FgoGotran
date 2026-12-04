@@ -87,7 +87,7 @@ class ChoiceExitDeviceRenderTest {
                         RenderInstruction(region(TextRegion.CHOICE_BUTTON, Rect(300, 250, 1600, 385)),
                             choice, "星見台〈カルデア〉へ", targetLocale = locale, showOriginalText = bilingual),
                         RenderInstruction(region(TextRegion.CHOICE_BUTTON, Rect(300, 437, 1600, 572)),
-                            emphasized, "一緒に進もう。", targetLocale = locale, showOriginalText = bilingual,
+                            emphasized, "一緒に進もう。", textColor = Color.WHITE, targetLocale = locale, showOriginalText = bilingual,
                             emphasisRanges = listOf(EmphasisRange(0, emphasized.length - 1)))
                     )
                     val expected = renderer.render(source, input, 1920, 1080).copy(Bitmap.Config.ARGB_8888, false)

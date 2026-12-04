@@ -35,6 +35,10 @@ internal object VisualTextMetrics {
         text: String = INK_PROBE
     ): Float {
         if (!isEnglishTarget(targetLanguage)) return top - paint.fontMetrics.ascent
+        return baselineForInkTop(paint, top, text)
+    }
+
+    fun baselineForInkTop(paint: Paint, top: Float, text: String): Float {
         val bounds = inkBounds(paint, text) ?: return top - paint.fontMetrics.ascent
         return top - bounds.top
     }

@@ -14,6 +14,7 @@ import com.fgogotran.storylibrary.DialogueSize
 import com.fgogotran.text.EmphasisRange
 import com.fgogotran.text.EmphasisText
 import java.io.File
+import java.util.Locale
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -156,6 +157,10 @@ class RubySpacingGraphicsTest {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
             typeface = FgoTypefaceProvider.storyTypeface(context, "zh-Hant")
         }
+        val japanesePaint = Paint(paint).apply {
+            typeface = FgoTypefaceProvider.storyTypeface(context, "en")
+            textLocale = Locale.JAPAN
+        }
         val renderer = OverlayRenderer(context)
         val settings = DialoguePlaybackSettings(DialogueTextSpeed.NORMAL, 1)
         val scenes = listOf(
@@ -179,11 +184,12 @@ class RubySpacingGraphicsTest {
                             val label = "${width}x$height, ${translated.lines().size} rows per language"
                             assertEquals(translated, panel.rows.joinToString("\n") { it.text }, label)
                             assertEquals(original, panel.originalRows.joinToString("\n") { it.text }, label)
-                            for ((rows, size) in listOf(panel.rows to translatedSize, panel.originalRows to originalSize)) {
-                                paint.textSize = size
+                        for ((rows, size, rowPaint) in listOf(Triple(panel.rows, translatedSize, paint),
+                            Triple(panel.originalRows, originalSize, japanesePaint))) {
+                            rowPaint.textSize = size
                                 for (row in rows) {
                                     val end = row.text.length
-                                    val expected = paint.getRunAdvance(row.text, 0, end, 0, end, false, end)
+                                val expected = rowPaint.getRunAdvance(row.text, 0, end, 0, end, false, end)
                                     assertEquals(expected, row.advances.last(), 0.01f, "$label, target size $size")
                                 }
                             }

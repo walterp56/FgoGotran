@@ -11,6 +11,7 @@ import com.fgogotran.storylibrary.DialogueSize
 import com.fgogotran.translation.FgoDialogueSymbols
 import com.fgogotran.util.FgoLogger
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.floor
@@ -404,7 +405,8 @@ class OverlayRenderer @Inject constructor(
     ) {
         val scale = screenScale(canvas)
         val textColor = instruction.textColor ?: FGO_TEXT_COLOR
-        val layout = layoutBilingualDialogueText(instruction, paint, scale) ?: return
+        val originalPaint = japaneseOriginalPaint(paint)
+        val layout = layoutBilingualDialogueText(instruction, paint, originalPaint, scale) ?: return
 
         canvas.drawRoundRect(
             layout.clearBox.left, layout.clearBox.top,
@@ -416,16 +418,22 @@ class OverlayRenderer @Inject constructor(
         // Bilingual ruby space stays available even on scenes without annotations.
         canvas.clipRect(layout.clearBox)
         drawPlannedDialogueRows(canvas, paint, layout.plannedRows, layout.textArea.left,
-            textColor, layout.drawingScale)
+            textColor, layout.drawingScale, originalPaint)
         canvas.restore()
         dialogueBounds?.add(Rect().also(layout.clearBox::roundOut))
         panels?.add(captureDialoguePlayback(layout.clearBox, instruction.region.boundingBox, layout.plannedRows,
-            layout.textArea.left, textColor, layout.drawingScale, paint, 12f * scale))
+            layout.textArea.left, textColor, layout.drawingScale, paint, 12f * scale, originalPaint))
+    }
+
+    private fun japaneseOriginalPaint(translationPaint: Paint): Paint = Paint(translationPaint).apply {
+        typeface = FgoTypefaceProvider.japaneseOriginalTypeface(context)
+        textLocale = Locale.JAPAN
     }
 
     private fun layoutBilingualDialogueText(
         instruction: RenderInstruction,
         paint: Paint,
+        originalPaint: Paint,
         scale: Float
     ): BilingualDialogueTextLayout? {
         val legacyPanel = RectF(instruction.region.boundingBox)
@@ -437,6 +445,7 @@ class OverlayRenderer @Inject constructor(
         val fit = fitBilingualLinePairs(
             instruction = instruction,
             paint = paint,
+            originalPaint = originalPaint,
             scale = scale,
             textArea = textArea,
             panelBox = panelBox
@@ -451,6 +460,7 @@ class OverlayRenderer @Inject constructor(
             translationTextSize = fit.translationTextSize,
             originalTextSize = fit.originalTextSize,
             paint = paint,
+            originalPaint = originalPaint,
             scale = scale
         )
 
@@ -529,6 +539,7 @@ class OverlayRenderer @Inject constructor(
         translationTextSize: Float,
         originalTextSize: Float,
         paint: Paint,
+        originalPaint: Paint,
         scale: Float
     ): RectF {
         val originalBounds = originalTextBounds(instruction)?.let(::RectF)
@@ -539,7 +550,7 @@ class OverlayRenderer @Inject constructor(
         val sourceLeftPaddingX = DialogueRenderGeometry.DYNAMIC_DIALOGUE_LEFT_PADDING * scale
         val sourcePaddingY = DialogueRenderGeometry.DYNAMIC_DIALOGUE_VERTICAL_PADDING * scale
         val translationWidth = measureMaxLineWidth(paint, translationTextSize, translationLines)
-        val originalWidth = measureMaxLineWidth(paint, originalTextSize, originalLines, RubyRenderText.Mode.INLINE)
+        val originalWidth = measureMaxLineWidth(originalPaint, originalTextSize, originalLines, RubyRenderText.Mode.INLINE)
         val textBottom = textArea.top + rows.bottom
         val sourceLeft = originalBounds?.left?.minus(sourceLeftPaddingX) ?: textArea.left
         val sourceRight = originalBounds?.right?.plus(sourcePaddingX) ?: textArea.left
@@ -801,7 +812,8 @@ class OverlayRenderer @Inject constructor(
         val clearPath = ChoicePlateGeometry.fillPath(box, canvas.width, canvas.height)
         val fieldDestination = ChoicePlateGeometry.fieldDestination(box, canvas.width, canvas.height)
         val textArea = choiceTextArea(box, clearBox.centerX(), scale)
-        val runs = fitBilingualChoice(instruction, paint, scale, textArea, clearBox) ?: return
+        val originalPaint = japaneseOriginalPaint(paint)
+        val runs = fitBilingualChoice(instruction, paint, originalPaint, scale, textArea, clearBox) ?: return
         canvas.drawPath(clearPath, choiceClearPaint)
         ChoicePlateBackground.draw(canvas, clearPath, fieldDestination, choicePlateField)
         val textBounds = choicePaintBounds(clearPath)
@@ -818,10 +830,10 @@ class OverlayRenderer @Inject constructor(
         // Rasterize at the same local pixel origin used by the selection echo.
         val textCanvas = Canvas(text)
         textCanvas.translate(-textBounds.left.toFloat(), -textBounds.top.toFloat())
-        drawChoiceRuns(textCanvas, paint, scale, textArea, runs, clearBox, clearPath)
+        drawChoiceRuns(textCanvas, paint, scale, textArea, runs, clearBox, clearPath, originalPaint)
         canvas.drawBitmap(text, null, textBounds, null)
         choices?.add(choiceRenderRegion(instruction.region.boundingBox, scale, paint, textArea,
-            runs, clearBox, clearPath, fieldDestination))
+            runs, clearBox, clearPath, fieldDestination, originalPaint))
     }
 
     /**
@@ -893,12 +905,13 @@ class OverlayRenderer @Inject constructor(
 
     private data class ChoiceTextRun(
         val text: String, val x: Float, val baseline: Float, val textSize: Float, val color: Int,
-        val annotations: List<RubyTextPainter.PlannedAnnotation>? = null
+        val annotations: List<RubyTextPainter.PlannedAnnotation>? = null,
+        val original: Boolean = false
     )
 
     private fun drawChoiceRuns(
         canvas: Canvas, paint: Paint, scale: Float, textArea: RectF,
-        runs: List<ChoiceTextRun>, clearBox: RectF, clearPath: Path
+        runs: List<ChoiceTextRun>, clearBox: RectF, clearPath: Path, originalPaint: Paint = paint
     ) {
         canvas.save()
         if (runs.first().annotations == null) {
@@ -907,10 +920,11 @@ class OverlayRenderer @Inject constructor(
             canvas.clipPath(clearPath)
         }
         for (run in runs) {
-            paint.textSize = run.textSize
+            val runPaint = if (run.original) originalPaint else paint
+            runPaint.textSize = run.textSize
             val rubyMode = if (run.annotations == null) RubyRenderText.Mode.ABOVE_BASE else RubyRenderText.Mode.INLINE
-            drawShadowedText(canvas, paint, run.text, run.x, run.baseline, run.color, scale, rubyMode = rubyMode)
-            run.annotations?.let { RubyTextPainter.drawPlanned(canvas, paint, it, run.color, scale) }
+            drawShadowedText(canvas, runPaint, run.text, run.x, run.baseline, run.color, scale, rubyMode = rubyMode)
+            run.annotations?.let { RubyTextPainter.drawPlanned(canvas, runPaint, it, run.color, scale) }
         }
         canvas.restore()
     }
@@ -926,10 +940,12 @@ class OverlayRenderer @Inject constructor(
 
     private fun choiceRenderRegion(
         hitBounds: Rect, scale: Float, sourcePaint: Paint, textArea: RectF,
-        runs: List<ChoiceTextRun>, clearBox: RectF, clearPath: Path, fieldDestination: RectF
+        runs: List<ChoiceTextRun>, clearBox: RectF, clearPath: Path, fieldDestination: RectF,
+        sourceOriginalPaint: Paint? = null
     ): ChoiceRenderRegion {
         val paintBounds = choicePaintBounds(clearPath)
         val frozenPaint = Paint(sourcePaint)
+        val frozenOriginalPaint = sourceOriginalPaint?.let(::Paint)
         val frozenClearPaint = Paint(choiceClearPaint)
         val frozenClearBox = RectF(clearBox)
         val frozenPath = Path(clearPath)
@@ -942,7 +958,9 @@ class OverlayRenderer @Inject constructor(
                 ChoicePlateBackground.draw(target, frozenPath, frozenFieldDestination, choicePlateField)
             },
             drawText = { target ->
-                drawChoiceRuns(target, Paint(frozenPaint), scale, frozenTextArea, frozenRuns, frozenClearBox, frozenPath)
+                val paint = Paint(frozenPaint)
+                drawChoiceRuns(target, paint, scale, frozenTextArea, frozenRuns, frozenClearBox, frozenPath,
+                    frozenOriginalPaint?.let(::Paint) ?: paint)
             },
             clearPath = frozenPath)
         return ChoiceRenderRegion(Rect(hitBounds), paintBounds, visual)
@@ -1245,6 +1263,7 @@ class OverlayRenderer @Inject constructor(
     private fun fitBilingualLinePairs(
         instruction: RenderInstruction,
         paint: Paint,
+        originalPaint: Paint,
         scale: Float,
         textArea: RectF,
         panelBox: RectF
@@ -1253,10 +1272,10 @@ class OverlayRenderer @Inject constructor(
         val preferredOriginal = bilingualOriginalPreferredSize(instruction.dialogueSize, scale)
         paint.textSize = preferred
         val translations = distinctDialogueCandidates(instruction.dialogueRenderCandidates(paint, textArea.width()).all)
-        paint.textSize = preferredOriginal
-        val originals = distinctOriginalCandidates(instruction.originalRenderCandidates(paint, textArea.width()).all)
+        originalPaint.textSize = preferredOriginal
+        val originals = distinctOriginalCandidates(instruction.originalRenderCandidates(originalPaint, textArea.width()).all)
         fun fit(sizes: ProportionalDialogueFit.Sizes) = fitBilingualLinePairsAtSizeOrNull(
-            translations, originals, paint, sizes, textArea, panelBox, instruction.targetLocale
+            translations, originals, paint, originalPaint, sizes, textArea, panelBox, instruction.targetLocale
         )
         val sharedStart = minOf(preferred, BILINGUAL_LARGE_DIALOGUE_FIT_START * scale)
         if (preferred > sharedStart) {
@@ -1270,14 +1289,14 @@ class OverlayRenderer @Inject constructor(
     }
 
     private fun fitBilingualLinePairsAtSizeOrNull(
-        translationCandidates: List<String>, originalCandidates: List<String>, paint: Paint,
+        translationCandidates: List<String>, originalCandidates: List<String>, paint: Paint, originalPaint: Paint,
         sizes: ProportionalDialogueFit.Sizes, area: RectF, panel: RectF, targetLanguage: String
     ): BilingualLinePairFit? {
         val originalSize = sizes.original
         if (originalSize < 1f) return null
-        paint.textSize = originalSize
+        originalPaint.textSize = originalSize
         val sourceRows = originalCandidates.mapNotNull { source ->
-            wrapText(source, paint, area.width(), false, RubyRenderText.Mode.INLINE)
+            wrapText(source, originalPaint, area.width(), false, RubyRenderText.Mode.INLINE)
                 .takeIf { it.isNotEmpty() && it.size <= DIALOGUE_MAX_LINES }
         }
         if (sourceRows.isEmpty()) return null
@@ -1289,14 +1308,15 @@ class OverlayRenderer @Inject constructor(
                 if (translationLines.isEmpty() || translationLines.size > DIALOGUE_MAX_LINES) continue
                 for (originalLines in sourceRows) {
                     val metrics = bilingualMetrics(paint, sizes.body, originalSize, sizes.drawingScale,
-                        targetLanguage, translationLines, originalLines)
+                        targetLanguage, translationLines, originalLines, originalPaint)
                     val rows = BilingualDialogueGeometry.layout(translationLines.size, originalLines.size,
                         metrics, panel.top - area.top)
                     if (rows.bottom > area.height()) continue
                     val planned = mutableListOf<PlannedDialogueRow>()
                     for (row in rows.rows) {
                         val raw = if (row.original) originalLines[row.lineIndex] else translationLines[row.lineIndex]
-                        val prepared = planDialogueRow(paint, raw, row.original,
+                        val rowPaint = if (row.original) originalPaint else paint
+                        val prepared = planDialogueRow(rowPaint, raw, row.original,
                             if (row.original) originalSize else sizes.body, area.left, area.top + row.baseline,
                             area.width(), panel, area.top + row.minimumRubyTop,
                             metrics.rubyGap, sizes.drawingScale) ?: break
@@ -1316,6 +1336,7 @@ class OverlayRenderer @Inject constructor(
     private fun fitBilingualChoice(
         instruction: RenderInstruction,
         paint: Paint,
+        originalPaint: Paint,
         scale: Float,
         area: RectF,
         plate: RectF
@@ -1326,26 +1347,26 @@ class OverlayRenderer @Inject constructor(
         val original = instruction.originalSingleLineText()
         val shadow = (2f + shadowOffset) * scale
         val ink = Rect()
-        fun widthFit(text: String, preferred: Float, minimum: Float): Float? {
+        fun widthFit(runPaint: Paint, text: String, preferred: Float, minimum: Float): Float? {
             return PreciseTextSizeSearch.largestFitting(minOf(preferred, minimum), preferred, 0.25f * scale) { size ->
-                paint.textSize = size
-                val width = paint.measureText(text)
+                runPaint.textSize = size
+                val width = runPaint.measureText(text)
                 val x = area.centerX() - width / 2f
-                paint.getTextBounds(text, 0, text.length, ink)
+                runPaint.getTextBounds(text, 0, text.length, ink)
                 size.takeIf { width <= area.width() && x + ink.left >= area.left && x + ink.right + shadow <= area.right }
             }?.textSize
         }
-        val body = widthFit(translation.body, BILINGUAL_CHOICE_TEXT_SIZE * scale,
+        val body = widthFit(paint, translation.body, BILINGUAL_CHOICE_TEXT_SIZE * scale,
             ProportionalDialogueFit.MINIMUM_BODY_PIXELS) ?: return null
-        val source = widthFit(original, BILINGUAL_CHOICE_ORIGINAL_SIZE * scale, 1f) ?: return null
+        val source = widthFit(originalPaint, original, BILINGUAL_CHOICE_ORIGINAL_SIZE * scale, 1f) ?: return null
         return ProportionalDialogueFit.largest(body, source, scale) { sizes ->
-            planBilingualChoice(instruction, translation, original, paint, sizes, area, plate, scale, shadow)
+            planBilingualChoice(instruction, translation, original, paint, originalPaint, sizes, area, plate, scale, shadow)
         }?.value
     }
 
     private fun planBilingualChoice(
         instruction: RenderInstruction, translation: RubyRenderText.Text, original: String, paint: Paint,
-        sizes: ProportionalDialogueFit.Sizes, area: RectF, plate: RectF, scale: Float, shadow: Float
+        originalPaint: Paint, sizes: ProportionalDialogueFit.Sizes, area: RectF, plate: RectF, scale: Float, shadow: Float
     ): List<ChoiceTextRun>? {
         if (sizes.original < 1f) return null
         val translationHeight = sizes.body * BILINGUAL_CHOICE_LINE_HEIGHT_MULTIPLIER
@@ -1358,12 +1379,11 @@ class OverlayRenderer @Inject constructor(
         paint.getTextBounds(translation.body, 0, translation.body.length, translatedInk)
 
         val originalInk = Rect()
-        paint.textSize = sizes.original
-        val originalX = area.centerX() - paint.measureText(original) / 2f
-        val preferredOriginalBaseline = VisualTextMetrics.baselineForTop(paint, top + translationHeight,
-            instruction.targetLocale, original)
-        paint.getTextBounds(original, 0, original.length, originalInk)
+        originalPaint.textSize = sizes.original
+        val originalX = area.centerX() - originalPaint.measureText(original) / 2f
+        originalPaint.getTextBounds(original, 0, original.length, originalInk)
         if (translatedInk.isEmpty || originalInk.isEmpty) return null
+        val preferredOriginalBaseline = top + translationHeight - originalInk.top
         val originalBaseline = maxOf(preferredOriginalBaseline,
             translatedBaseline + translatedInk.bottom + shadow - originalInk.top)
         val originalBottom = originalBaseline + originalInk.bottom
@@ -1381,7 +1401,8 @@ class OverlayRenderer @Inject constructor(
         return listOf(
             ChoiceTextRun(translation.body, translatedX, translatedBaseline + shift, sizes.body,
                 instruction.textColor ?: FGO_TEXT_COLOR, annotations),
-            ChoiceTextRun(original, originalX, originalBaseline + shift, sizes.original, ORIGINAL_TEXT_COLOR, emptyList())
+            ChoiceTextRun(original, originalX, originalBaseline + shift, sizes.original, ORIGINAL_TEXT_COLOR,
+                emptyList(), original = true)
         )
     }
 
@@ -1410,7 +1431,8 @@ class OverlayRenderer @Inject constructor(
         scale: Float,
         targetLanguage: String,
         translationLines: List<String>,
-        originalLines: List<String>
+        originalLines: List<String>,
+        originalPaint: Paint? = null
     ): BilingualDialogueGeometry.Metrics {
         val previousTextSize = paint.textSize
         val originalProbe = "日本あア"
@@ -1419,23 +1441,24 @@ class OverlayRenderer @Inject constructor(
             SettingsRepository.TARGET_LANGUAGE_TRADITIONAL -> "國漢永"
             else -> "国汉永"
         }
-        fun measure(size: Float, probe: String, visibleText: String): BilingualDialogueGeometry.TextMetrics {
-            paint.textSize = size
-            val baseline = VisualTextMetrics.baselineForTop(paint, 0f, targetLanguage, probe)
+        fun measure(rowPaint: Paint, size: Float, probe: String, visibleText: String, alignInk: Boolean = false): BilingualDialogueGeometry.TextMetrics {
+            rowPaint.textSize = size
+            val baseline = if (alignInk) VisualTextMetrics.baselineForInkTop(rowPaint, 0f, probe)
+                else VisualTextMetrics.baselineForTop(rowPaint, 0f, targetLanguage, probe)
             val ink = Rect()
-            paint.getTextBounds(probe, 0, probe.length, ink)
+            rowPaint.getTextBounds(probe, 0, probe.length, ink)
             // A Latin name or other taller visible glyph still needs its real extent.
             // Translation readings are omitted here so ruby cannot move the body rows.
             val actualInk = Rect()
-            paint.getTextBounds(visibleText, 0, visibleText.length, actualInk)
+            rowPaint.getTextBounds(visibleText, 0, visibleText.length, actualInk)
             ink.union(actualInk)
             return BilingualDialogueGeometry.TextMetrics(baseline, baseline + ink.top,
                 baseline + ink.bottom)
         }
-        val translation = measure(translationTextSize, translationProbe,
+        val translation = measure(paint, translationTextSize, translationProbe,
             RubyRenderText.body(translationLines.joinToString("")))
-        val original = measure(originalTextSize, originalProbe,
-            originalLines.joinToString(""))
+        val original = measure(originalPaint ?: paint, originalTextSize, originalProbe,
+            originalLines.joinToString(""), alignInk = originalPaint != null)
         paint.textSize = translationTextSize * RubyTextPainter.SIZE_RATIO
         // Ruby can contain Latin names even for a Chinese target. Reserve that full
         // readable height on every scene while keeping main-row measurements script-specific.
@@ -1726,11 +1749,13 @@ class OverlayRenderer @Inject constructor(
     /** Rasterize once in full-frame coordinates, then retain only the affected pixel rectangles. */
     private fun captureDialoguePlayback(
         clearBox: RectF, hitBounds: Rect, rows: List<PlannedDialogueRow>, x: Float,
-        textColor: Int, drawingScale: Float, sourcePaint: Paint, cornerRadius: Float
+        textColor: Int, drawingScale: Float, sourcePaint: Paint, cornerRadius: Float,
+        sourceOriginalPaint: Paint? = null
     ): DialoguePlaybackFrame.Panel {
         val panelBounds = Rect().also(clearBox::roundOut)
         val allocated = mutableListOf<Bitmap>()
         val paint = Paint(sourcePaint)
+        val originalPaint = sourceOriginalPaint?.let(::Paint) ?: paint
         fun layer(bounds: RectF, draw: (Canvas) -> Unit): DialoguePlaybackFrame.Layer {
             val clipped = RectF(bounds)
             check(clipped.intersect(clearBox))
@@ -1748,22 +1773,23 @@ class OverlayRenderer @Inject constructor(
                 canvas.drawRoundRect(clearBox, cornerRadius, cornerRadius, dialogueClearPaint)
             }
             fun captureRow(row: PlannedDialogueRow): DialoguePlaybackFrame.Row {
+                val rowPaint = if (row.original) originalPaint else paint
                 val bounds = RectF(row.ink).apply { inset(-8f * drawingScale, -8f * drawingScale) }
                 val bodyLayer = layer(bounds) { canvas ->
-                    drawPlannedDialogueRows(canvas, paint, listOf(row.copy(ruby = emptyList(), rubyEnds = emptyList())),
+                    drawPlannedDialogueRows(canvas, rowPaint, listOf(row.copy(ruby = emptyList(), rubyEnds = emptyList())),
                         x, textColor, drawingScale)
                 }
-                paint.textSize = row.textSize
+                rowPaint.textSize = row.textSize
                 val ends = DialoguePlaybackCharacters.ends(row.body, inlineRuby = row.original)
                 val advances = FloatArray(ends.size) { index ->
-                    paint.getRunAdvance(row.body, 0, row.body.length, 0, row.body.length, false, ends[index])
+                    rowPaint.getRunAdvance(row.body, 0, row.body.length, 0, row.body.length, false, ends[index])
                 }
                 val readings = row.ruby.mapIndexed { index, annotation ->
                     val boundsWithShadow = RectF(annotation.left, annotation.top, annotation.right, annotation.bottom)
                         .apply { inset(-8f * drawingScale, -8f * drawingScale) }
                     DialoguePlaybackFrame.Reading(row.rubyEnds[index], layer(boundsWithShadow) { canvas ->
-                        paint.textSize = row.textSize
-                        RubyTextPainter.drawPlanned(canvas, paint, listOf(annotation), textColor, drawingScale)
+                        rowPaint.textSize = row.textSize
+                        RubyTextPainter.drawPlanned(canvas, rowPaint, listOf(annotation), textColor, drawingScale)
                     })
                 }
                 return DialoguePlaybackFrame.Row(row.body, x, ends, advances, bodyLayer, readings)
@@ -1778,16 +1804,18 @@ class OverlayRenderer @Inject constructor(
     }
 
     private fun drawPlannedDialogueRows(
-        canvas: Canvas, paint: Paint, rows: List<PlannedDialogueRow>, x: Float, translationColor: Int, drawingScale: Float
+        canvas: Canvas, paint: Paint, rows: List<PlannedDialogueRow>, x: Float, translationColor: Int, drawingScale: Float,
+        originalPaint: Paint = paint
     ) {
         for (row in rows) {
-            paint.textSize = row.textSize
-            paint.color = if (row.original) ORIGINAL_TEXT_COLOR else translationColor
-            paint.setShadowLayer(2f * drawingScale, shadowOffset * drawingScale, shadowOffset * drawingScale, Color.BLACK)
-            canvas.drawText(row.body, x, row.baseline, paint)
-            paint.clearShadowLayer()
-            canvas.drawText(row.body, x, row.baseline, paint)
-            RubyTextPainter.drawPlanned(canvas, paint, row.ruby, paint.color, drawingScale)
+            val rowPaint = if (row.original) originalPaint else paint
+            rowPaint.textSize = row.textSize
+            rowPaint.color = if (row.original) ORIGINAL_TEXT_COLOR else translationColor
+            rowPaint.setShadowLayer(2f * drawingScale, shadowOffset * drawingScale, shadowOffset * drawingScale, Color.BLACK)
+            canvas.drawText(row.body, x, row.baseline, rowPaint)
+            rowPaint.clearShadowLayer()
+            canvas.drawText(row.body, x, row.baseline, rowPaint)
+            RubyTextPainter.drawPlanned(canvas, rowPaint, row.ruby, rowPaint.color, drawingScale)
         }
     }
 

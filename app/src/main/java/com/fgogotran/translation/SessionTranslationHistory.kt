@@ -33,7 +33,8 @@ data class SessionTranslationEntry(
     val dialogueEmphasisRanges: List<EmphasisRange> = emptyList(),
     val choiceEmphasisRanges: List<List<EmphasisRange>> = emptyList(),
     /** The chapter pack missed this line and the API answered instead. */
-    val storyFallback: Boolean = false
+    val storyFallback: Boolean = false,
+    val speakerNameIsOriginal: Boolean = false
 ) {
     val subtitleOccurrence: Boolean get() = battleOccurrence || dialogueSubtitleOccurrence
 }
@@ -94,7 +95,7 @@ object SessionTranslationHistory {
         val originalKey = scopedEntry.contentKey()
         if (originalKey.isBlank()) return
         if (latestEntryInContext?.let { !it.subtitleOccurrence && it.contentKey() == originalKey } == true) {
-            refreshGeneralPreparedSourceDialogue(currentEntries, latestEntryInContextIndex, scopedEntry)
+            refreshDuplicateMetadata(currentEntries, latestEntryInContextIndex, scopedEntry)
             FgoLogger.debug(TAG, "History duplicate skipped")
             return
         }
@@ -119,7 +120,7 @@ object SessionTranslationHistory {
             return
         }
         if (latestEntryInContext?.let { !it.subtitleOccurrence && it.contentKey() == key } == true) {
-            refreshGeneralPreparedSourceDialogue(currentEntries, latestEntryInContextIndex, normalizedEntry)
+            refreshDuplicateMetadata(currentEntries, latestEntryInContextIndex, normalizedEntry)
             FgoLogger.debug(TAG, "History duplicate skipped")
             return
         }
@@ -273,16 +274,18 @@ object SessionTranslationHistory {
             .asReversed()
     }
 
-    private fun refreshGeneralPreparedSourceDialogue(
+    private fun refreshDuplicateMetadata(
         currentEntries: List<SessionTranslationEntry>,
         existingIndex: Int,
         incoming: SessionTranslationEntry
     ) {
         val existing = currentEntries[existingIndex]
-        if (existing.generalPreparedSourceDialogue == incoming.generalPreparedSourceDialogue) return
+        if (existing.generalPreparedSourceDialogue == incoming.generalPreparedSourceDialogue &&
+            existing.speakerNameIsOriginal == incoming.speakerNameIsOriginal) return
         _entries.value = currentEntries.toMutableList().apply {
             this[existingIndex] = existing.copy(
-                generalPreparedSourceDialogue = incoming.generalPreparedSourceDialogue
+                generalPreparedSourceDialogue = incoming.generalPreparedSourceDialogue,
+                speakerNameIsOriginal = incoming.speakerNameIsOriginal
             )
         }
     }
@@ -354,6 +357,7 @@ object SessionTranslationHistory {
         FgoLogger.debug(TAG, "History repeated dialogue omitted from choice entry")
         return copy(
             speakerName = null,
+            speakerNameIsOriginal = false,
             dialogueText = null,
             originalDialogueText = null,
             dialogueEmphasisRanges = emptyList(),

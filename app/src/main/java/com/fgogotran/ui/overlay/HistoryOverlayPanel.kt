@@ -49,6 +49,7 @@ import com.fgogotran.overlay.RubyRenderText
 import com.fgogotran.overlay.RubyTextView
 import com.fgogotran.translation.SessionTranslationEntry
 import com.fgogotran.translation.SessionTranslationHistory
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -250,7 +251,7 @@ private class HistoryRowsAdapter : ListAdapter<HistoryRow, HistoryRowsAdapter.Ho
     }
 }
 
-private fun addHistoryEntryViews(
+internal fun addHistoryEntryViews(
     container: LinearLayout,
     entry: SessionTranslationEntry,
     typeface: Typeface,
@@ -259,14 +260,16 @@ private fun addHistoryEntryViews(
 ) {
     val speakerName = entry.speakerName?.takeIf { it.isNotBlank() }
     speakerName?.let {
+        val originalSpeaker = entry.speakerNameIsOriginal
         container.addView(
             historyTextView(
                 context = container.context,
                 text = it,
                 color = entry.speakerNameColor ?: AndroidColor.WHITE,
-                typeface = typeface,
+                typeface = if (originalSpeaker) FgoTypefaceProvider.japaneseOriginalTypeface(container.context) else typeface,
                 contentSizing = contentSizing,
-                bottomMarginBaseDp = HISTORY_SPEAKER_BOTTOM_MARGIN_BASE_DP
+                bottomMarginBaseDp = HISTORY_SPEAKER_BOTTOM_MARGIN_BASE_DP,
+                textLocale = Locale.JAPAN.takeIf { originalSpeaker }
             )
         )
     }
@@ -343,7 +346,6 @@ private fun addHistoryEntryViews(
                     context = container.context,
                     text = original,
                     gravity = Gravity.CENTER,
-                    typeface = typeface,
                     contentSizing = contentSizing,
                 )
             )
@@ -490,7 +492,6 @@ private fun addHistoryBilingualLinePairs(
                 historyOriginalTextView(
                     context = context,
                     text = originalLines[index],
-                    typeface = typeface,
                     contentSizing = contentSizing,
                     bottomMarginBaseDp = if (index == pairCount - 1) {
                         0
@@ -563,7 +564,8 @@ private fun historyTextView(
     textSizePx: Float = contentSizing.translationTextSizePx,
     bottomMarginBaseDp: Int = HISTORY_TEXT_BOTTOM_MARGIN_BASE_DP,
     useDialogueLineHeight: Boolean = false,
-    rubyMode: RubyRenderText.Mode = RubyRenderText.Mode.ABOVE_BASE
+    rubyMode: RubyRenderText.Mode = RubyRenderText.Mode.ABOVE_BASE,
+    textLocale: Locale? = null
 ): TextView {
     val view = if (RubyRenderText.parse(text.toString(), rubyMode).annotations.isNotEmpty()) {
         RubyTextView(context)
@@ -576,6 +578,7 @@ private fun historyTextView(
         setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
         val displayedTextSizePx = this.textSize
         this.typeface = typeface
+        textLocale?.let { this.textLocale = it }
         paint.isFakeBoldText = false
         paint.isSubpixelText = true
         paint.isLinearText = true
@@ -607,7 +610,6 @@ private fun historyTextView(
 private fun historyOriginalTextView(
     context: Context,
     text: String,
-    typeface: Typeface,
     contentSizing: HistoryContentSizing,
     gravity: Int = Gravity.START,
     bottomMarginBaseDp: Int = HISTORY_ORIGINAL_TEXT_BOTTOM_MARGIN_BASE_DP
@@ -617,11 +619,12 @@ private fun historyOriginalTextView(
         text = text,
         color = HISTORY_ORIGINAL_TEXT_COLOR,
         gravity = gravity,
-        typeface = typeface,
+        typeface = FgoTypefaceProvider.japaneseOriginalTypeface(context),
         contentSizing = contentSizing,
         textSizePx = contentSizing.originalTextSizePx,
         bottomMarginBaseDp = bottomMarginBaseDp,
-        rubyMode = RubyRenderText.Mode.INLINE
+        rubyMode = RubyRenderText.Mode.INLINE,
+        textLocale = Locale.JAPAN
     )
 }
 

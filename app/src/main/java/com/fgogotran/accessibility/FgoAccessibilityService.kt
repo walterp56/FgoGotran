@@ -5351,7 +5351,8 @@ class FgoAccessibilityService : AccessibilityService() {
                     dialogueSourceKey = dialogueSourceKey,
                     contextDialogueTranslationTrusted = dialogueTrustedForContext,
                     sceneContextGeneration = sceneSource.contextGeneration,
-                    storyFallback = sceneTranslation.storyFallback
+                    storyFallback = sceneTranslation.storyFallback,
+                    speakerNameIsOriginal = name != null && renderedName == null
                 )
             )
         }
