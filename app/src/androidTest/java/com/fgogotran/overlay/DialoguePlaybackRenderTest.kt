@@ -73,6 +73,47 @@ class DialoguePlaybackRenderTest {
         } finally { source.recycle(); renderer.releaseBuffers() }
     }
 
+    @Test fun normalEnglishBilingualDialogueFitsLargerTextAndKeepsJapaneseAndRuby() {
+        val renderer = OverlayRenderer(context)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = FgoTypefaceProvider.storyTypeface(context, "en")
+            isSubpixelText = true
+            isLinearText = true
+        }
+        try {
+            for ((width, height) in listOf(2340 to 1080, 1280 to 720)) {
+                val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                try {
+                    val box = FgoViewportLayout.regionsForScreen(width, height).dialogueRender
+                    val input = instructions("en", true).first().copy(region = region(TextRegion.DIALOGUE_BOX, box))
+                    val single = input.copy(translatedText = "We are ready.", sourceText = "準備できました。")
+                    val sizes = if (height == 1080) 53f to 31f else 35f to 20f
+                    for ((instruction, expectedRows) in listOf(single to 1, input to 2)) {
+                        renderer.prepareDialoguePlayback(source, listOf(instruction),
+                            DialoguePlaybackSettings(DialogueTextSpeed.HALF)).use { frame ->
+                            val panel = frame.panels.single()
+                            assertEquals(expectedRows, panel.rows.size)
+                            assertEquals(expectedRows, panel.originalRows.size)
+                            assertEquals(expectedRows - 1, panel.rows.sumOf { it.readings.size })
+                            for ((rows, size, locale) in listOf(
+                                Triple(panel.rows, sizes.first, Locale.ENGLISH),
+                                Triple(panel.originalRows, sizes.second, Locale.JAPAN)
+                            )) {
+                                paint.textSize = size
+                                paint.textLocale = locale
+                                for (row in rows) {
+                                    val text = row.text
+                                    val advance = paint.getRunAdvance(text, 0, text.length, 0, text.length, false, text.length)
+                                    assertEquals("$width/$expectedRows/$locale: $text", advance, row.advances.last(), 0.1f)
+                                }
+                            }
+                        }
+                    }
+                } finally { source.recycle() }
+            }
+        } finally { renderer.releaseBuffers() }
+    }
+
     @Test fun historyUsesJapaneseFontOnlyForSourceRowsAndRawSpeaker() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             fun textViews(view: View): Sequence<TextView> = when (view) {

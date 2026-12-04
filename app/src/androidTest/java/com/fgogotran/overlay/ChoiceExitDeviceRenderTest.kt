@@ -12,11 +12,68 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.fgogotran.ocr.OcrEngineId
 import com.fgogotran.text.EmphasisRange
 import java.io.File
+import java.util.Locale
 import org.junit.Assert.*
 import org.junit.Test
 
 /** Real Android fonts/canvas. No game, OCR, translation backend or service is invoked. */
 class ChoiceExitDeviceRenderTest {
+    @Test fun englishBilingualChoiceUsesLargerInkWithoutChangingThePlateOrJapaneseSize() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        instrumentation.runOnMainSync {
+            val renderer = OverlayRenderer(context)
+            val english = "The Observatory is ahead."
+            val japanese = "星見台に進もう。"
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = FgoTypefaceProvider.storyTypeface(context, "en")
+                isSubpixelText = true
+                isLinearText = true
+            }
+            try {
+                for ((width, height) in listOf(2340 to 1080, 1280 to 720)) {
+                    val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    try {
+                        val slot = FgoViewportLayout.regionsForScreen(width, height).choiceSlotLayouts.first().single()
+                        val region = ClassifiedRegion(TextRegion.CHOICE_BUTTON, emptyList(), slot, OcrEngineId.PADDLE_OCR)
+                        val input = RenderInstruction(region, english, japanese, targetLocale = "en",
+                            showOriginalText = true, textColor = Color.WHITE)
+                        val result = renderer.renderWithChoices(source, listOf(input))
+                        val choice = result.choices.single()
+                        assertEquals(slot, choice.hitBounds)
+                        val expectedPlate = ChoicePlateGeometry.overlayFill(RectF(slot), width, height).apply { inset(-1f, -1f) }
+                        assertEquals(Rect().also(expectedPlate::roundOut), choice.paintBounds)
+                        val scale = FgoViewportLayout.viewportScaleForScreen(width, height)
+                        val body = Rect()
+                        val original = Rect()
+                        for (y in choice.paintBounds.top until choice.paintBounds.bottom) {
+                            for (x in choice.paintBounds.left until choice.paintBounds.right) {
+                                val pixel = result.bitmap.getPixel(x, y)
+                                val red = Color.red(pixel)
+                                val green = Color.green(pixel)
+                                val blue = Color.blue(pixel)
+                                if (red >= 175 && green >= 175 && blue >= 175) body.union(x, y, x + 1, y + 1)
+                                if (red < 100 && green >= 160 && blue >= 160) original.union(x, y, x + 1, y + 1)
+                            }
+                        }
+                        assertFalse(body.isEmpty)
+                        assertFalse(original.isEmpty)
+                        assertTrue(body.bottom <= original.top)
+                        val expectedInk = Rect()
+                        paint.textLocale = Locale.ENGLISH
+                        paint.textSize = 53f * scale
+                        paint.getTextBounds(english, 0, english.length, expectedInk)
+                        assertEquals("$width English width", expectedInk.width().toFloat(), body.width().toFloat(), 3f)
+                        paint.textLocale = Locale.JAPAN
+                        paint.textSize = 31f * scale
+                        paint.getTextBounds(japanese, 0, japanese.length, expectedInk)
+                        assertEquals("$width Japanese width", expectedInk.width().toFloat(), original.width().toFloat(), 3f)
+                    } finally { source.recycle() }
+                }
+            } finally { renderer.releaseBuffers() }
+        }
+    }
+
     @Test fun coversFadeGraduallyWithoutAnOpaqueTextlessTail() {
         val box = Rect(10, 20, 310, 100)
         val background = Paint().apply { color = Color.BLUE }

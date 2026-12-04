@@ -107,6 +107,7 @@ class OverlayRenderer @Inject constructor(
         private const val SOURCE_BOUNDS_RUBY_HEIGHT_RATIO = 0.72f
         private const val ORIGINAL_LINE_HEIGHT_MULTIPLIER = 1.18f
         private const val BILINGUAL_CHOICE_LINE_HEIGHT_MULTIPLIER = 1.08f
+        private const val BILINGUAL_ENGLISH_TEXT_SIZE = 53f
         private const val BILINGUAL_NORMAL_DIALOGUE_TEXT_SIZE = 47f
         private const val BILINGUAL_COMPACT_DIALOGUE_TEXT_SIZE = 46f
         private const val BILINGUAL_NORMAL_DIALOGUE_ORIGINAL_SIZE = 31f
@@ -1277,6 +1278,12 @@ class OverlayRenderer @Inject constructor(
         fun fit(sizes: ProportionalDialogueFit.Sizes) = fitBilingualLinePairsAtSizeOrNull(
             translations, originals, paint, originalPaint, sizes, textArea, panelBox, instruction.targetLocale
         )
+        if (instruction.dialogueSize == DialogueSize.NORMAL && instruction.isEnglishTarget()) {
+            val englishPreferred = floor(BILINGUAL_ENGLISH_TEXT_SIZE * scale)
+            PreciseTextSizeSearch.largestFitting(preferred, englishPreferred, 0.25f * scale) { translatedSize ->
+                fit(ProportionalDialogueFit.sizes(translatedSize, preferredOriginal, scale, 1f))
+            }?.let { return it.value }
+        }
         val sharedStart = minOf(preferred, BILINGUAL_LARGE_DIALOGUE_FIT_START * scale)
         if (preferred > sharedStart) {
             // Spend the extra room on the story's marked size while retaining the Japanese target.
@@ -1359,9 +1366,29 @@ class OverlayRenderer @Inject constructor(
         val body = widthFit(paint, translation.body, BILINGUAL_CHOICE_TEXT_SIZE * scale,
             ProportionalDialogueFit.MINIMUM_BODY_PIXELS) ?: return null
         val source = widthFit(originalPaint, original, BILINGUAL_CHOICE_ORIGINAL_SIZE * scale, 1f) ?: return null
-        return ProportionalDialogueFit.largest(body, source, scale) { sizes ->
+        fun fit(sizes: ProportionalDialogueFit.Sizes) =
             planBilingualChoice(instruction, translation, original, paint, originalPaint, sizes, area, plate, scale, shadow)
-        }?.value
+        val standardFit = ProportionalDialogueFit.largest(body, source, scale, ::fit) ?: return null
+        if (!instruction.isEnglishTarget()) return standardFit.value
+
+        val maximum = widthFit(paint, translation.body, BILINGUAL_ENGLISH_TEXT_SIZE * scale, body)
+            ?: return standardFit.value
+        val standardBody = standardFit.sizes.body
+        if (maximum <= standardBody) return standardFit.value
+        val standardRuby = standardFit.value.first().annotations.orEmpty()
+        return PreciseTextSizeSearch.largestFitting(standardBody, maximum, 0.25f * scale) { translatedSize ->
+            if (translatedSize == standardBody) {
+                standardFit.value
+            } else {
+                val sizes = ProportionalDialogueFit.sizes(translatedSize, standardFit.sizes.original, scale, 1f)
+                // Keep each reading as legible as it was at the standard text size.
+                fit(sizes)?.takeIf { runs ->
+                    runs.first().annotations.orEmpty().zip(standardRuby).all { (ruby, standard) ->
+                        ruby.textSize >= standard.textSize
+                    }
+                }
+            }
+        }?.value ?: standardFit.value
     }
 
     private fun planBilingualChoice(
