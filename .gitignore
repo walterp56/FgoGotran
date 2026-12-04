@@ -79,6 +79,10 @@ temp/
 tmp_video_frames/
 showcase/
 tools/
+story_builder/all_translatied/
+
+AGENTS.md
+
 
 # Story data: raw Atlas scripts, translated TSVs, inventories, ledgers, SQLite
 # packs and downloadable chapter releases stay local. The builder, tools and

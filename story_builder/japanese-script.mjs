@@ -1,6 +1,6 @@
 import { DIALOGUE_MARKERS } from './lib/dialogue-size.mjs';
 
-const choice = /^？([1-6])(?:,\d+)?：(.*)$/;
+const choice = /^？([1-6])(?:,[^：]*)?：(.*)$/;
 const boundary = /^\[(?:k|messageOff|end)\]$/;
 const standaloneCommand = /^(?:\[[a-z][a-z0-9]*(?: [^\[\]\r\n]*)?\])+$/i;
 const visibleTag = /\[(?:#[^\[\]]+|%[0-9]+|&[^\[\]]+|r|sr)\]/;
@@ -66,14 +66,26 @@ function expandGenderControls(text, fail) {
 }
 
 function displayText(text, fail) {
+  // A placeholder is a complete visible token, not a bracket tag. Protect it
+  // before expanding a gender wrapper so `[&text:[%1]]` is not mistaken for an
+  // unbalanced nested bracket pair.
+  const placeholders = [];
+  text = text.replace(/\[%[0-9]+\]/g, (tag) => {
+    const token = '\uE000' + placeholders.length + '\uE001';
+    placeholders.push(tag);
+    return token;
+  });
   // A line rule can be nested inside a gender/template control. Expand it before
   // bracket parsing so the wrapper remains one well-formed tag.
   text = text.replace(/\[line ([0-9]+)\]/gi, (_, value) => '―'.repeat(Number(value)));
   text = expandGenderControls(text, fail);
   if (/[\[\]]/.test(text.replace(bracketTag, ''))) fail('unclosed or nested bracket tag');
-  return text.replace(bracketTag, (tag, value) => {
-    const ruby = /^#([^:]+):(.+)$/.exec(value);
-    if (ruby) return ruby[1] + '〈' + ruby[2] + '〉';
+  let output = text.replace(bracketTag, (tag, value) => {
+    const ruby = /^#([^:]+):(.*)$/.exec(value);
+    if (ruby) {
+      const reading = ruby[2].trim();
+      return reading ? ruby[1] + '〈' + reading + '〉' : ruby[1];
+    }
     const mark = emphasis.exec(value);
     if (mark && !/^[0-9a-f]{6}$/i.test(mark[1])) return '⟦' + mark[1] + '⟧';
     if (/^(?:%[0-9]+|&[^:]*:.*)$/.test(value)) return tag;
@@ -87,6 +99,10 @@ function displayText(text, fail) {
     if (inlineCommand.test(value)) return '';
     fail('unsupported inline bracket tag');
   });
+  for (const [index, tag] of placeholders.entries()) {
+    output = output.replace('\uE000' + index + '\uE001', tag);
+  }
+  return output;
 }
 
 // This parser handles the line grammar exercised by the Story Library fixtures.
@@ -115,6 +131,8 @@ export function parseJapaneseScriptDetailed(scriptId, source) {
   const selections = [];
   let lineNumber = 0;
   let box = null;
+  let continuationName = null;
+  let ended = false;
   const fail = (problem) => {
     throw new Error(scriptId + ':' + lineNumber + ': ' + problem);
   };
@@ -137,17 +155,25 @@ export function parseJapaneseScriptDetailed(scriptId, source) {
   for (const line of lines) {
     lineNumber++;
     if (!line.trim() || line.startsWith('//')) continue;
+    if (ended && !line.startsWith('＄')) continue;
     if (line.startsWith('＄') || boundary.test(line)) {
+      const isPageBreak = line === '[k]';
+      const isMessageOff = line === '[messageOff]';
+      const previousName = box?.name ?? continuationName ?? '';
       closeBox();
+      continuationName = isPageBreak ? previousName : isMessageOff ? '' : null;
+      if (line === '[end]') ended = true;
       continue;
     }
     if (line === narrationStart) {
       closeBox();
+      continuationName = null;
       box = { line: lineNumber, name: '', parts: [], branch: branchPath() };
       continue;
     }
     if (line.startsWith('＠')) {
       closeBox();
+      continuationName = null;
       box = {
         line: lineNumber,
         name: displayText(line.slice(1).replace(/^[A-Z]：/, '').replace(speakerSpot, ''), fail),
@@ -163,6 +189,9 @@ export function parseJapaneseScriptDetailed(scriptId, source) {
       if (selections.length) selections.pop();
       continue;
     }
+    // The script uses "？？" for a no-selection / disabled entry between real
+    // numbered choices. It has no translatable text and must not open a box.
+    if (/^？？(?:\s*[,，:：]|$)/.test(line)) continue;
     const option = choice.exec(line);
     if (option) {
       closeBox();
@@ -171,8 +200,10 @@ export function parseJapaneseScriptDetailed(scriptId, source) {
       const selection = selections.at(-1);
       if (!selection || slot !== selection.slot + 1) fail('unexpected choice slot');
       const dialog = displayText(option[2], fail);
-      if (!dialog.trim()) fail('choice text is empty');
       selection.slot = slot;
+      // Image-only choices have no text to translate or OCR. Keep the branch
+      // state, but do not create an empty TSV row.
+      if (!dialog.trim()) continue;
       entries.push({
         line: lineNumber,
         type: 'choice',
@@ -187,7 +218,26 @@ export function parseJapaneseScriptDetailed(scriptId, source) {
     if (standaloneCommand.test(line) && !visibleTag.test(line)) {
       continue;
     }
-    if (!box) fail('visible text outside a dialogue box');
+    if (!box) {
+      if (/^\[line [0-9]+\]/i.test(line)) {
+        box = {
+          line: lineNumber,
+          name: continuationName ?? '',
+          parts: [],
+          branch: branchPath(),
+        };
+        continuationName = null;
+      } else {
+        if (continuationName == null) fail('visible text outside a dialogue box');
+        box = {
+          line: lineNumber,
+          name: continuationName,
+          parts: [],
+          branch: branchPath(),
+        };
+        continuationName = null;
+      }
+    }
     let body = line;
     let marker = '';
     const leading = sizeCommand.exec(line);
