@@ -136,6 +136,10 @@ Run this together with the term audit, before writing any target text.
   [SpecialSecondPersonPronouns.kt](../app/src/main/java/com/fgogotran/translation/SpecialSecondPersonPronouns.kt).
   EN has no literal mapping: keep the same person and register in English
   rather than copying a Chinese target. Do not invent a new equivalent.
+- The batch glossary is the request-local source: when it contains a
+  `first_person` or `second_person` entry, use that target exactly and do not
+  override it. When it does not, apply the normal person/register rules; do not
+  infer a mapping from a name or from another chapter.
 
 ### Punctuation and layout
 

@@ -462,7 +462,7 @@
     <string name="story_library_emblem_main">M</string>
     <string name="story_library_emblem_event">E</string>
     <string name="story_library_emblem_interlude">I</string>
-    <string name="story_library_emblem_valentine">V</string>
+    <string name="story_library_emblem_valentine">C</string>
     <string name="story_library_emblem_other">C</string>
     <string name="story_library_title">Story Library</string>
     <string name="story_library_back">Back</string>
@@ -472,7 +472,7 @@
     <string name="story_library_category_main_story">Main Story</string>
     <string name="story_library_category_events">Events</string>
     <string name="story_library_category_interludes">Interludes</string>
-    <string name="story_library_category_valentine">Valentine</string>
+    <string name="story_library_category_valentine">Chocolate</string>
     <string name="story_library_status_finished">Finished</string>
     <string name="story_library_status_progressing">In progress</string>
     <string name="story_library_coverage">%1$d%% translated · %2$d lines</string>

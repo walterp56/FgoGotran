@@ -143,6 +143,11 @@ node story_builder/story-library.mjs prepare --valentine 80603
 This creates one DB per event year, e.g. `valentine-80603`. It contains the
 scripted `event.shop[*]` scenes for that year, not the event main-story quests.
 
+The servant-oriented chocolate catalog uses `chocolate-<servantId>` chapters and
+resolves each chocolate CE through `valentineEquipOwner`. The metadata workflow
+is in [chocolate-workflow.md](chocolate-workflow.md); real TSV/DB creation is a
+later, separately approved step.
+
 **Phase 2 — approve and build the TSV.** After approval:
 
 ```powershell

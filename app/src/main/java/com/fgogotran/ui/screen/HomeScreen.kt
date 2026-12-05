@@ -559,13 +559,7 @@ private fun ServerPreference(
 }
 
 private fun storyChapterCategory(chapter: StoryCatalogChapter?, chapterId: String): StoryChapterCategory? =
-    chapter?.let { StoryCatalogRules.category(it) } ?: when {
-        chapterId.startsWith("main-") -> StoryChapterCategory.MAIN_STORY
-        chapterId.startsWith("event-") -> StoryChapterCategory.EVENTS
-        chapterId.startsWith("interlude-") -> StoryChapterCategory.INTERLUDES
-        chapterId.startsWith("valentine-") -> StoryChapterCategory.VALENTINE
-        else -> null
-    }
+    chapter?.let { StoryCatalogRules.category(it) } ?: StoryCatalogRules.categoryForId(chapterId)
 
 private fun serverFeatureLabel(context: Context, server: String): String =
     if (SettingsRepository.normalizeGameServer(server) == SettingsRepository.GAME_SERVER_JP) {

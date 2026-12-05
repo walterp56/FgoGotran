@@ -1,0 +1,26 @@
+policy_id	kind	source_forms	cn_target	tw_target	en_mode	detection	note
+first_person.ateshi	first_person	アテシ	本姑娘	本姑娘	policy	substring	stylized first person
+first_person.atashi	first_person	あたし|アタシ	人家	人家	policy	substring	stylized first person
+first_person.aashi	first_person	あーし|あ一し	本小姐	本小姐	policy	substring	stylized first person
+first_person.chin	first_person	朕	朕	朕	policy	standalone_first_person	imperial first person
+first_person.yo	first_person	余	余	余	policy	standalone_first_person	archaic first person
+first_person.wagahai	first_person	吾輩|我輩|わがはい	吾辈	吾輩	policy	substring	archaic first person
+first_person.warawa	first_person	わらわ|妾	妾身	妾身	policy	standalone_first_person	archaic first person
+first_person.sesha	first_person	拙者|それがし	在下	在下	policy	substring	humble first person
+first_person.sosou	first_person	拙僧	贫僧	貧僧	policy	substring	humble first person
+first_person.soni	first_person	拙尼	贫尼	貧尼	policy	standalone_first_person	humble first person
+first_person.shousei	first_person	小生	小生	小生	policy	standalone_first_person	humble first person
+first_person.oresama	first_person	俺様|オレ様	本大爷	本大爺	policy	substring	arrogant first person
+first_person.yatsugare	first_person	やつがれ	鄙人	鄙人	policy	standalone_first_person	humble first person
+first_person.fusei	first_person	不肖	不才	不才	policy	standalone_first_person	humble first person
+first_person.achiki	first_person	あちき|わちき|わっち	奴家	奴家	policy	standalone_first_person	archaic first person
+first_person.asshi	first_person	あっし	小的	小的	policy	standalone_first_person	humble first person
+first_person.oira	first_person	おいら|オイラ	咱	咱	policy	standalone_first_person	rustic first person
+first_person.ora	first_person	おら|オラ	咱	咱	policy	standalone_first_person	rustic first person
+first_person.atai	first_person	あたい|アタイ	老娘	老娘	policy	standalone_first_person	blunt first person
+first_person.nushi	first_person	儂	老夫	老夫	policy	standalone_first_person	aged first person
+second_person.kisama	second_person	貴様|きさま|キサマ	你这家伙	你這傢伙	policy	substring	hostile second person
+second_person.temee	second_person	てめえ|てめェ|テメエ|てめー|てめ	你这混蛋	你這混蛋	policy	substring	hostile second person
+second_person.nanji	second_person	汝|なんじ	汝	汝	policy	substring	archaic second person
+second_person.kimi	second_person	卿	卿	卿	policy	standalone_second_person	archaic second person
+second_person.unu	second_person	うぬ	汝	汝	policy	substring	archaic second person

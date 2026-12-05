@@ -8,6 +8,7 @@ import {
   buildCharacterContextIndex,
   characterContextsForSpeakers,
 } from './lib/character-context.mjs';
+import { personMappingsFor } from './lib/person-mappings.mjs';
 
 // Translation handoff for the Story Library TSV.
 //
@@ -233,6 +234,18 @@ function glossaryForRow(text, speaker, locale, glossary) {
     }
     return { target: cn, note: 'zh-Hans glossary; render in Traditional Chinese unless a reviewed override exists' };
   };
+  // Request-local first/second-person policy is data, not a prompt section.
+  // Only forms present in this row enter the batch glossary.
+  for (const entry of personMappingsFor(text, locale)) {
+    addGlossaryEntry(list, seen, {
+      source: entry.source,
+      target: entry.target,
+      category: entry.category,
+      note: entry.note,
+      policy_id: entry.policy_id,
+    });
+    if (list.length >= MAX_GLOSSARY_PER_ROW) break;
+  }
   // Chapter-local ledger first: decisions made while translating this chapter
   // override the shipped glossary and stay consistent across batches.
   for (const entry of glossary.overlayEntries) {
@@ -366,6 +379,7 @@ async function exportBatches(eventId, locale, work, flags) {
           at = glossaryEntries.length;
           glossaryEntries.push({
             source: match.source, target: match.target, category: match.category, note: match.note,
+            ...(match.policy_id ? { policy_id: match.policy_id } : {}),
           });
           glossaryIndex.set(key, at);
         }

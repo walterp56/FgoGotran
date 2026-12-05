@@ -85,6 +85,16 @@ object StoryCatalogRules {
     fun category(chapter: StoryCatalogChapter): StoryChapterCategory? =
         StoryChapterCategory.fromCatalog(chapter.category)
 
+    /** Fallback for older catalog rows that predate the explicit category field. */
+    fun categoryForId(chapterId: String): StoryChapterCategory? = when {
+        chapterId.startsWith("main-") -> StoryChapterCategory.MAIN_STORY
+        chapterId.startsWith("event-") -> StoryChapterCategory.EVENTS
+        chapterId.startsWith("interlude-") -> StoryChapterCategory.INTERLUDES
+        chapterId.startsWith("valentine-") -> StoryChapterCategory.VALENTINE
+        chapterId.startsWith("chocolate-") -> StoryChapterCategory.VALENTINE
+        else -> null
+    }
+
     fun isFinished(chapter: StoryCatalogChapter): Boolean =
         chapter.status.equals(FINISHED, ignoreCase = true)
 
