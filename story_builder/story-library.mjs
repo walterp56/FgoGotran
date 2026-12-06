@@ -20,15 +20,13 @@ const utf8 = new TextDecoder('utf-8', { fatal: true });
 const usage = 'Usage: node story-library.mjs lookup "<JP chapter name>"\n' +
   '       node story-library.mjs lookup --war "<JP chapter name>"\n' +
   '       node story-library.mjs lookup --interlude "<JP interlude name>"\n' +
-  '       node story-library.mjs lookup --valentine "<JP event name>"\n' +
   '       node story-library.mjs prepare <event-id> [work-dir]\n' +
   '       node story-library.mjs prepare --war <war-id> [work-dir]\n' +
   '       node story-library.mjs prepare --interlude <quest-id> [work-dir]\n' +
-  '       node story-library.mjs prepare --valentine <event-id> [work-dir]\n' +
-  '       node story-library.mjs stage <event-id|main-<war-id>|interlude-<quest-id>|valentine-<event-id>> [work-dir]\n' +
-  '       node story-library.mjs inventory <event-id|main-<war-id>|interlude-<quest-id>|valentine-<event-id>> [work-dir]\n' +
-  '       node story-library.mjs build <event-id|main-<war-id>|interlude-<quest-id>|valentine-<event-id>> <local-source-dir> [work-dir]\n' +
-  '       node story-library.mjs size-tokens <event-id|main-<war-id>|interlude-<quest-id>|valentine-<event-id>> [work-dir]';
+  '       node story-library.mjs stage <event-id|main-<war-id>|interlude-<quest-id>> [work-dir]\n' +
+  '       node story-library.mjs inventory <event-id|main-<war-id>|interlude-<quest-id>> [work-dir]\n' +
+  '       node story-library.mjs build <event-id|main-<war-id>|interlude-<quest-id>> <local-source-dir> [work-dir]\n' +
+  '       node story-library.mjs size-tokens <event-id|main-<war-id>|interlude-<quest-id>> [work-dir]';
 
 function scriptUrl(scriptId, value) {
   if (typeof value !== 'string' || !value) {
@@ -131,11 +129,9 @@ function checkInventory(inventory, expected) {
   const identity = inventoryIdentity(inventory);
   const expectedChapter = expected.chapterId ?? (expected.kind === 'event'
     ? 'event-' + expected.id
-    : expected.kind === 'event-shop'
-      ? 'valentine-' + expected.id
-      : expected.kind === 'quest'
-        ? 'interlude-' + expected.id
-        : 'main-' + expected.id);
+    : expected.kind === 'quest'
+      ? 'interlude-' + expected.id
+      : 'main-' + expected.id);
   if (inventory.schema_version !== 2 || identity.kind !== expected.kind ||
     identity.sourceId !== expected.id || inventory.story_library_id !== expectedChapter ||
     inventory.region !== 'JP' ||
@@ -256,53 +252,6 @@ async function inventoryInterlude(questId) {
   return inventory;
 }
 
-async function inventoryValentine(eventId) {
-  const before = (await metadata('/info')).data.JP;
-  const { data: event, ...eventSource } = await metadata('/nice/JP/event/' + eventId);
-  if (event.id !== eventId || !Array.isArray(event.shop)) {
-    throw new Error('Atlas event has no shop scripts');
-  }
-  const occurrences = [];
-  for (const shop of event.shop) {
-    if (!positiveInteger(shop.id) || !validScriptId(shop.scriptId) || shop.scriptId === 'NONE') continue;
-    occurrences.push({
-      source_kind: 'event_shop',
-      event_id: eventId,
-      shop_id: shop.id,
-      target_servant_ids: Array.isArray(shop.targetIds) ? shop.targetIds.filter(positiveInteger) : [],
-      slot: Number.isSafeInteger(shop.slot) ? shop.slot : 0,
-      priority: Number.isSafeInteger(shop.priority) ? shop.priority : 0,
-      script_name: String(shop.scriptName ?? '').trim(),
-      script_slot: 1,
-      script_id: shop.scriptId,
-      script_url: scriptUrl(shop.scriptId, shop.script),
-    });
-  }
-  if (!occurrences.length) throw new Error('Atlas event shop has no scripted scenes');
-  occurrences.sort((left, right) =>
-    left.slot - right.slot || left.priority - right.priority || left.shop_id - right.shop_id);
-  const after = (await metadata('/info')).data.JP;
-  if (!before?.hash || before.hash !== after?.hash || before.timestamp !== after?.timestamp) {
-    throw new Error('Atlas JP data changed during inventory lookup. Retry the inventory.');
-  }
-  const chapterId = 'valentine-' + eventId;
-  const inventory = {
-    schema_version: 2,
-    story_library_id: chapterId,
-    story_kind: 'valentine',
-    atlas_source_kind: 'event-shop',
-    atlas_source_id: eventId,
-    region: 'JP',
-    atlas_event_id: eventId,
-    atlas_revision: before,
-    retrieved_at_utc: new Date().toISOString(),
-    sources: [eventSource],
-    script_occurrences: occurrences,
-  };
-  checkInventory(inventory, { kind: 'event-shop', id: eventId, chapterId });
-  return inventory;
-}
-
 function scriptIds(inventory) {
   return new Set(inventory.script_occurrences.map((row) => row.script_id));
 }
@@ -335,20 +284,6 @@ async function lookupChapter(query) {
     .sort((a, b) => (b.type === 'eventQuest') - (a.type === 'eventQuest') ||
       a.atlas_event_id - b.atlas_event_id);
   return { query, read_only: true, candidates };
-}
-
-async function lookupValentine(query) {
-  const result = await lookupChapter(query);
-  return {
-    ...result,
-    candidates: result.candidates
-      .filter((candidate) => candidate.type === 'eventQuest')
-      .map((candidate) => ({
-        ...candidate,
-        atlas_source_kind: 'event-shop',
-        chapter_id: 'valentine-' + candidate.atlas_event_id
-      }))
-  };
 }
 
 async function lookupInterlude(query) {
@@ -678,10 +613,7 @@ function parseChapterArg(raw) {
   if (interlude) {
     return { chapterId: raw, source: { kind: 'quest', id: Number(interlude[1]), chapterId: raw } };
   }
-  const valentine = /^valentine-(\d+)$/.exec(raw);
-  if (valentine) {
-    return { chapterId: raw, source: { kind: 'event-shop', id: Number(valentine[1]), chapterId: raw } };
-  }
+  if (/^valentine-\d+$/.test(raw)) throw new Error(usage);
   return { chapterId: raw, source: { kind: null, id: null, chapterId: raw } };
 }
 
@@ -706,9 +638,7 @@ async function inventoryFor(work, chapterId, source, { create = false } = {}) {
     ? await inventoryWar(source.id)
     : source.kind === 'quest'
       ? await inventoryInterlude(source.id)
-      : source.kind === 'event-shop'
-        ? await inventoryValentine(source.id)
-        : await inventoryEvent(source.id);
+      : await inventoryEvent(source.id);
   await mkdir(work, { recursive: true });
   await writeInventory(work, 'atlas-' + chapterId + '.json', inventory);
   return inventory;
@@ -725,10 +655,6 @@ async function main(argv) {
       console.log(JSON.stringify(await lookupInterlude(rest[1]), null, 2));
       return;
     }
-    if (rest.length === 2 && rest[0] === '--valentine') {
-      console.log(JSON.stringify(await lookupValentine(rest[1]), null, 2));
-      return;
-    }
     if (rest.length !== 1) throw new Error(usage);
     console.log(JSON.stringify(await lookupChapter(rest[0]), null, 2));
     return;
@@ -737,8 +663,7 @@ async function main(argv) {
   const isBuild = action === 'build';
   const warPrepare = action === 'prepare' && rest[0] === '--war';
   const interludePrepare = action === 'prepare' && rest[0] === '--interlude';
-  const valentinePrepare = action === 'prepare' && rest[0] === '--valentine';
-  const specialPrepare = warPrepare || interludePrepare || valentinePrepare;
+  const specialPrepare = warPrepare || interludePrepare;
   if (!['inventory', 'stage', 'build', 'prepare', 'size-tokens'].includes(action) ||
     (specialPrepare ? rest.length < 2 || rest.length > 3 : rest.length < 1 ||
       rest.length > (isBuild ? 3 : 2))) {
@@ -753,13 +678,11 @@ async function main(argv) {
     if (!positiveInteger(sourceId)) throw new Error(usage);
     const chapterId = warPrepare
       ? 'main-' + sourceId
-      : interludePrepare
-        ? 'interlude-' + sourceId
-        : 'valentine-' + sourceId;
+      : 'interlude-' + sourceId;
     chapter = {
       chapterId,
       source: {
-        kind: warPrepare ? 'war' : interludePrepare ? 'quest' : 'event-shop',
+        kind: warPrepare ? 'war' : 'quest',
         id: sourceId,
         chapterId
       },
@@ -796,12 +719,10 @@ async function main(argv) {
       ? await inventoryWar(source.id)
       : source.kind === 'quest'
         ? await inventoryInterlude(source.id)
-        : source.kind === 'event-shop'
-          ? await inventoryValentine(source.id)
-          : source.kind === 'event'
-            ? await inventoryEvent(source.id)
-            : null;
-    if (!inventory) throw new Error('prepare needs an event ID, --war <war-id>, --interlude <quest-id>, or --valentine <event-id>');
+        : source.kind === 'event'
+          ? await inventoryEvent(source.id)
+          : null;
+    if (!inventory) throw new Error('prepare needs an event ID, --war <war-id>, or --interlude <quest-id>');
     await mkdir(work, { recursive: true });
     await writeInventory(work, 'atlas-' + chapterId + '.json', inventory);
   } else {

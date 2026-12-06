@@ -301,9 +301,9 @@ smaller than the old one-object-per-row shape, so reading a batch is cheap:
 ```
 
 - `chapter_id` is the stable Story Library identity (`event-<event-id>`,
-  `main-<war-id>`, `interlude-<quest-id>`, `valentine-<event-id>`, or
-  `chocolate-<servantId>`). On a Main Story, interlude, Valentine, or Chocolate
-  chapter `event_id` is `null`; do not invent one.
+  `main-<war-id>`, `interlude-<quest-id>`, or `chocolate-<servantId>`). On a
+  Main Story, interlude, or Chocolate chapter `event_id` is `null`; do not
+  invent one.
 - `character_context` appears only when a speaker in this batch has a profile in
   `term_builder/character_context_prompts.tsv`. Each entry has
   `speaker`, `aliases`, `base_general`, `base_english`, `source_pattern`,

@@ -9,9 +9,8 @@ applies a pack, then Story Mode matches OCR against the active pack and renders 
 selected language in the overlay.
 
 The current catalog carries **Main Story**, **Events**, **Interludes**, and
-**Chocolate**. Chocolate uses servant-oriented `chocolate-<servantId>` chapters;
-the legacy year-oriented `valentine-<eventId>` path remains supported. The
-pipeline is chapter-agnostic:
+**Chocolate**. Chocolate uses servant-oriented `chocolate-<servantId>` chapters.
+The pipeline is chapter-agnostic:
 
 | Chapter type | Story Library ID | Atlas source |
 | --- | --- | --- |
@@ -19,7 +18,6 @@ pipeline is chapter-agnostic:
 | Event | `event-<eventId>` | quests of one event war |
 | Interlude | `interlude-<questId>` | one `friendship` quest |
 | Chocolate | `chocolate-<servantId>` | shop CE → `valentineEquipOwner` |
-| Valentine (legacy) | `valentine-<eventId>` | `event.shop[*]` scripts for one year |
 
 Every command below takes a source/chapter ID and runs the same prepare → translate
 → apply → build → package flow. `event-80639` is a reference chapter used for
@@ -134,16 +132,6 @@ node story_builder/story-library.mjs lookup --interlude "<JP interlude name>"
 This prints an `atlas_quest_id` and a `chapter_id` such as
 `interlude-91100102`. Each interlude is its own small chapter/DB.
 
-Valentine chocolate scenes are per-event shop scripts, not war quests:
-
-```powershell
-node story_builder/story-library.mjs lookup --valentine "<JP Valentine event>"
-node story_builder/story-library.mjs prepare --valentine 80603
-```
-
-This creates one DB per event year, e.g. `valentine-80603`. It contains the
-scripted `event.shop[*]` scenes for that year, not the event main-story quests.
-
 The servant-oriented catalog uses `chocolate-<servantId>` chapters. Each
 chocolate CE is resolved through `valentineEquipOwner`, and the canonical latest
 script for that servant is used. The metadata workflow is in
@@ -158,8 +146,6 @@ node story_builder/story-library.mjs prepare 80639
 node story_builder/story-library.mjs prepare --war 501
 # or, for one interlude:
 node story_builder/story-library.mjs prepare --interlude 91100102
-# or, for one year's Valentine chocolate scenes:
-node story_builder/story-library.mjs prepare --valentine 80603
 # chocolate servant chapters use chocolate-<svtId>; see chocolate-workflow.md
 ```
 
@@ -171,8 +157,8 @@ the metadata into `work/sources/<chapter-id>/`, and publishes
 `validation.json`. It is idempotent (`status: already_prepared`) and rebuilds
 incomplete output. The work folder is Git-ignored, and the command's JSON is the
 handoff record. These paths use `80639` only as the reference event; substitute
-the approved `<event-id>`, `main-<war-id>`,
-`interlude-<quest-id>`, or `valentine-<event-id>`. Chocolate chapters use
+the approved `<event-id>`, `main-<war-id>`, or
+`interlude-<quest-id>`. Chocolate chapters use
 `chocolate-<servantId>` and follow the same work-folder shape.
 
 Maintenance commands: `stage` stops after the source handoff, `inventory`
@@ -218,8 +204,6 @@ node story_builder/story-translation.mjs export 80639 cn
 node story_builder/story-translation.mjs export main-501 cn
 # one interlude uses its quest chapter id:
 node story_builder/story-translation.mjs export interlude-91100102 cn
-# one Valentine year uses its event-shop chapter id:
-node story_builder/story-translation.mjs export valentine-80603 cn
 # one chocolate servant uses chocolate-<svtId>:
 node story_builder/story-translation.mjs export chocolate-705100 cn
 # translate the batches under work/<chapter-id>/translation/cn/, saving responses

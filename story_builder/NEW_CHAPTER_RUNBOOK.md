@@ -55,24 +55,12 @@ node story_builder/story-library.mjs prepare --interlude <quest-id>
 The chapter ID is `interlude-<quest-id>`, for example `interlude-91100102`.
 Use one DB per interlude.
 
-### Valentine chocolate scenes
-
-Valentine chocolate scenes are per-event shop scripts, not main-story quests:
-
-```powershell
-node story_builder/story-library.mjs lookup --valentine "<JP Valentine event>"
-node story_builder/story-library.mjs prepare --valentine <event-id>
-```
-
-The chapter ID is `valentine-<event-id>`, for example `valentine-80603`.
-Use one DB per event year; do not put the event main story in it.
-
 ### Chocolate servant chapters
 
 Chocolate is servant-oriented, not year-oriented:
 
 ```powershell
-node story_builder/chocolate-library.mjs discover --event <valentine-event-id>
+node story_builder/chocolate-library.mjs discover --event <event-id>
 node story_builder/chocolate-library.mjs audit
 ```
 
@@ -94,9 +82,8 @@ story_builder/work/atlas-<chapter-id>.json
 ```
 
 For an event, `<chapter-id>` is `event-<event-id>`; for Main Story it is
-`main-<war-id>`; for an interlude it is `interlude-<quest-id>`; for Valentine
-chocolate scenes it is `valentine-<event-id>`; for a servant-oriented chocolate
-chapter it is `chocolate-<servantId>`.
+`main-<war-id>`; for an interlude it is `interlude-<quest-id>`; for a
+servant-oriented chocolate chapter it is `chocolate-<servantId>`.
 
 Check the status:
 
@@ -257,9 +244,8 @@ node story_builder/story-translation.mjs status <chapter-id>
 ## 7. Build and package the one DB
 
 The chapter ID is `event-<event-id>` for an event, `main-<war-id>` for Main
-Story, `interlude-<quest-id>` for an interlude, `valentine-<event-id>` for
-Valentine chocolate scenes, or `chocolate-<servantId>` for one servant's
-chocolate chapter, matching the work folder.
+Story, `interlude-<quest-id>` for an interlude, or `chocolate-<servantId>` for
+one servant's chocolate chapter, matching the work folder.
 
 ```powershell
 node story_builder/build-story-db.mjs <chapter-id>
