@@ -1,6 +1,24 @@
 import { DIALOGUE_MARKERS } from './lib/dialogue-size.mjs';
 
 const choice = /^？([1-6])(?:,[^：]*)?：(.*)$/;
+// Atlas appends choice-only controls to the option text, for example
+// `？1：マシュとの仲について；hide_sel1` or `？1：...；flag_1000`. They are
+// stage commands, not visible text. Match only a trailing snake_case command so
+// a genuine full-width semicolon in the prose stays.
+const choiceCommand = /；[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
+
+export function hasChoiceCommand(text) {
+  return choiceCommand.test(text.trimEnd());
+}
+
+export function stripChoiceCommands(text) {
+  if (!choiceCommand.test(text.trimEnd())) return text;
+  let value = text.trimEnd();
+  while (choiceCommand.test(value)) {
+    value = value.replace(choiceCommand, '').trimEnd();
+  }
+  return value;
+}
 const boundary = /^\[(?:k|messageOff|end)\]$/;
 const standaloneCommand = /^(?:\[[a-z][a-z0-9]*(?: [^\[\]\r\n]*)?\])+$/i;
 const visibleTag = /\[(?:#[^\[\]]+|%[0-9]+|&[^\[\]]+|r|sr)\]/;
@@ -199,7 +217,7 @@ export function parseJapaneseScriptDetailed(scriptId, source) {
       if (slot === 1) selections.push({ group: lineNumber, slot: 0 });
       const selection = selections.at(-1);
       if (!selection || slot !== selection.slot + 1) fail('unexpected choice slot');
-      const dialog = displayText(option[2], fail);
+      const dialog = displayText(stripChoiceCommands(option[2]), fail);
       selection.slot = slot;
       // Image-only choices have no text to translate or OCR. Keep the branch
       // state, but do not create an empty TSV row.

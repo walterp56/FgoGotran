@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { parseTsv, readCatalog } from './lib/story-catalog.mjs';
 import { dialogueSizeOf, stripDialogueMarker } from './lib/dialogue-size.mjs';
+import { hasChoiceCommand } from './japanese-script.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '..');
@@ -180,6 +181,9 @@ function validate(rows, inventoryEntries, catalogRow, problems) {
     ids.add(inventory.entry_id);
     const jpName = (row[JP_NAME] ?? '').trim();
     if (type === 'choice' && jpName) problems.push('row ' + (index + 1) + ': choice with a name');
+    if (type === 'choice' && hasChoiceCommand(row[JP_DIALOG] ?? '')) {
+      problems.push('row ' + (index + 1) + ': jp choice still contains a script command');
+    }
     if (genderCount(row[JP_DIALOG]) > MAX_GENDER_CONTROLS) {
       problems.push('row ' + (index + 1) + ': more than ' + MAX_GENDER_CONTROLS + ' gender controls');
     }
@@ -187,6 +191,9 @@ function validate(rows, inventoryEntries, catalogRow, problems) {
       const name = (row[config.name] ?? '').trim();
       const dialog = (row[config.dialog] ?? '').trim();
       if (!dialog) problems.push('row ' + (index + 1) + ': ' + locale + ' dialog is empty');
+      if (type === 'choice' && hasChoiceCommand(dialog)) {
+        problems.push('row ' + (index + 1) + ': ' + locale + ' choice still contains a script command');
+      }
       if (!!jpName !== !!name) {
         problems.push('row ' + (index + 1) + ': ' + locale + ' name presence differs from JP');
       }

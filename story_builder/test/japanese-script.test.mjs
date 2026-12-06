@@ -148,3 +148,51 @@ test('ignores trailing text after end', () => {
   ]));
   assert.deepEqual(entries.map((row) => [row.name, row.dialog]), [['A', 'before']]);
 });
+
+test('strips Atlas choice commands from visible text', () => {
+  const entries = parseJapaneseScript('s', script([
+    '？1：マシュとの仲について；hide_sel1',
+    '？2：ライブラリで映画鑑賞を；flag_1000',
+    '？！',
+  ]));
+  assert.deepEqual(entries.map((row) => [row.type, row.dialog]), [
+    ['choice', 'マシュとの仲について'],
+    ['choice', 'ライブラリで映画鑑賞を'],
+  ]);
+});
+
+test('strips stacked choice commands and handles a cost field', () => {
+  const entries = parseJapaneseScript('s', script([
+    '？1,1001：one；flag_1；hide_sel1',
+    '？！',
+  ]));
+  assert.deepEqual(entries.map((row) => row.dialog), ['one']);
+});
+
+test('keeps a full-width semicolon followed by prose or a non-command tail', () => {
+  const entries = parseJapaneseScript('s', script([
+    '？1：one；また今度',
+    '？2：two；NO',
+    '？！',
+  ]));
+  assert.deepEqual(entries.map((row) => row.dialog), ['one；また今度', 'two；NO']);
+});
+
+test('strips a choice command after a ruby tag', () => {
+  const entries = parseJapaneseScript('s', script([
+    '？1：[#跨:また]がってそのへんを走り回ってみる；flag_2',
+    '？！',
+  ]));
+  assert.deepEqual(entries.map((row) => row.dialog), ['跨〈また〉がってそのへんを走り回ってみる']);
+});
+
+test('does not strip command-like text from dialogue rows', () => {
+  const entries = parseJapaneseScript('s', script([
+    '＠A',
+    'hello；flag_1000',
+    '[k]',
+  ]));
+  assert.deepEqual(entries.map((row) => [row.type, row.dialog]), [
+    ['dialogue', 'hello；flag_1000'],
+  ]);
+});
