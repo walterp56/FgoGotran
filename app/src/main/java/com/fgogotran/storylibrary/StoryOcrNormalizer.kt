@@ -38,7 +38,7 @@ object StoryOcrNormalizer {
     private const val MAX_GENDER_CONTROLS = 4
     private const val MAX_GENDER_VARIANTS = 16
 
-    private val genderControl = Regex("\\[&([^:\\]]+):([^\\]]+)\\]")
+    private val genderControl = Regex("\\[&([^:\\]]*):([^\\]]*)\\]")
     private val masterName = Regex("\\[%(\\d+)\\]")
     private val masterNameToken = Regex("%\\d+")
     private val ruby = Regex("〈[^〉]*〉")
@@ -61,7 +61,9 @@ object StoryOcrNormalizer {
         Regex("[\\u2015\\u2014\\u2500\\u2501\\u2212\\uFF0D\\u002D\\u2010\\u2011\\u2012\\u2013]")
 
     fun normalize(text: String): String = DialogueSize.strip(text)
-        .replace(genderControl, "$1")
+        .replace(genderControl) { match ->
+            match.groupValues[1].ifEmpty { match.groupValues[2] }
+        }
         .replace(masterName, "%$1")
         .replace(ruby, "")
         .let { Normalizer.normalize(it, Normalizer.Form.NFKC) }
@@ -118,15 +120,17 @@ object StoryOcrNormalizer {
         if (controls >= MAX_GENDER_CONTROLS || out.size >= MAX_GENDER_VARIANTS) return
         val prefix = text.substring(0, match.range.first)
         val suffix = text.substring(match.range.last + 1)
+        val male = match.groupValues[1]
+        val female = match.groupValues[2]
         expandGender(
-            prefix + match.groupValues[1] + suffix,
+            prefix + male + suffix,
             combineGender(gender, GENDER_MALE),
             controls + 1,
             out
         )
         if (out.size >= MAX_GENDER_VARIANTS) return
         expandGender(
-            prefix + match.groupValues[2] + suffix,
+            prefix + female + suffix,
             combineGender(gender, GENDER_FEMALE),
             controls + 1,
             out

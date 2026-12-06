@@ -57,7 +57,7 @@ const LOCALES = {
 const SCHEMA_VERSION = 1;
 const BUILDER = 'story_builder/build-story-db.mjs v1';
 const NORMALIZATION = 'fgogotran-ocr-v2';
-const GENDER_CONTROL = /\[&([^:\]]+):([^\]]+)\]/;
+const GENDER_CONTROL = /\[&([^:\]]*):([^\]]*)\]/;
 const GENDER_MALE = 'male';
 const GENDER_FEMALE = 'female';
 const GENDER_MIXED = 'mixed';
@@ -74,7 +74,7 @@ const sha1 = (value) => createHash('sha1').update(value).digest('hex');
 // male side, the player name keeps a token, ruby readings are dropped, then NFKC, whitespace,
 // and punctuation are removed. `\u00B7` / `\u2022` are the middle-dot forms OCR reports for `・`
 // on large spaced-out titles, so they are punctuation on both sides of the lookup.
-const genderControl = /\[&([^:\]]+):([^\]]+)\]/g;
+const genderControl = /\[&([^:\]]*):([^\]]*)\]/g;
 const masterName = /\[%(\d+)\]/g;
 const ruby = /〈[^〉]*〉/g;
 const spaces = /[\s\u3000]+/g;
@@ -83,7 +83,7 @@ function normalizeJp(text) {
   // The leading size marker is presentation, not text: it must not reach the
   // lookup key, or every marked row would stop matching its OCR reading.
   return stripDialogueMarker(text)
-    .replace(genderControl, '$1')
+    .replace(genderControl, (_, male, female) => male || female)
     .replace(masterName, '%$1')
     .replace(ruby, '')
     .normalize('NFKC')

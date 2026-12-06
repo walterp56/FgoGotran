@@ -68,6 +68,31 @@ class StoryOcrNormalizerTest {
     }
 
     @Test
+    fun `empty masculine side keeps both rendered sides`() {
+        val jp = "この時期だけです[&:よ]。"
+        assertEquals("この時期だけですよ", StoryOcrNormalizer.normalize(jp))
+        val variants = StoryOcrNormalizer.genderVariants(jp)
+        assertEquals(2, variants.size)
+        assertEquals("この時期だけです", variants.first { it.gender == StoryOcrNormalizer.GENDER_MALE }.norm)
+        assertEquals("この時期だけですよ", variants.first { it.gender == StoryOcrNormalizer.GENDER_FEMALE }.norm)
+    }
+
+    @Test
+    fun `empty feminine side keeps both rendered sides`() {
+        val jp = "A[&よ:]B"
+        assertEquals("AよB", StoryOcrNormalizer.normalize(jp))
+        val variants = StoryOcrNormalizer.genderVariants(jp)
+        assertEquals(2, variants.size)
+        assertEquals("AよB", variants.first { it.gender == StoryOcrNormalizer.GENDER_MALE }.norm)
+        assertEquals("AB", variants.first { it.gender == StoryOcrNormalizer.GENDER_FEMALE }.norm)
+    }
+
+    @Test
+    fun `fully empty gender control disappears`() {
+        assertEquals("AB", StoryOcrNormalizer.normalize("A[&:]B"))
+    }
+
+    @Test
     fun `player name keeps a token`() {
         val jp = "特に[%1]、\n貴方は常にサーヴァントを連れること。"
         assertEquals("特に%1貴方は常にサーヴァントを連れること", StoryOcrNormalizer.normalize(jp))

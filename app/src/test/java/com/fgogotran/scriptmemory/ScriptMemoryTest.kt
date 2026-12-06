@@ -38,4 +38,18 @@ class ScriptMemoryTest {
         assertEquals("a9993e364706816aba3e25717850c26c9cd0d89d", ScriptMemory.sha1("abc"))
         assertFalse(ScriptMemory.sha1("abc").contains("-"))
     }
+
+    @Test
+    fun `empty masculine side renders the feminine side`() {
+        val raw = "この時期だけです[&:よ]。"
+        assertEquals("この時期だけですよ。", ScriptMemory.renderOfficial(raw, "", "female"))
+        assertEquals("この時期だけです。", ScriptMemory.renderOfficial(raw, "", "male"))
+    }
+
+    @Test
+    fun `empty feminine side renders the masculine side`() {
+        val raw = "A[&よ:]B"
+        assertEquals("AよB", ScriptMemory.renderOfficial(raw, "", "male"))
+        assertEquals("AB", ScriptMemory.renderOfficial(raw, "", "female"))
+    }
 }

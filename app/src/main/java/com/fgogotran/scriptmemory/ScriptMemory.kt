@@ -215,7 +215,7 @@ class ScriptMemory @Inject constructor(
         /** Convert script markup in the official text to the overlay's display form. */
         internal fun renderOfficial(raw: String, playerName: String, gender: String): String {
             var value = raw.replace(Regex("\\[#([^:\\]]+):([^\\]]+)\\]"), "$1〈$2〉")
-            value = value.replace(Regex("\\[&([^:\\]]+):([^\\]]+)\\]")) { match ->
+            value = value.replace(Regex("\\[&([^:\\]]*):([^\\]]*)\\]")) { match ->
                 if (gender == "female") match.groupValues[2] else match.groupValues[1]
             }
             val name = playerName.ifBlank { DEFAULT_MASTER_NAME }
