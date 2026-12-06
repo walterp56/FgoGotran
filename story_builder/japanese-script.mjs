@@ -150,12 +150,26 @@ export function parseJapaneseScriptDetailed(scriptId, source) {
   let lineNumber = 0;
   let box = null;
   let continuationName = null;
-  let ended = false;
+  let afterEnd = false;
   const fail = (problem) => {
     throw new Error(scriptId + ':' + lineNumber + ': ' + problem);
   };
 
   const branchPath = () => selections.map(({ group, slot }) => group + '.' + slot).join('/');
+
+  // `[end]` closes the branch that is playing, not necessarily the file: Atlas
+  // concatenates every branch of a choice into one script, and a later branch
+  // starts with a choice, a label/branch marker, or a scene. Keep parsing at
+  // those markers and ignore only the cleanup or trailing junk in between.
+  const startsBranch = (line) =>
+    line.startsWith('＄') ||
+    line.startsWith('＠') ||
+    line === '？！' ||
+    line === narrationStart ||
+    /^\[line [0-9]+\]/i.test(line) ||
+    /^\[(?:label|branch|masterBranch|scene)\b/.test(line) ||
+    line.startsWith('[branchQuest') ||
+    choice.test(line);
 
   function closeBox() {
     if (box?.parts.length) {
@@ -173,14 +187,17 @@ export function parseJapaneseScriptDetailed(scriptId, source) {
   for (const line of lines) {
     lineNumber++;
     if (!line.trim() || line.startsWith('//')) continue;
-    if (ended && !line.startsWith('＄')) continue;
+    if (afterEnd) {
+      if (!startsBranch(line)) continue;
+      afterEnd = false;
+    }
     if (line.startsWith('＄') || boundary.test(line)) {
       const isPageBreak = line === '[k]';
       const isMessageOff = line === '[messageOff]';
       const previousName = box?.name ?? continuationName ?? '';
       closeBox();
       continuationName = isPageBreak ? previousName : isMessageOff ? '' : null;
-      if (line === '[end]') ended = true;
+      if (line === '[end]') afterEnd = true;
       continue;
     }
     if (line === narrationStart) {

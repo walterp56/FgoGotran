@@ -196,3 +196,80 @@ test('does not strip command-like text from dialogue rows', () => {
     ['dialogue', 'hello；flag_1000'],
   ]);
 });
+
+test('keeps a choice group open across branch end markers', () => {
+  const entries = parseJapaneseScript('s', script([
+    '？1：one',
+    '＠A',
+    'first',
+    '[k]',
+    '[end]',
+    '？2：two',
+    '＠A',
+    'second',
+    '[k]',
+    '[end]',
+    '？！',
+  ]));
+  assert.deepEqual(entries.map((row) => [row.type, row.dialog]), [
+    ['choice', 'one'],
+    ['dialogue', 'first'],
+    ['choice', 'two'],
+    ['dialogue', 'second'],
+  ]);
+});
+
+test('resumes after end at a branch label and keeps the second branch', () => {
+  const entries = parseJapaneseScript('s', script([
+    '？1：one',
+    '＠A',
+    'first',
+    '[k]',
+    '[end]',
+    '[label select01_02]',
+    '＠B',
+    'second',
+    '[k]',
+    '[end]',
+    '？！',
+  ]));
+  assert.deepEqual(entries.map((row) => [row.type, row.name, row.dialog]), [
+    ['choice', '', 'one'],
+    ['dialogue', 'A', 'first'],
+    ['dialogue', 'B', 'second'],
+  ]);
+});
+
+test('resumes after end at a branch marker before dialogue', () => {
+  const entries = parseJapaneseScript('s', script([
+    '？1：one',
+    '[end]',
+    '[branch select01_end]',
+    '[label select01_02]',
+    '＠B',
+    'second',
+    '[k]',
+    '[end]',
+    '？！',
+  ]));
+  assert.deepEqual(entries.map((row) => [row.type, row.name, row.dialog]), [
+    ['choice', '', 'one'],
+    ['dialogue', 'B', 'second'],
+  ]);
+});
+
+test('skips cleanup commands between end and the next branch', () => {
+  const entries = parseJapaneseScript('s', script([
+    '？1：one',
+    '[end]',
+    '[messageOff]',
+    '[fadeout black 0.5]',
+    '[wait fade]',
+    '？2：two',
+    '？！',
+  ]));
+  assert.deepEqual(entries.map((row) => [row.type, row.dialog]), [
+    ['choice', 'one'],
+    ['choice', 'two'],
+  ]);
+});
