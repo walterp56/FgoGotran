@@ -45,7 +45,6 @@ DEFAULT_CHARACTER_PROFILES = ROOT / "character_voice_profiles.tsv"
 DEFAULT_RESULTS_DIR = ROOT / "voice_tuning" / "results"
 DEFAULT_CN_CANDIDATE_TEXT = "前辈，我们走吧。|我会努力成为您的力量。|请放心交给我。"
 DEFAULT_EXCLUDED_VOICE_PATTERNS = ("MAI-Voice",)
-DEFAULT_WINDOWS_FFMPEG = Path(r"C:\mywork\GPT-SoVITS-v2pro-20250604-nvidia50\runtime\ffmpeg.exe")
 DEFAULT_REFERENCE_SCAN_COUNT = 60
 
 CHARACTER_PROFILE_HEADER = (
@@ -325,7 +324,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR)
     parser.add_argument("--azure-key", default="")
     parser.add_argument("--azure-region", default="")
-    parser.add_argument("--ffmpeg", default=default_ffmpeg_arg())
+    parser.add_argument(
+        "--ffmpeg",
+        default=os.environ.get("FGO_FFMPEG") or "ffmpeg",
+        help="ffmpeg executable; defaults to $FGO_FFMPEG or ffmpeg on PATH",
+    )
     parser.add_argument("--sample-count", type=int, default=20)
     parser.add_argument(
         "--reference-scan-count",
@@ -389,12 +392,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--fine-rate-step", type=float, default=0.01, help="Rate multiplier step for fine search.")
     parser.add_argument("--fine-max-candidates", type=int, default=40, help="Maximum pitch/rate combinations in fine search.")
     return parser.parse_args()
-
-
-def default_ffmpeg_arg() -> str:
-    if DEFAULT_WINDOWS_FFMPEG.exists():
-        return str(DEFAULT_WINDOWS_FFMPEG)
-    return "ffmpeg"
 
 
 def read_gpt_sovits_list(path: Path, audio_root: Path | None) -> list[ListRow]:

@@ -67,6 +67,10 @@ term_builder/voice_tuning/
 AGENTS.md
 PLAY_PROTECT_READINESS.md
 
+# Local voice tuning review artifacts
+term_builder/voice_tune/progress.md
+term_builder/voice_tune/needs_review.tsv
+
 # Local artifacts and research assets
 doc/
 /docs/*
