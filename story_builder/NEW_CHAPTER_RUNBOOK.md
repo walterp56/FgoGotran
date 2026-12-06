@@ -67,6 +67,21 @@ node story_builder/story-library.mjs prepare --valentine <event-id>
 The chapter ID is `valentine-<event-id>`, for example `valentine-80603`.
 Use one DB per event year; do not put the event main story in it.
 
+### Chocolate servant chapters
+
+Chocolate is servant-oriented, not year-oriented:
+
+```powershell
+node story_builder/chocolate-library.mjs discover --event <valentine-event-id>
+node story_builder/chocolate-library.mjs audit
+```
+
+Resolve the shop CE through `valentineEquipOwner`; the chapter ID is
+`chocolate-<servantId>`. The metadata workflow is in
+[chocolate-workflow.md](chocolate-workflow.md). Per-servant TSV/DB automation is
+not yet a generic `story-library.mjs` command; use the approved pilot flow for
+now.
+
 This writes under:
 
 ```text
@@ -80,7 +95,8 @@ story_builder/work/atlas-<chapter-id>.json
 
 For an event, `<chapter-id>` is `event-<event-id>`; for Main Story it is
 `main-<war-id>`; for an interlude it is `interlude-<quest-id>`; for Valentine
-chocolate scenes it is `valentine-<event-id>`.
+chocolate scenes it is `valentine-<event-id>`; for a servant-oriented chocolate
+chapter it is `chocolate-<servantId>`.
 
 Check the status:
 
@@ -181,6 +197,8 @@ Rules:
 - Preserve [%N], [&male:female], ruby, emphasis, [line N] bars, and line shape.
 - Follow the locale punctuation/quote inventory.
 - Use the chapter sheet for names, terms, address, and wordplay.
+- If the batch glossary has a `first_person` or `second_person` entry, use that
+  target exactly; do not infer a different mapping.
 - Do not read another chapter, old responses, or private evaluation references.
 - Return JSON only: no markdown, notes, or commentary.
 ```
@@ -239,8 +257,9 @@ node story_builder/story-translation.mjs status <chapter-id>
 ## 7. Build and package the one DB
 
 The chapter ID is `event-<event-id>` for an event, `main-<war-id>` for Main
-Story, `interlude-<quest-id>` for an interlude, or `valentine-<event-id>` for
-Valentine chocolate scenes, matching the work folder.
+Story, `interlude-<quest-id>` for an interlude, `valentine-<event-id>` for
+Valentine chocolate scenes, or `chocolate-<servantId>` for one servant's
+chocolate chapter, matching the work folder.
 
 ```powershell
 node story_builder/build-story-db.mjs <chapter-id>

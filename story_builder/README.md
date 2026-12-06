@@ -8,17 +8,18 @@ read-only SQLite pack, packaged, and served from the CDN. The app downloads and
 applies a pack, then Story Mode matches OCR against the active pack and renders the
 selected language in the overlay.
 
-The current catalog carries **Main Story**, **Events**, and **Interludes**.
-**Valentine** is supported by the same lookup, preparation, translation, build,
-and package path, but does not yet have a public catalog row. The pipeline is
-chapter-agnostic:
+The current catalog carries **Main Story**, **Events**, **Interludes**, and
+**Chocolate**. Chocolate uses servant-oriented `chocolate-<servantId>` chapters;
+the legacy year-oriented `valentine-<eventId>` path remains supported. The
+pipeline is chapter-agnostic:
 
 | Chapter type | Story Library ID | Atlas source |
 | --- | --- | --- |
 | Main Story | `main-<warId>` | `main` quests of one war |
 | Event | `event-<eventId>` | quests of one event war |
 | Interlude | `interlude-<questId>` | one `friendship` quest |
-| Valentine | `valentine-<eventId>` | `event.shop[*]` scripts for one year |
+| Chocolate | `chocolate-<servantId>` | shop CE → `valentineEquipOwner` |
+| Valentine (legacy) | `valentine-<eventId>` | `event.shop[*]` scripts for one year |
 
 Every command below takes a source/chapter ID and runs the same prepare → translate
 → apply → build → package flow. `event-80639` is a reference chapter used for
@@ -143,10 +144,11 @@ node story_builder/story-library.mjs prepare --valentine 80603
 This creates one DB per event year, e.g. `valentine-80603`. It contains the
 scripted `event.shop[*]` scenes for that year, not the event main-story quests.
 
-The servant-oriented chocolate catalog uses `chocolate-<servantId>` chapters and
-resolves each chocolate CE through `valentineEquipOwner`. The metadata workflow
-is in [chocolate-workflow.md](chocolate-workflow.md); real TSV/DB creation is a
-later, separately approved step.
+The servant-oriented catalog uses `chocolate-<servantId>` chapters. Each
+chocolate CE is resolved through `valentineEquipOwner`, and the canonical latest
+script for that servant is used. The metadata workflow is in
+[chocolate-workflow.md](chocolate-workflow.md); per-servant prepare/build
+automation is still pending, while `chocolate-705100` is a built pilot.
 
 **Phase 2 — approve and build the TSV.** After approval:
 
@@ -158,6 +160,7 @@ node story_builder/story-library.mjs prepare --war 501
 node story_builder/story-library.mjs prepare --interlude 91100102
 # or, for one year's Valentine chocolate scenes:
 node story_builder/story-library.mjs prepare --valentine 80603
+# chocolate servant chapters use chocolate-<svtId>; see chocolate-workflow.md
 ```
 
 `prepare` saves the Atlas event/war inventory in
@@ -169,7 +172,8 @@ the metadata into `work/sources/<chapter-id>/`, and publishes
 incomplete output. The work folder is Git-ignored, and the command's JSON is the
 handoff record. These paths use `80639` only as the reference event; substitute
 the approved `<event-id>`, `main-<war-id>`,
-`interlude-<quest-id>`, or `valentine-<event-id>`.
+`interlude-<quest-id>`, or `valentine-<event-id>`. Chocolate chapters use
+`chocolate-<servantId>` and follow the same work-folder shape.
 
 Maintenance commands: `stage` stops after the source handoff, `inventory`
 writes metadata only, and `build <chapter-id> <local-source-dir>` re-converts
@@ -202,7 +206,9 @@ rows, one locale per agent: [Simplified Chinese](translation-agent-cn.md),
 [English](translation-agent-en.md). All three share
 [the translation workflow](translation-agent.md), which distills the app's
 translation prompts (`PromptBuilder.kt`, `TranslationGlossaryBuilder.kt`) and the
-`term_builder` glossary. When one locale is split across parallel workers, each
+`term_builder` glossary. First- and second-person mappings are request-local
+batch glossary entries from `term_builder/first_second_person.tsv`; they are not
+copied into a duplicate prompt section. When one locale is split across parallel workers, each
 worker also reads [the worker brief](translation-worker-brief.md) and the
 orchestrator keeps the speaker-name and term tables that bind them.
 
@@ -214,6 +220,8 @@ node story_builder/story-translation.mjs export main-501 cn
 node story_builder/story-translation.mjs export interlude-91100102 cn
 # one Valentine year uses its event-shop chapter id:
 node story_builder/story-translation.mjs export valentine-80603 cn
+# one chocolate servant uses chocolate-<svtId>:
+node story_builder/story-translation.mjs export chocolate-705100 cn
 # translate the batches under work/<chapter-id>/translation/cn/, saving responses
 node story_builder/story-translation.mjs check 80639 cn   # read-only validation
 node story_builder/story-translation.mjs apply 80639 cn story_builder/work/event-80639/translation/cn/responses
@@ -349,7 +357,7 @@ translation work itself.
 | --- | --- |
 | `chapter_id` | Story Library ID, e.g. `event-80639` (also the chapter folder name) |
 | `jp_title` `cn_title` `tw_title` `en_title` | Menu titles per locale (single line, no tabs) |
-| `category` | `Main Story`, `Events`, `Interludes`, or `Valentine` |
+| `category` | `Main Story`, `Events`, `Interludes`, or `Valentine`; Chocolate chapters use the Valentine category internally, while the English app label is Chocolate |
 | `latest` | `✓` when the chapter belongs to the newest set (several rows may be ✓); blank otherwise |
 | `status` | `finished` or `progressing` |
 | `order` | Menu sort key, newest first (use the event start date) |
@@ -469,7 +477,7 @@ carries its own cache policy (`ocr-glossary-v2`).
 ## Android flow
 
 1. **Select.** Story Library shows **Main Story**, **Events**, **Interludes**, and
-   **Valentine**.
+   **Chocolate**. The catalog value remains `Valentine` for compatibility.
    **Newest** filters the same catalog. Each view uses the same `chapter_id`.
    For a chapter, that ID points to a versioned file such as
    `story/main-501/releases/2026.12.01.1/story.db`.

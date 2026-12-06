@@ -6,7 +6,7 @@ result in chat, and stops at each approval gate.
 ## One-line flow
 
 ```text
-event, main-story, interlude, or Valentine name
+event, main-story, interlude, Valentine, or chocolate servant name
   → assistant finds/prepares TSV
   → approve tsv
   → assistant translates
@@ -30,6 +30,8 @@ main story: <chapter name>
 interlude: <interlude name>
 # or
 valentine: <Valentine event name>
+# or
+chocolate: <servant name + class/form>
 ```
 
 Assistant:
@@ -39,8 +41,12 @@ Assistant:
    For an interlude, runs `story-library.mjs lookup --interlude "<name>"`.
    For Valentine chocolate scenes, runs
    `story-library.mjs lookup --valentine "<name>"`.
-2. Reports the exact event ID, `main-<war-id>`, `interlude-<quest-id>`, or
-   `valentine-<event-id>`, title, script count, and any ambiguity.
+   For a chocolate servant, runs the metadata workflow in
+   [chocolate-workflow.md](chocolate-workflow.md); there is no
+   `story-library.mjs lookup --chocolate` command yet.
+2. Reports the exact event ID, `main-<war-id>`, `interlude-<quest-id>`,
+   `valentine-<event-id>`, or `chocolate-<servantId>`, title, script count,
+   and any ambiguity.
 3. If the match is clear, asks:
 
 ```text
@@ -57,8 +63,10 @@ On `approve tsv`, assistant:
   `story-library.mjs prepare --interlude <quest-id>` for an interlude, or
   `story-library.mjs prepare --valentine <event-id>` for Valentine chocolate
   scenes
+- for `chocolate-<servantId>`, uses the metadata workflow and does not claim a
+  generic prepare command until per-servant automation exists
 - keeps the chapter ID as `event-<event-id>`, `main-<war-id>`,
-  `interlude-<quest-id>`, or `valentine-<event-id>`
+  `interlude-<quest-id>`, `valentine-<event-id>`, or `chocolate-<servantId>`
 - validates the TSV, source inventory, and script count
 - reports entries, scripts, coverage placeholders, and any source anomaly
 - stops and asks:
@@ -220,7 +228,7 @@ You are the Story Library translation coordinator.
 Follow `story_builder/CHAT_OPERATOR_HANDBOOK.md` and
 `story_builder/NEW_CHAPTER_RUNBOOK.md`.
 
-I will give you an event, main-story, interlude, or Valentine name. You run all commands and report in chat.
+I will give you an event, main-story, interlude, Valentine, or chocolate servant name. You run all commands and report in chat.
 Stop at these gates and do not continue until I answer with the exact word:
 - `approve tsv`
 - `approve translation`

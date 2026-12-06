@@ -9,6 +9,7 @@ Edit these files when adding or correcting translations:
 ```text
 term_builder/character_names.tsv
 term_builder/term.tsv
+term_builder/first_second_person.tsv
 term_builder/character_context_prompts.tsv
 term_builder/traditional_glossary_overrides.tsv
 ```
@@ -156,6 +157,34 @@ organization
 ```
 
 `build_db.py` can also add component records for separator-based terms when the Japanese and Chinese text split into the same number of parts. Curated TSV rows still win over generated component rows.
+
+## `first_second_person.tsv`
+
+Request-local first- and second-person mappings for the Story Library dialogue
+agent. This is not a CDN translation asset and is not loaded into the app's
+glossary database. `story_builder/story-translation.mjs` reads it during
+`export`; only mappings whose source form appears in a row are added to that
+batch's `glossary`. The agent never receives the whole table.
+
+Columns:
+
+```tsv
+policy_id	kind	source_forms	cn_target	tw_target	en_mode	detection	note
+first_person.ateshi	first_person	アテシ	本姑娘	本姑娘	policy	substring	stylized first person
+```
+
+- `kind`: `first_person` or `second_person`.
+- `source_forms`: pipe-separated Japanese forms.
+- `en_mode`: `policy` means English keeps person/register instead of copying the
+  Chinese target; `literal` is reserved for a fixed English form.
+- `detection`: `substring`, `standalone_first_person`, or
+  `standalone_second_person`.
+- Empty targets, duplicate source forms, and bare `?` placeholders are invalid.
+
+The Android app still carries the equivalent mapping in
+`SpecialFirstPersonPronouns.kt` and `SpecialSecondPersonPronouns.kt`. Story
+Library currently uses this TSV directly; the app and Story Library are not yet
+generated from one shared file.
 
 ## `character_context_prompts.tsv`
 

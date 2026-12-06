@@ -30,8 +30,11 @@ node story_builder/story-translation.mjs check <event> <locale> <response file>
 ```
 
 - `chapter_id` is the stable identity (`event-<event-id>`, `main-<war-id>`,
-  `interlude-<quest-id>`, or `valentine-<event-id>`); `event_id` is `null`
-  outside events.
+  `interlude-<quest-id>`, `valentine-<event-id>`, or
+  `chocolate-<servantId>`); `event_id` is `null` outside Events (including
+  Chocolate).
+- `glossary`: request-local terms/names. A `first_person` or `second_person`
+  entry is binding; use its target exactly rather than inferring another form.
 - `character_context`: speaker-specific profiles injected automatically for
   speakers in this batch. Use the matching `speaker` only; never apply one
   character's voice or verbal tic to another. Follow `conditional_*` only when

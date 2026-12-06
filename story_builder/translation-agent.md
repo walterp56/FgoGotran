@@ -128,18 +128,15 @@ Run this together with the term audit, before writing any target text.
   Japanese marker, or the scene foregrounds it. Keep one choice per
   speaker/addressee until the relationship changes, and never stack suffixes.
   Official names and terms still win.
-- **Marked forms use their fixed mapping.** When the app prompt supplies a
-  request-local target for a stylized form, use it. The CN/TW targets are
-  defined in
-  [SpecialFirstPersonPronouns.kt](../app/src/main/java/com/fgogotran/translation/SpecialFirstPersonPronouns.kt)
-  and
-  [SpecialSecondPersonPronouns.kt](../app/src/main/java/com/fgogotran/translation/SpecialSecondPersonPronouns.kt).
-  EN has no literal mapping: keep the same person and register in English
-  rather than copying a Chinese target. Do not invent a new equivalent.
-- The batch glossary is the request-local source: when it contains a
-  `first_person` or `second_person` entry, use that target exactly and do not
-  override it. When it does not, apply the normal person/register rules; do not
-  infer a mapping from a name or from another chapter.
+- **Marked forms use their fixed mapping.** The batch glossary is the
+  request-local source: when it contains a `first_person` or `second_person`
+  entry, use that target exactly; do not override it or infer a mapping from a
+  name or another chapter. When no mapping is present, apply the normal
+  person/register rules. The Story Library data lives in
+  `term_builder/first_second_person.tsv`; the Android app has its own equivalent
+  prompt mapping. EN has no literal mapping: keep the same person and register
+  in English rather than copying a Chinese target. Do not invent a new
+  equivalent.
 
 ### Punctuation and layout
 
@@ -304,8 +301,9 @@ smaller than the old one-object-per-row shape, so reading a batch is cheap:
 ```
 
 - `chapter_id` is the stable Story Library identity (`event-<event-id>`,
-  `main-<war-id>`, `interlude-<quest-id>`, or `valentine-<event-id>`). On a Main
-  Story, interlude, or Valentine chapter `event_id` is `null`; do not invent one.
+  `main-<war-id>`, `interlude-<quest-id>`, `valentine-<event-id>`, or
+  `chocolate-<servantId>`). On a Main Story, interlude, Valentine, or Chocolate
+  chapter `event_id` is `null`; do not invent one.
 - `character_context` appears only when a speaker in this batch has a profile in
   `term_builder/character_context_prompts.tsv`. Each entry has
   `speaker`, `aliases`, `base_general`, `base_english`, `source_pattern`,

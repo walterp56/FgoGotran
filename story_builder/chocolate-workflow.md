@@ -64,11 +64,15 @@ Before building real chapters, compare visible dialogue across variants:
 Do not copy an old translation onto a changed canonical script without checking
 the diff.
 
-### 4. Deferred build
+### 4. Build status
 
-Actual chapter TSV/inventory/DB creation is intentionally not part of this
-metadata step. It waits for explicit approval and for the content-review pass.
-The planned output is one small DB per servant:
+Metadata discovery/audit is implemented. One pilot chapter,
+`chocolate-705100` (Berserker リリス, CE `9809630`, script `9403358310`), has been
+built through the normal translation/build/package pipeline with 86 rows and
+CN/TW/EN coverage 1.0.
+
+Per-servant prepare/build automation is still pending. The target output remains
+one small DB per servant:
 
 ```text
 work/chocolate-<servantId>/chocolate-<servantId>.tsv
@@ -78,10 +82,12 @@ work/chocolate-<servantId>/chocolate-<servantId>.db
 ## App side
 
 `StoryCatalogRules.categoryForId` maps `chocolate-` to `VALENTINE`, so older
-catalog rows without an explicit category still render in the Valentine tab.
+catalog rows without an explicit category still render in the app's Chocolate
+tab (the catalog value remains `Valentine` for compatibility).
 
 Search already checks the chapter id and all four catalog titles. A chocolate
-chapter title must therefore contain the localized servant name, for example:
+chapter title must therefore contain the localized servant name, and should
+include class/form when names collide, for example:
 
 ```text
 JP: 宮本武蔵 — チョコレート
