@@ -61,7 +61,10 @@ class BattleSubtitleOverlay(private val context: Context) {
         lastTargetLocale = normalizedLocale
         lastWidth = screenWidth
         lastHeight = screenHeight
-        val displayText = BattleSubtitleStyle.displayText(text)
+        val displayText = BattleSubtitleStyle.displayText(
+            text,
+            english = normalizedLocale == SettingsRepository.TARGET_LANGUAGE_ENGLISH
+        )
         label.text = displayText
         label.typeface = FgoTypefaceProvider.storyTypeface(context, normalizedLocale)
         label.paint.isFakeBoldText = false

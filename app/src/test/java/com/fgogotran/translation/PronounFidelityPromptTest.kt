@@ -135,7 +135,7 @@ class PronounFidelityPromptTest {
     }
 
     @Test
-    fun `general versions include compact foreign policy while battle versions stay fixed`() {
+    fun `general and battle prompt versions are independent`() {
         for (target in generalTargets.keys) {
             val english = target == "en"
             assertEquals(
@@ -144,7 +144,7 @@ class PronounFidelityPromptTest {
                 target
             )
             assertEquals(
-                if (english) "battle-subtitle-en-v5-punctuation" else "battle-subtitle-v11-punctuation",
+                if (english) "battle-subtitle-en-v6-spoken-dialogue" else "battle-subtitle-v12-spoken-dialogue",
                 PromptBuilder.promptVersionFor(target, battleSubtitle = true),
                 target
             )

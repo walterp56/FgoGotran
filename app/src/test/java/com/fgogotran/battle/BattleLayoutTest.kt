@@ -47,11 +47,27 @@ class BattleLayoutTest {
             "「那麼，基列萊特。這樣我們彼此都痛快了吧。我才不會說什麼互相廝殺呢。因為是我單方面地把你殺掉啊！」",
             BattleSubtitleStyle.displayText(
                 "「那麼，基列萊特。這樣我們彼此都痛快了吧。\n" +
-                    "我才不會說什麼互相廝殺呢。因為是我單方面地把你\n殺掉啊！」"
+                    "我才不會說什麼互相廝殺呢。因為是我單方面地把你\n殺掉啊！」",
+                english = false
             )
         )
-        assertEquals("Fate Grand Order", BattleSubtitleStyle.displayText(" Fate \r\n Grand Order "))
-        assertEquals("第一句。第二句！", BattleSubtitleStyle.displayText("第一句。\n\n第二句！"))
+        assertEquals("Fate Grand Order", BattleSubtitleStyle.displayText(" Fate \r\n Grand Order ", english = true))
+        assertEquals("第一句。第二句！", BattleSubtitleStyle.displayText("第一句。\n\n第二句！", english = false))
+    }
+
+    @Test fun `English battle captions keep spaces after punctuation at row breaks`() {
+        assertEquals("right? I won't", BattleSubtitleStyle.displayText("right?\nI won't", english = true))
+        assertEquals("Dr. Roman", BattleSubtitleStyle.displayText("Dr.\nRoman", english = true))
+        assertEquals("“Wait!” Run!", BattleSubtitleStyle.displayText("“Wait!”\nRun!", english = true))
+        assertEquals("Wait… what?", BattleSubtitleStyle.displayText("Wait…\nwhat?", english = true))
+        assertEquals("問 Caster?Caster 回答", BattleSubtitleStyle.displayText("問 Caster?\nCaster 回答", english = false))
+    }
+
+    @Test fun `English reflow preserves tokens that break at punctuation`() {
+        assertEquals("3.14", BattleSubtitleStyle.displayText("3.\n14", english = true))
+        assertEquals("https://example.com", BattleSubtitleStyle.displayText("https://example.\ncom", english = true))
+        assertEquals("anti-Army", BattleSubtitleStyle.displayText("anti-\nArmy", english = true))
+        assertEquals("I'm ready.", BattleSubtitleStyle.displayText("I'\nm ready.", english = true))
     }
 
     @Test fun `battle caption width grows before wrapping at the safe maximum`() {

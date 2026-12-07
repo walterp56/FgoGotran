@@ -48,6 +48,34 @@ class BattleSubtitlePromptTest {
     }
 
     @Test
+    fun `battle request describes spoken dialogue and preserves the source line with its name`() {
+        val source = "じゃ、キリエライト。"
+        val targetLabels = mapOf(
+            "zh-Hans" to "Simplified Chinese",
+            "zh-Hant" to "Traditional Chinese",
+            "en" to "English"
+        )
+        val userMessage = buildGeneralSingleUserPrompt(promptBuilder, source, emptyList())
+        assertEquals("Current Japanese:\n$source", userMessage)
+
+        for ((target, label) in targetLabels) {
+            val context = promptBuilder.buildPromptContext(
+                outputFormat = PromptOutputFormat.PLAIN_TEXT,
+                sourceText = source,
+                targetLanguage = target,
+                promptProfile = TranslationPromptProfile.BATTLE_SUBTITLE
+            )
+            assertTrue(
+                promptBuilder.buildSystemPrompt(context).contains(
+                    "Translate the text as spoken character dialogue in one concise, natural $label caption, " +
+                        "in order; OCR newlines are visual wrapping."
+                ),
+                target
+            )
+        }
+    }
+
+    @Test
     fun `battle prompt excludes ruby and story-only context`() {
         val context = promptBuilder.buildPromptContext(
             outputFormat = PromptOutputFormat.PLAIN_TEXT,
@@ -74,12 +102,14 @@ class BattleSubtitlePromptTest {
         )
 
         assertFalse(prompt.contains("Fate/Grand Order battle subtitles"))
+        assertFalse(prompt.contains("Translate the text as spoken character dialogue"))
         assertTrue(prompt.contains("in-game Simplified Chinese"))
     }
 
     @Test
     fun `battle prompt version invalidates old cached policy`() {
-        assertEquals("battle-subtitle-v11-punctuation", PromptBuilder.BATTLE_PROMPT_VERSION)
+        assertEquals("battle-subtitle-v12-spoken-dialogue", PromptBuilder.BATTLE_PROMPT_VERSION)
+        assertEquals("battle-subtitle-en-v6-spoken-dialogue", PromptBuilder.BATTLE_PROMPT_VERSION_EN)
     }
 
     @Test

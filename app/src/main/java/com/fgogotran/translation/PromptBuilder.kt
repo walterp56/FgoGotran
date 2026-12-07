@@ -186,9 +186,9 @@ class PromptBuilder @Inject constructor() {
 
     companion object {
         const val PROMPT_VERSION = "jp-cn-fgo-target-v102-punctuation"
-        const val BATTLE_PROMPT_VERSION = "battle-subtitle-v11-punctuation"
+        const val BATTLE_PROMPT_VERSION = "battle-subtitle-v12-spoken-dialogue"
         const val PROMPT_VERSION_EN = "jp-en-fgo-target-v10-punctuation"
-        const val BATTLE_PROMPT_VERSION_EN = "battle-subtitle-en-v5-punctuation"
+        const val BATTLE_PROMPT_VERSION_EN = "battle-subtitle-en-v6-spoken-dialogue"
         const val DIALOGUE_SUBTITLE_PROMPT_VERSION = "dialogue-subtitle-v3-source-repetition"
         const val DIALOGUE_SUBTITLE_PROMPT_VERSION_EN = "dialogue-subtitle-en-v3-source-repetition"
 
@@ -284,7 +284,7 @@ class PromptBuilder @Inject constructor() {
 
         private val BATTLE_SUBTITLE_BASE_PROMPT = """
             You are an expert Japanese-to-Chinese localizer for Fate/Grand Order battle subtitles.
-            Translate all visible text as one concise, natural {target_chinese} caption, in order; OCR newlines are visual wrapping.
+            Translate the text as spoken character dialogue in one concise, natural {target_chinese} caption, in order; OCR newlines are visual wrapping.
             Preserve meaning, action direction, sentence type, voice, intensity, repetition, and expressive punctuation; fragments stay fragments, never invent text.
             Neutral modern standard Chinese, natural Chinese order, not Japanese syntax; keep register only when the Japanese carries it.
             Use glossary targets exactly for their specified source meanings.
@@ -391,7 +391,7 @@ class PromptBuilder @Inject constructor() {
 
         private val BATTLE_SUBTITLE_BASE_PROMPT_EN = """
             You are an expert Japanese-to-English localizer for Fate/Grand Order battle subtitles.
-            Translate all visible text as one concise, natural English caption, in order; OCR newlines are visual wrapping.
+            Translate the text as spoken character dialogue in one concise, natural English caption, in order; OCR newlines are visual wrapping.
             Match FGO NA battle style: short and punchy; fragments stay fragments; keep intensity and expressive punctuation (!?, !!, ...); never add text that is not visible.
             Neutral modern American English, natural English order, not Japanese syntax; keep register only when the Japanese carries it.
             Use glossary targets exactly for their specified source meanings, including spelling and capitalization.

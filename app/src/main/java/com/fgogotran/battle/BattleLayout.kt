@@ -27,9 +27,9 @@ object BattleSubtitleStyle {
     /**
      * Battle OCR rows and model output line breaks describe source/display wrapping,
      * not paragraph semantics. Reflow them so the overlay can use its full safe width.
-     * A space is retained only when joining two ASCII words.
+     * Keep word separation, including after punctuation in English captions.
      */
-    fun displayText(text: String): String {
+    fun displayText(text: String, english: Boolean): String {
         val rows = text
             .replace("\r\n", "\n")
             .replace('\r', '\n')
@@ -39,11 +39,28 @@ object BattleSubtitleStyle {
         if (rows.isEmpty()) return ""
         return buildString(text.length) {
             rows.forEachIndexed { index, row ->
-                if (index > 0 && lastOrNull().isAsciiWordCharacter() && row.first().isAsciiWordCharacter()) {
+                val next = row.first()
+                if (index > 0 && next.isAsciiWordCharacter() &&
+                    (lastOrNull().isAsciiWordCharacter() ||
+                        (english && needsEnglishWrapSpace(rows[index - 1], next)))
+                ) {
                     append(' ')
                 }
                 append(row)
             }
+        }
+    }
+
+    private fun needsEnglishWrapSpace(previousRow: String, next: Char): Boolean {
+        if (!next.isLetter()) return false
+        return when (previousRow.last()) {
+            // A lowercase continuation after a single dot may be part of a hostname.
+            '.' -> next.isUpperCase() || previousRow.endsWith("...")
+            ',', ':', ';', '!', '?', '…', '”', ')' -> true
+            '"' -> previousRow.getOrNull(previousRow.lastIndex - 1)?.isWhitespace() == false
+            // Preserve contractions that happen to break at an apostrophe.
+            '\'', '’' -> previousRow.getOrNull(previousRow.lastIndex - 1)?.let { it in ".!?,…" } == true
+            else -> false
         }
     }
 

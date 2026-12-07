@@ -176,7 +176,7 @@ class NameBoxLabelPolicyTest {
                 PromptBuilder.promptVersionFor(target, battleSubtitle = false)
             )
             assertEquals(
-                if (target == "en") "battle-subtitle-en-v5-punctuation" else "battle-subtitle-v11-punctuation",
+                if (target == "en") "battle-subtitle-en-v6-spoken-dialogue" else "battle-subtitle-v12-spoken-dialogue",
                 PromptBuilder.promptVersionFor(target, battleSubtitle = true)
             )
         }
