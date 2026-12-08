@@ -5778,10 +5778,20 @@ class FgoAccessibilityService : AccessibilityService() {
             )
         }
 
-        // Story Library frames read the fixed bands once and keep the full pipeline as their
-        // fallback: a read the pack cannot resolve is not a transcription worth repairing here.
+        // Both dialogue paths share one name read for this screenshot, including an empty result.
+        var nameRead = false
+        var rawNameRegion: ClassifiedRegion? = null
+        suspend fun readFrameName(): ClassifiedRegion? {
+            if (!nameRead && nameOcrRegion != null) {
+                rawNameRegion = recognizeNameRegion(source, nameOcrRegion, useVoiceOnlyNameCache)
+                nameRead = true
+            }
+            return rawNameRegion
+        }
+
+        // Story Library reads the dialogue bands first and falls back on a pack miss.
         if (!useVoiceOnlyNameCache) {
-            storyFastDialogueRegions(source, screenRegions, nameOcrRegion, namePlate)
+            storyFastDialogueRegions(source, screenRegions, nameOcrRegion, namePlate, ::readFrameName)
                 ?.let { return it }
         }
 
@@ -5791,10 +5801,7 @@ class FgoAccessibilityService : AccessibilityService() {
             source = source,
             target = OcrRegionTarget(screenRegions.dialogue, TextRegion.DIALOGUE_BOX)
         )
-        val rawNameRegion = nameOcrRegion?.let { crop ->
-            recognizeNameRegion(source, crop, useVoiceOnlyNameCache)
-        }
-        val regions = listOfNotNull(dialogueRegion, rawNameRegion).map { region ->
+        val regions = listOfNotNull(dialogueRegion, readFrameName()).map { region ->
             storyRegionForRender(region, screenRegions, source, namePlate, nameOcrRegion)
         }
         if (!allowRedTextFallback) return regions
@@ -5844,19 +5851,20 @@ class FgoAccessibilityService : AccessibilityService() {
         source: Bitmap,
         screenRegions: FgoScreenRegions,
         nameOcrRegion: Rect?,
-        namePlate: Rect?
+        namePlate: Rect?,
+        readFrameName: suspend () -> ClassifiedRegion?
     ): List<ClassifiedRegion>? {
         if (!storyFastOcrEnabled()) return null
         // The pack does not cover this scene: the fixed-band read is skipped so the full
         // OCR runs once instead of being preceded by a read that cannot match.
         if (storyFastPathGate.isSuppressed) return null
         val startedAt = SystemClock.elapsedRealtime()
-        val frame = storyOcrScanner.scanDialogue(source, screenRegions.dialogue, nameOcrRegion)
+        val frame = storyOcrScanner.scanDialogue(source, screenRegions.dialogue)
         if (frame == null) {
             FgoLogger.debug(tag, "Story OCR fast path skipped: no usable band read")
             return null
         }
-        val regions = storyFrameRegions(frame, screenRegions, source, namePlate, nameOcrRegion)
+        val regions = storyFrameRegions(frame, screenRegions, source, namePlate, nameOcrRegion, readFrameName())
         val dialogueRegion = regions.firstOrNull { it.region == TextRegion.DIALOGUE_BOX }
         if (dialogueRegion == null) return null
         val dialogueText = sourceTextFor(dialogueRegion, source)
@@ -5889,7 +5897,8 @@ class FgoAccessibilityService : AccessibilityService() {
         screenRegions: FgoScreenRegions,
         source: Bitmap,
         namePlate: Rect?,
-        nameOcrRegion: Rect?
+        nameOcrRegion: Rect?,
+        rawNameRegion: ClassifiedRegion?
     ): List<ClassifiedRegion> {
         val regions = ArrayList<ClassifiedRegion>(2)
         if (frame.dialogue.isNotEmpty()) {
@@ -5907,14 +5916,7 @@ class FgoAccessibilityService : AccessibilityService() {
                 ocrEngine = OcrEngineId.PADDLE_OCR
             )
         }
-        frame.name?.let { name ->
-            regions += ClassifiedRegion(
-                region = TextRegion.NAME_LABEL,
-                lines = listOf(OcrTextLine(name.text, name.bounds, name.confidence)),
-                boundingBox = screenRegions.name,
-                ocrEngine = OcrEngineId.PADDLE_OCR
-            )
-        }
+        rawNameRegion?.let(regions::add)
         return regions.map { region ->
             storyRegionForRender(region, screenRegions, source, namePlate, nameOcrRegion)
         }

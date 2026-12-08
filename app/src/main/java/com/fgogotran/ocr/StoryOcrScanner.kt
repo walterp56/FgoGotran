@@ -18,10 +18,9 @@ internal data class StoryOcrLine(
     val row: Int
 )
 
-/** The fixed-layout parts of one story frame. */
+/** The fixed-layout dialogue of one story frame. */
 internal data class StoryOcrFrame(
-    val dialogue: List<StoryOcrLine>,
-    val name: StoryOcrLine?
+    val dialogue: List<StoryOcrLine>
 ) {
     /**
      * A single story line is vertically centred by the game and can cross both fixed bands.
@@ -50,8 +49,6 @@ internal object StoryOcrGeometry {
     private const val REFERENCE_DIALOGUE_HEIGHT = 219f
     private val mainRows = listOf(48f to 100f, 134f to 186f)
 
-    /** Bright-enough pixel for name-plate ink; the plate itself is dark. */
-    private const val NAME_INK_LUMA = 170
     private const val MIN_ROW_INK_PIXELS = 2
 
     /**
@@ -166,48 +163,6 @@ internal object StoryOcrGeometry {
     fun recognitionBand(band: Rect, ink: Rect?): Rect =
         if (ink != null && ink.height() >= band.height() * MIN_RECOGNITION_HEIGHT_RATIO) ink else band
 
-    /**
-     * The name plate is taller than one line of glyphs, so crop to the ink rows before
-     * recognition: a squashed crop loses exactly the small kana the fold rules must see.
-     */
-    fun inkBand(source: Bitmap, bounds: Rect): Rect? {
-        val clipped = Rect(bounds)
-        if (!clipped.intersect(0, 0, source.width, source.height) ||
-            clipped.width() <= 0 ||
-            clipped.height() <= 0
-        ) {
-            return null
-        }
-        val pixels = IntArray(clipped.width() * clipped.height())
-        source.getPixels(
-            pixels,
-            0,
-            clipped.width(),
-            clipped.left,
-            clipped.top,
-            clipped.width(),
-            clipped.height()
-        )
-        var top = -1
-        var bottom = -1
-        for (y in 0 until clipped.height()) {
-            var ink = 0
-            val offset = y * clipped.width()
-            for (x in 0 until clipped.width()) {
-                if (luma(pixels[offset + x]) >= NAME_INK_LUMA) {
-                    ink++
-                    if (ink >= MIN_ROW_INK_PIXELS) break
-                }
-            }
-            if (ink >= MIN_ROW_INK_PIXELS) {
-                if (top < 0) top = y
-                bottom = y
-            }
-        }
-        if (top < 0) return null
-        return Rect(clipped.left, clipped.top + top, clipped.right, clipped.top + bottom + 1)
-    }
-
     /** The text rows inside one choice panel, clear of its border and selection marker. */
     fun choiceBand(button: Rect): Rect {
         val left = button.left + (button.width() * CHOICE_TEXT_INSET_LEFT).roundToInt()
@@ -303,13 +258,6 @@ internal object StoryOcrGeometry {
         return Rect(left, band.top, right, band.bottom)
     }
 
-    private fun luma(pixel: Int): Int {
-        val red = (pixel shr 16) and 0xff
-        val green = (pixel shr 8) and 0xff
-        val blue = pixel and 0xff
-        return (red * 299 + green * 587 + blue * 114) / 1000
-    }
-
     private fun isTextInk(pixel: Int): Boolean {
         val red = (pixel shr 16) and 0xff
         val green = (pixel shr 8) and 0xff
@@ -381,14 +329,6 @@ internal object StoryOcrAssembler {
         }
         return lines
     }
-
-    /** The speaker line, or null when the plate is empty or too weak to trust. */
-    fun name(result: StoryBandText?, band: Rect): StoryOcrLine? {
-        val value = result ?: return null
-        val text = value.text.trim()
-        if (text.isEmpty() || value.confidence < MIN_LINE_CONFIDENCE) return null
-        return StoryOcrLine(text, band, value.confidence, row = 0)
-    }
 }
 
 /**
@@ -407,15 +347,14 @@ class StoryOcrScanner @Inject constructor(
     private val ocrEngine: OcrEngine
 ) {
     /**
-     * Reads the two dialogue rows and, when a plate was measured, the speaker line.
+     * Reads the two dialogue rows. The caller recognizes the speaker separately.
      *
      * @return null when band recognition is unavailable, a row is too weak to trust, or
      * the two rows cannot be told apart, so the caller runs the full pipeline instead.
      */
     internal suspend fun scanDialogue(
         source: Bitmap,
-        dialogueBounds: Rect,
-        namePlate: Rect?
+        dialogueBounds: Rect
     ): StoryOcrFrame? {
         val rows = StoryOcrGeometry.dialogueBands(dialogueBounds)
         if (rows.size != DIALOGUE_ROW_COUNT) return null
@@ -423,22 +362,13 @@ class StoryOcrScanner @Inject constructor(
         val crops = rows.mapIndexed { index, band ->
             StoryOcrGeometry.recognitionBand(band, inks[index])
         }
-        val nameBand = namePlate?.let { StoryOcrGeometry.inkBand(source, it) }
-        // Same rule as a choice: recognition keeps the measured band, while the reported box
-        // also follows the glyph columns, because the colour vote scans that box.
-        val nameReported = nameBand?.let { band -> StoryOcrGeometry.inkBounds(source, band) ?: band }
-        val bands = if (nameBand == null) crops else crops + nameBand
-
         val startedAt = System.currentTimeMillis()
-        val results = ocrEngine.recognizeStoryBands(source, bands) ?: return null
-        if (results.size != bands.size) return null
+        val results = ocrEngine.recognizeStoryBands(source, crops) ?: return null
+        if (results.size != crops.size) return null
         // The reported box follows the glyphs, never the crop's full width: the overlay sizes
         // its cover panel from these bounds, so a band-wide box would paint over the whole box.
         val reported = rows.mapIndexed { index, band -> inks[index] ?: band }
-        val dialogue = StoryOcrAssembler.dialogue(results.subList(0, rows.size), reported) ?: return null
-        val name = nameReported?.let { band ->
-            StoryOcrAssembler.name(results.getOrNull(rows.size), band)
-        }
+        val dialogue = StoryOcrAssembler.dialogue(results, reported) ?: return null
         // A frame with one line may be centred across both bands, so its box is measured
         // over the whole crop instead of the band that read it.
         val singleLineBounds = if (dialogue.size == 1) {
@@ -446,10 +376,10 @@ class StoryOcrScanner @Inject constructor(
         } else {
             null
         }
-        val frame = StoryOcrFrame(dialogue = dialogue, name = name).withSingleLineBounds(singleLineBounds)
+        val frame = StoryOcrFrame(dialogue).withSingleLineBounds(singleLineBounds)
         FgoLogger.debug(
             tag,
-            "Story OCR fast dialogue: rows=${dialogue.size}, name=${name != null}, " +
+            "Story OCR fast dialogue: rows=${dialogue.size}, " +
                 "confidence=${dialogue.joinToString(",") { (it.confidence * 100).roundToInt().toString() }}, " +
                 "elapsed=${System.currentTimeMillis() - startedAt}ms"
         )

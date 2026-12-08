@@ -24,18 +24,33 @@ class StoryOcrFastPathWiringTest {
     @Test
     fun `the story switch selects the fast dialogue OCR and keeps the full pipeline as fallback`() {
         val dialogue = function("recognizeDialogueRegions")
-        assertTrue(dialogue.contains("storyFastDialogueRegions(source, screenRegions, nameOcrRegion, namePlate)"))
+        assertTrue(dialogue.contains("storyFastDialogueRegions(source, screenRegions, nameOcrRegion, namePlate, ::readFrameName)"))
         assertTrue(dialogue.indexOf("storyFastDialogueRegions(") < dialogue.indexOf("recognizeExactScreenRegion("))
         assertTrue(dialogue.contains("target = OcrRegionTarget(screenRegions.dialogue, TextRegion.DIALOGUE_BOX)"))
         // Voice-only keeps its own name cache and therefore its own path.
         assertTrue(dialogue.contains("if (!useVoiceOnlyNameCache) {"))
 
         val fast = function("storyFastDialogueRegions")
-        assertTrue(fast.contains("storyOcrScanner.scanDialogue(source, screenRegions.dialogue, nameOcrRegion)"))
+        assertTrue(fast.contains("storyOcrScanner.scanDialogue(source, screenRegions.dialogue)"))
         assertTrue(fast.contains("storyChapterResolver.probe("))
         assertTrue(fast.contains("kind = StoryChapterResolver.LineKind.DIALOGUE"))
         // A rejected read must hand the same frame back to the full pipeline.
         assertTrue(fast.substringAfter("if (!storyChapterResolver.probe(").contains("return null"))
+    }
+
+    @Test
+    fun `fast dialogue and fallback share one ordinary name read per screenshot`() {
+        val dialogue = function("recognizeDialogueRegions")
+        val ordinaryRead = "recognizeNameRegion(source, nameOcrRegion, useVoiceOnlyNameCache)"
+        assertTrue(dialogue.contains("if (!nameRead && nameOcrRegion != null)"))
+        assertTrue(dialogue.contains("rawNameRegion = $ordinaryRead\n                nameRead = true"))
+        assertTrue(dialogue.contains("listOfNotNull(dialogueRegion, readFrameName())"))
+
+        val fast = function("storyFastDialogueRegions")
+        assertTrue(fast.contains("storyFrameRegions(frame, screenRegions, source, namePlate, nameOcrRegion, readFrameName())"))
+        assertTrue(fast.indexOf("readFrameName()") < fast.indexOf("storyChapterResolver.probe("))
+        assertTrue(fast.contains("speaker = speaker"))
+        assertTrue(function("storyFrameRegions").contains("rawNameRegion?.let(regions::add)"))
     }
 
     @Test
@@ -71,13 +86,11 @@ class StoryOcrFastPathWiringTest {
     }
 
     @Test
-    fun `the fast choice and name boxes follow the glyphs`() {
+    fun `the fast choice boxes follow the glyphs`() {
         val scanner = source("src/main/java/com/fgogotran/ocr/StoryOcrScanner.kt")
         // The service samples the text colour inside the reported box, so it must not be the panel.
         assertTrue(scanner.contains("val reported = crops.map { StoryOcrGeometry.inkBounds(source, it) ?: it }"))
         assertTrue(scanner.contains("StoryOcrAssembler.choices(results, buttons, reported)"))
-        assertTrue(scanner.contains("StoryOcrGeometry.inkBounds(source, band) ?: band"))
-        assertTrue(scanner.contains("StoryOcrAssembler.name(results.getOrNull(rows.size), band)"))
         // Recognition takes the choice columns from the glyphs: the fixed insets cut a long
         // centred line, and the truncated read then still came back with full confidence.
         // Both the window and the crop stay inside the plate fill, because the slot's margins

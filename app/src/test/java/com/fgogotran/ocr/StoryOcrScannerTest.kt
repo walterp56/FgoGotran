@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -135,26 +134,6 @@ class StoryOcrScannerTest {
     }
 
     @Test
-    fun `the name band keeps only the ink rows`() {
-        val bitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.BLACK)
-        for (y in 20 until 40) {
-            for (x in 10 until 110) bitmap.setPixel(x, y, Color.WHITE)
-        }
-        val band = StoryOcrGeometry.inkBand(bitmap, Rect(0, 0, 120, 60))
-        assertEquals(Rect(0, 20, 120, 40), band)
-        bitmap.recycle()
-    }
-
-    @Test
-    fun `an empty name plate has no ink band`() {
-        val bitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.BLACK)
-        assertNull(StoryOcrGeometry.inkBand(bitmap, Rect(0, 0, 120, 60)))
-        bitmap.recycle()
-    }
-
-    @Test
     fun `two read rows become two dialogue lines`() {
         val rows = StoryOcrAssembler.dialogue(
             listOf(StoryBandText("おはようございます。", 0.95f), StoryBandText("今日もいい天気ですね。", 0.93f)),
@@ -198,14 +177,13 @@ class StoryOcrScannerTest {
         val band = Rect(106, 881, 1805, 933)
         val line = StoryOcrLine("『ヤタガラス・クラーッシュ』！！！", band, 0.9f, row = 1)
         val glyph = Rect(150, 858, 1700, 977)
-        val single = StoryOcrFrame(listOf(line), null)
+        val single = StoryOcrFrame(listOf(line))
         assertEquals(glyph, single.withSingleLineBounds(glyph).dialogue.single().bounds)
         assertEquals(band, single.withSingleLineBounds(null).dialogue.single().bounds)
 
         val secondBand = Rect(106, 967, 1805, 1019)
         val two = StoryOcrFrame(
-            listOf(line, line.copy(text = "二行目", bounds = secondBand, row = 2)),
-            null
+            listOf(line, line.copy(text = "二行目", bounds = secondBand, row = 2))
         )
         assertEquals(
             listOf(band, secondBand),
@@ -254,32 +232,6 @@ class StoryOcrScannerTest {
                 buttons
             )
         )
-    }
-
-    @Test
-    fun `a name reports the glyph columns, not the plate width`() {
-        val bitmap = Bitmap.createBitmap(300, 60, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.BLACK)
-        for (y in 20 until 40) {
-            for (x in 40 until 140) bitmap.setPixel(x, y, Color.WHITE)
-        }
-        val rows = StoryOcrGeometry.inkBand(bitmap, Rect(0, 0, 300, 60))
-        assertEquals(Rect(0, 20, 300, 40), rows)
-        // The colour vote scans this box, so the name must not report the whole plate.
-        assertEquals(Rect(38, 20, 142, 40), StoryOcrGeometry.inkBounds(bitmap, rows!!))
-        bitmap.recycle()
-    }
-
-    @Test
-    fun `a name line carries its plate band`() {
-        val band = Rect(0, 20, 120, 40)
-        val name = StoryOcrAssembler.name(StoryBandText("雑賀孫一", 0.96f), band)
-        assertEquals(band, name?.bounds)
-        assertEquals("雑賀孫一", name?.text)
-        assertNotNull(name)
-        assertNull(StoryOcrAssembler.name(StoryBandText("", 0.96f), band))
-        assertNull(StoryOcrAssembler.name(StoryBandText("雑賀孫一", 0.2f), band))
-        assertNull(StoryOcrAssembler.name(null, band))
     }
 
     @Test
