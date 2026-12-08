@@ -6332,7 +6332,7 @@ class FgoAccessibilityService : AccessibilityService() {
             return ChoiceRecognitionResult(bounds, regions)
         }
 
-        fun evaluate(layout: List<Rect>) {
+        suspend fun evaluate(layout: List<Rect>) {
             if (layout.isEmpty()) return
             val regions = layout.mapNotNull { slot ->
                 slotRecoveryCalls++
