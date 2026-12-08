@@ -77,6 +77,14 @@ class BackgroundDetector @Inject constructor() {
         val slots: List<Rect>,
         val matches: List<FixedChoiceSlotMatch>
     ) {
+        val rawSupported: Int
+            get() = matches.count { it.hasRawEvidence }
+
+        /** Fraction of slots with direct raw-button evidence; a single real button beats
+         *  background bands that only look like extra panels. */
+        val rawCoverage: Float
+            get() = if (matches.isEmpty()) 0f else rawSupported.toFloat() / matches.size
+
         val combinedScore: Float
             get() = matches.sumOf { it.combinedScore.toDouble() }.toFloat()
     }
@@ -556,13 +564,25 @@ class BackgroundDetector @Inject constructor() {
                 val clippedLayout = layout.mapNotNull { clippedToBitmap(it, bitmap) }
                 if (clippedLayout.size != layout.size) return@mapNotNull null
                 val matches = clippedLayout.map { slot -> fixedChoiceSlotMatch(bitmap, rawButtons, slot, samples) }
-                if (!matches.all { it.isVisible }) return@mapNotNull null
-                if (!matches.any { it.hasRawEvidence }) return@mapNotNull null
-
+                val visible = matches.all { it.isVisible }
+                val rawSupported = matches.count { it.hasRawEvidence }
+                // Every slot needs its own button evidence, with one slot of tolerance for a
+                // detection miss. A single real button surrounded by dark background bands
+                // must not grow into a three-button layout.
+                val requiredRaw = if (layout.size <= 1) 1 else layout.size - 1
+                if (!visible || rawSupported < requiredRaw) {
+                    FgoLogger.debug(
+                        tag,
+                        "Fixed choice layout rejected: size=${layout.size} visible=$visible " +
+                            "rawSupported=$rawSupported required=$requiredRaw"
+                    )
+                    return@mapNotNull null
+                }
                 FixedChoiceLayoutCandidate(clippedLayout, matches)
             }
             .maxWithOrNull(
-                compareBy<FixedChoiceLayoutCandidate> { it.slots.size }
+                compareBy<FixedChoiceLayoutCandidate> { it.rawCoverage }
+                    .thenBy { it.slots.size }
                     .thenBy { it.combinedScore }
             )
 

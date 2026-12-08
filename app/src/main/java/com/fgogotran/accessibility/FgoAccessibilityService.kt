@@ -2095,7 +2095,7 @@ class FgoAccessibilityService : AccessibilityService() {
                     val retryRegions = FgoViewportLayout.regionsForScreen(retry.width, retry.height)
                     val bounds = detectChoiceBounds(retry, retryRegions, recognitionFrame.pixels)
                     choices = if (bounds.isNotEmpty()) {
-                        recognizeChoiceRegions(retry, bounds, ProcessingMode.SEMI_AUTO_CHOICE_TAP)
+                        recognizeChoiceRegions(retry, bounds, ProcessingMode.SEMI_AUTO_CHOICE_TAP, screenRegions = retryRegions)
                     } else {
                         recognizeChoiceRegionsByFixedSlots(retry, retryRegions, preferredCount = null)
                     }
@@ -2160,7 +2160,8 @@ class FgoAccessibilityService : AccessibilityService() {
         val departure = voiceOnlyStoryState.hasChoiceDeparture()
         val choices = recognizeChoiceRegions(
             source, bounds, mode, choiceFrame = choiceFrame,
-            emptyCooldown = voiceOnlyStoryState.emptyChoiceCooldown
+            emptyCooldown = voiceOnlyStoryState.emptyChoiceCooldown,
+            screenRegions = screenRegions
         )
         if (!choices.isComplete) {
             FgoLogger.debug(tag, "Voice-only AUTO choice OCR incomplete; waiting instead of reading old dialogue")
@@ -2434,7 +2435,8 @@ class FgoAccessibilityService : AccessibilityService() {
                         choiceRecognition = recognizeChoiceRegions(
                             source = retryScreenshot,
                             choiceBounds = retryBounds,
-                            mode = ProcessingMode.SEMI_AUTO_CHOICE_TAP
+                            mode = ProcessingMode.SEMI_AUTO_CHOICE_TAP,
+                            screenRegions = retryScreenRegions
                         )
                     } else {
                         choiceRecognition = recognizeChoiceRegionsByFixedSlots(
@@ -2881,7 +2883,8 @@ class FgoAccessibilityService : AccessibilityService() {
 
         if (choiceBounds.isNotEmpty()) {
             val choiceRecognition = recognizeChoiceRegions(
-                source, choiceBounds, ProcessingMode.AUTO_BACKGROUND, choiceFrame = choiceFrame
+                source, choiceBounds, ProcessingMode.AUTO_BACKGROUND, choiceFrame = choiceFrame,
+                screenRegions = screenRegions
             )
             val choiceRegions = choiceRecognition.regions
             if (choiceRecognition.isComplete) {
@@ -5409,7 +5412,8 @@ class FgoAccessibilityService : AccessibilityService() {
             source = source,
             choiceBounds = bounds,
             mode = mode,
-            choiceFrame = choiceFrame
+            choiceFrame = choiceFrame,
+            screenRegions = screenRegions
         )
     }
 
@@ -5433,9 +5437,13 @@ class FgoAccessibilityService : AccessibilityService() {
                 tag,
                 "Expanding choice search upward for tall list candidate: ${primaryChoiceBounds.map { it.flattenToString() }}"
             )
-            withRunnerContext(Dispatchers.Default) {
+            val expanded = withRunnerContext(Dispatchers.Default) {
                 backgroundDetector.detectChoiceButtons(source, expandedSearch, pixels)
             }
+            // An upward merge can swallow the top panel into one oversized run. When the
+            // expanded pass loses panels the primary pass had, keep the primary evidence
+            // instead of discarding the top button.
+            if (expanded.size < primaryChoiceBounds.size) primaryChoiceBounds else expanded
         } else {
             primaryChoiceBounds
         }
@@ -5495,7 +5503,8 @@ class FgoAccessibilityService : AccessibilityService() {
         retryEmptyTargetsIndividually: Boolean = mode == ProcessingMode.AUTO_BACKGROUND || choiceBounds.size >= 2,
         allowEnhancedSingleChoiceFallback: Boolean = true,
         choiceFrame: StoryTapHandoff.ChoiceFrame? = null,
-        emptyCooldown: ChoiceRecognitionPolicy.EmptyOcrCooldown = emptyChoiceOcrCooldown
+        emptyCooldown: ChoiceRecognitionPolicy.EmptyOcrCooldown = emptyChoiceOcrCooldown,
+        screenRegions: FgoScreenRegions? = null
     ): ChoiceRecognitionResult {
         if (!mode.recognizesChoices) return ChoiceRecognitionResult(emptyList(), emptyList())
         val now = SystemClock.elapsedRealtime()
@@ -5530,6 +5539,19 @@ class FgoAccessibilityService : AccessibilityService() {
                 tag,
                 "Choice OCR mapped ${choiceRegions.size}/${choiceBounds.size} panel(s)"
             )
+        }
+        if (choiceRegions.size != choiceBounds.size &&
+            screenRegions != null &&
+            mode != ProcessingMode.AUTO_BACKGROUND
+        ) {
+            recoverChoiceCountFromStoryPack(source, choiceBounds, choiceRegions, screenRegions)?.let { recovered ->
+                FgoLogger.debug(
+                    tag,
+                    "Choice count recovered from story pack: detected=${choiceBounds.size} " +
+                        "expected=${recovered.bounds.size}"
+                )
+                return recovered
+            }
         }
         if (choiceRegions.isEmpty()) {
             if (useEmptyChoiceCooldown) {
@@ -6353,6 +6375,30 @@ class FgoAccessibilityService : AccessibilityService() {
     private fun regionAverageConfidence(region: ClassifiedRegion): Float {
         if (region.lines.isEmpty()) return 0f
         return region.lines.map { it.confidence }.average().toFloat()
+    }
+
+    /**
+     * When a chapter pack is active, the pack is the authority for how many buttons a
+     * screen has. A single-choice prompt surrounded by dark background bands must not be
+     * OCR'd as three buttons, and a three-button screen whose top panel was clipped must
+     * not collapse to one. Re-read the pack's expected layout only when the detected
+     * count disagrees; the regular path is untouched otherwise.
+     */
+    private suspend fun recoverChoiceCountFromStoryPack(
+        source: Bitmap,
+        detectedBounds: List<Rect>,
+        regions: List<ClassifiedRegion>,
+        screenRegions: FgoScreenRegions
+    ): ChoiceRecognitionResult? {
+        val texts = regions.mapNotNull { sourceTextFor(it, source).takeIf { text -> text.isNotBlank() } }
+        if (texts.isEmpty()) return null
+        val expected = storyChapterResolver.expectedChoiceCount(texts) ?: return null
+        if (expected == regions.size || expected !in 1..6) return null
+        val recovered = recognizeChoiceRegionsByFixedSlots(source, screenRegions, preferredCount = expected)
+        if (recovered.regions.size != recovered.bounds.size) return null
+        if (recovered.bounds.size != expected) return null
+        FgoLogger.debug(tag, "Story pack expects $expected choice(s); recovering fixed slot layout")
+        return recovered
     }
 
     private suspend fun recognizeEnhancedRedDialogueRegion(

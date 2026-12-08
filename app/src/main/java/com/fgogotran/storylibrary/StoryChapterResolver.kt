@@ -234,6 +234,26 @@ class StoryChapterResolver @Inject constructor(
     }
 
     /**
+     * The pack's expected number of choices for the group that [texts] resolve to.
+     *
+     * Read-only, like [probe]: it never advances the flow. Returns null when the pack is
+     * inactive or the recognized texts do not resolve to one unambiguous choice group.
+     */
+    internal suspend fun expectedChoiceCount(texts: List<String>): Int? {
+        if (!repository.isEnabled() || texts.isEmpty()) return null
+        val database = repository.activeDatabase() ?: return null
+        val storyLocale = StoryLocale.of(settingsRepository.targetLanguage.first())
+        val playerName = settingsRepository.playerName.first()
+        val rows = texts.mapNotNull { text ->
+            if (text.isBlank()) null else matchChoice(database, text, null, storyLocale, playerName)
+        }
+        if (rows.isEmpty()) return null
+        val groups = rows.mapNotNull { it.choiceGroup }.toSet()
+        val group = groups.singleOrNull() ?: return null
+        return database.choiceRowsForGroup(group).size
+    }
+
+    /**
      * The pack stores one side of `[&male:female]`; the game paints the side that
      * matches the game profile, which may differ from the app setting. Matching is
      * intentionally independent of the setting, so leave a diagnostic instead of

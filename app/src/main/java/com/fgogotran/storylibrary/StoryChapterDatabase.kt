@@ -175,6 +175,15 @@ internal class StoryChapterDatabase private constructor(
         return variantRowsForHash(hash, choice = true)
     }
 
+    /** Every choice row of one group, in story order; empty for a blank group. */
+    fun choiceRowsForGroup(group: String): List<Row> {
+        if (group.isBlank()) return emptyList()
+        return query(
+            "WHERE choice_group = ? AND type = 'choice' ORDER BY seq",
+            arrayOf(group)
+        )
+    }
+
     /**
      * Exact lookup for the rendered side of a `[&male:female]` row. The stored
      * `jp_hash` only describes the masculine side, so a female capture reaches the
