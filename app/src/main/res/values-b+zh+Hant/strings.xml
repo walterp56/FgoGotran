@@ -481,6 +481,7 @@
     <string name="story_library_switch_summary">只使用已下載的章節；找不到時顯示提示。</string>
     <string name="story_library_active_chapter">目前章節：%1$s（%2$s）</string>
     <string name="story_library_download_apply">下載並套用</string>
+    <string name="story_library_redownload_apply">重新下載並套用</string>
     <string name="story_library_apply">套用</string>
     <string name="story_library_update">更新</string>
     <string name="story_library_remove">刪除</string>
@@ -505,7 +506,6 @@
     <string name="story_library_browse_chapters">瀏覽章節</string>
     <string name="story_library_api_ready">API 已就緒</string>
     <string name="story_library_api_not_ready">未設定 API</string>
-    <string name="story_library_detail">章節詳情</string>
     <string name="story_library_translation_status">翻譯狀態</string>
     <string name="story_library_translation_finished_note">全章都有譯文。</string>
     <string name="story_library_translation_progressing_note">仍有文本未翻譯。</string>

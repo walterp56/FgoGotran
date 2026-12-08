@@ -231,6 +231,13 @@ fun StoryChapterDetailSheet(
                         ) { Text(stringResource(R.string.story_library_remove)) }
                     }
                 }
+                if (installed && downloadable && (!active || upToDate)) {
+                    TextButton(
+                        modifier = Modifier.align(Alignment.End),
+                        colors = FgoUiColors.textButtonColors(),
+                        onClick = onDownload
+                    ) { Text(stringResource(R.string.story_library_redownload_apply)) }
+                }
             }
         }
     }

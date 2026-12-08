@@ -20,20 +20,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -311,7 +304,6 @@ fun StoryChapterCard(
     onDownload: () -> Unit,
     onApply: () -> Unit,
     onCancel: () -> Unit,
-    onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val busy = install.chapterId == chapter.chapterId && when (install.phase) {
@@ -324,7 +316,6 @@ fun StoryChapterCard(
         install.phase == StoryInstallPhase.FAILED
     val downloadable = StoryCatalogRules.isDownloadable(chapter)
     val newest = StoryCatalogRules.isNewest(chapter)
-    var menuOpen by remember { mutableStateOf(false) }
 
     val meta = buildAnnotatedString {
         append(categoryLabel)
@@ -369,45 +360,6 @@ fun StoryChapterCard(
                         container = Color.Transparent,
                         border = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                     )
-                }
-                Box {
-                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
-                        Text(
-                            text = "⋮",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 15.sp
-                        )
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.story_library_detail)) },
-                            onClick = {
-                                menuOpen = false
-                                onOpenDetail()
-                            }
-                        )
-                        if (installed) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.story_library_download)) },
-                                onClick = {
-                                    menuOpen = false
-                                    onDownload()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.story_library_remove),
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                onClick = {
-                                    menuOpen = false
-                                    onDelete()
-                                }
-                            )
-                        }
-                    }
                 }
             }
 

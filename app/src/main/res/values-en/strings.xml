@@ -480,6 +480,7 @@
     <string name="story_library_switch_summary">Uses only the downloaded chapter; shows a hint when a line is missing.</string>
     <string name="story_library_active_chapter">Active chapter: %1$s (%2$s)</string>
     <string name="story_library_download_apply">Download &amp; apply</string>
+    <string name="story_library_redownload_apply">Redownload &amp; apply</string>
     <string name="story_library_apply">Apply</string>
     <string name="story_library_update">Update</string>
     <string name="story_library_remove">Remove</string>
@@ -504,7 +505,6 @@
     <string name="story_library_browse_chapters">Browse chapters</string>
     <string name="story_library_api_ready">API ready</string>
     <string name="story_library_api_not_ready">API not set</string>
-    <string name="story_library_detail">Chapter details</string>
     <string name="story_library_translation_status">Translation status</string>
     <string name="story_library_translation_finished_note">Every line is translated.</string>
     <string name="story_library_translation_progressing_note">Some lines are still untranslated.</string>

@@ -358,8 +358,7 @@ fun StoryLibraryScreen(
                             installedRefresh++
                         }
                     },
-                    onCancel = { repository.cancelInstall() },
-                    onDelete = { deleteChapterId = chapter.chapterId }
+                    onCancel = { repository.cancelInstall() }
                 )
             }
         }
