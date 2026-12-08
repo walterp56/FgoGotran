@@ -1106,7 +1106,7 @@ class Translator @Inject constructor(
         translateAsName: Boolean = false,
         nameHints: List<NameTranslationHint> = emptyList(),
         forceFreshTranslation: Boolean = false,
-        subtitleReferenceJapanese: List<String> = emptyList(),
+        subtitleReferences: List<DialogueSubtitleReference> = emptyList(),
         subtitleRowCount: Int = 0,
         emphasisRanges: List<EmphasisRange> = emptyList(),
         storyChapter: Boolean = false
@@ -1182,7 +1182,7 @@ class Translator @Inject constructor(
             translateAsName = translateAsName,
             nameHints = nameHints,
             forceFreshTranslation = forceFreshTranslation,
-            subtitleReferenceJapanese = subtitleReferenceJapanese,
+            subtitleReferences = subtitleReferences,
             subtitleRowCount = subtitleRowCount
         )
         return result.withDecodedEmphasis()
@@ -1207,7 +1207,7 @@ class Translator @Inject constructor(
         translateAsName: Boolean = false,
         nameHints: List<NameTranslationHint> = emptyList(),
         forceFreshTranslation: Boolean = false,
-        subtitleReferenceJapanese: List<String> = emptyList(),
+        subtitleReferences: List<DialogueSubtitleReference> = emptyList(),
         subtitleRowCount: Int = 0
     ): TranslateResult {
         val rawNormalizedText = TextNormalizer.normalizeForTranslation(japaneseText)
@@ -1239,7 +1239,6 @@ class Translator @Inject constructor(
             (subtitleRowCount == 0 || (isSpokenSubtitle && !cropMode && !translateAsName && !translateAsChoices)))
         val alignedSubtitleRows = subtitleRowCount.takeIf { it > 1 } ?: 0
         require(alignedSubtitleRows == 0 || normalizedText.lines().size == alignedSubtitleRows)
-        val subtitleReferences = if (isSpokenSubtitle) prepareDialogueSubtitleReferences(subtitleReferenceJapanese) else emptyList()
         val choiceCorrections = mutableListOf<GlossaryOcrCorrection>()
         val normalizedChoices = if (isBattleSubtitle || isSpokenSubtitle) {
             emptyList()
@@ -1348,8 +1347,11 @@ class Translator @Inject constructor(
         val activeCharacterContextCacheIdentity = if (useSakuraPrompt) {
             activeCharacterContext?.cacheIdentityFor(promptTargetLanguage(config), isSakuraModel = true).orEmpty()
         } else preparedGeneralCharacterContext?.cacheIdentity.orEmpty()
-        val sceneContextPolicyKey = if (isSpokenSubtitle && !useSakuraPrompt && subtitleReferences.isNotEmpty()) {
-            "dialogue-source-context-v1:" + hashText(buildDialogueSubtitleReferencePrompt(subtitleReferences))
+        val subtitleReferencePrompt = if (isSpokenSubtitle && !useSakuraPrompt) {
+            buildDialogueSubtitleReferencePrompt(subtitleReferences)
+        } else ""
+        val sceneContextPolicyKey = if (subtitleReferencePrompt.isNotEmpty()) {
+            "dialogue-playback-context-v2:" + hashText(subtitleReferencePrompt)
         } else sceneContextCachePolicyKey(activePreviousDialogueContexts, general = !useSakuraPrompt)
         val promptPolicyKey = when {
             isSpokenSubtitle -> PromptBuilder.dialogueSubtitlePromptVersion(config.targetLanguage) +
@@ -1509,7 +1511,7 @@ class Translator @Inject constructor(
         }
         val userPrompt = if (isSpokenSubtitle && !useSakuraPrompt) {
             buildString {
-                appendPromptSectionText(buildDialogueSubtitleReferencePrompt(subtitleReferences))
+                appendPromptSectionText(subtitleReferencePrompt)
                 appendPromptSectionText(if (alignedSubtitleRows > 0) {
                     promptBuilder.buildDialogueSubtitleRowsPrompt(protectedInput.text.lines(), promptGlossaryEntries)
                 } else promptBuilder.buildUserPrompt(protectedInput.text, emptyList(), promptGlossaryEntries))

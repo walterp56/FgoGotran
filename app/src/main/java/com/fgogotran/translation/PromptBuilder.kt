@@ -189,8 +189,8 @@ class PromptBuilder @Inject constructor() {
         const val BATTLE_PROMPT_VERSION = "battle-subtitle-v12-spoken-dialogue"
         const val PROMPT_VERSION_EN = "jp-en-fgo-target-v10-punctuation"
         const val BATTLE_PROMPT_VERSION_EN = "battle-subtitle-en-v6-spoken-dialogue"
-        const val DIALOGUE_SUBTITLE_PROMPT_VERSION = "dialogue-subtitle-v3-source-repetition"
-        const val DIALOGUE_SUBTITLE_PROMPT_VERSION_EN = "dialogue-subtitle-en-v3-source-repetition"
+        const val DIALOGUE_SUBTITLE_PROMPT_VERSION = "dialogue-subtitle-v4-playback-context"
+        const val DIALOGUE_SUBTITLE_PROMPT_VERSION_EN = "dialogue-subtitle-en-v4-playback-context"
 
         fun dialogueSubtitlePromptVersion(targetLanguage: String): String =
             if (SettingsRepository.normalizeTargetLanguage(targetLanguage) == SettingsRepository.TARGET_LANGUAGE_ENGLISH)

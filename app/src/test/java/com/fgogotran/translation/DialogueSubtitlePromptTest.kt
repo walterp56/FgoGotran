@@ -37,12 +37,62 @@ class DialogueSubtitlePromptTest {
         assertTrue(builder.buildSystemPrompt(context).contains("base〈ruby〉"))
     }
 
-    @Test fun `source context is short reference only and independent of translation completion`() {
-        val references = prepareDialogueSubtitleReferences(listOf("old", "私はククルカン。", "なんだっけ？"))
-        assertEquals(listOf("私はククルカン。", "なんだっけ？"), references)
+    @Test fun `playback keeps earlier Japanese and pairs translations by capture order`() {
+        val playback = DialogueSubtitlePlaybackContext()
+        val opening = playback.capture("私はククルカン。")
+        val second = playback.capture("えーーと……")
+        val third = playback.capture("なんだっけ？")
+        val referencesForFourth = playback.previousEntries()
+        playback.capture("ま、いいですよね。")
+        playback.complete(third, TranslateResult("是什麼來著？", "deepseek", false))
+        playback.complete(second, TranslateResult("untrusted", "deepseek", false, trustedForContext = false))
+        playback.complete(opening, TranslateResult("我是庫庫爾坎。", "deepseek", false))
+        val references = referencesForFourth.map { DialogueSubtitleReference(it.japanese, it.translation) }
+        assertEquals(listOf(
+            DialogueSubtitleReference("私はククルカン。", "我是庫庫爾坎。"),
+            DialogueSubtitleReference("えーーと……"),
+            DialogueSubtitleReference("なんだっけ？", "是什麼來著？")
+        ), references)
         assertEquals("", buildDialogueSubtitleReferencePrompt(emptyList()))
-        assertTrue(buildDialogueSubtitleReferencePrompt(references).contains("translate only the current Japanese"))
-        assertEquals(listOf("short"), prepareDialogueSubtitleReferences(listOf("長".repeat(400), "short")))
+        val prompt = buildDialogueSubtitleReferencePrompt(references)
+        assertTrue(prompt.contains("Translate only the current Japanese"))
+        assertTrue(prompt.contains("Japanese: 私はククルカン。\nTranslation: 我是庫庫爾坎。"))
+        assertFalse(prompt.contains("untrusted"))
+        assertFalse(prompt.contains("ま、いいですよね。"))
+    }
+
+    @Test fun `late results inform queued lines from the same playback only`() {
+        val playback = DialogueSubtitlePlaybackContext()
+        val first = playback.capture("私はククルカン。")
+        val referencesForLastLine = playback.previousEntries()
+        playback.capture("これからよろしくお願いします。")
+        playback.clear()
+        assertTrue(playback.previousEntries().isEmpty())
+        val next = playback.capture("私は謎のアイドルX・オルタ。")
+        playback.complete(first, TranslateResult("我是庫庫爾坎。", "deepseek", false))
+        playback.complete(next, TranslateResult("failed", "deepseek", false, isFailure = true))
+        assertEquals(first, referencesForLastLine.single())
+        assertEquals("我是庫庫爾坎。", referencesForLastLine.single().translation)
+        assertEquals(listOf(next), playback.previousEntries())
+        assertNull(next.translation)
+    }
+
+    @Test fun `long playback keeps all earlier Japanese and translations in order`() {
+        val playback = DialogueSubtitlePlaybackContext()
+        val sources = listOf("始".repeat(40), "旧".repeat(160), "長".repeat(400), "新".repeat(160))
+        val translations = listOf("甲".repeat(300), "乙".repeat(250), "丙".repeat(600), "丁")
+        for ((source, translation) in sources.zip(translations)) {
+            val entry = playback.capture(source)
+            playback.complete(entry, TranslateResult(translation, "deepseek", false))
+        }
+        val references = playback.previousEntries().map { DialogueSubtitleReference(it.japanese, it.translation) }
+        assertEquals(sources, references.map { it.japanese })
+        val prompt = buildDialogueSubtitleReferencePrompt(references)
+        val positions = sources.zip(translations).map { (source, translation) ->
+            prompt.indexOf("Japanese: $source\nTranslation: $translation")
+        }
+        assertTrue(positions.first() >= 0)
+        assertTrue(positions.zipWithNext().all { (left, right) -> left < right })
     }
 
     @Test fun `spoken cache namespace is independent of battle and general in each target`() {
@@ -50,7 +100,7 @@ class DialogueSubtitlePromptTest {
             val version = PromptBuilder.dialogueSubtitlePromptVersion(target)
             assertNotEquals(PromptBuilder.promptVersionFor(target, false), version)
             assertNotEquals(PromptBuilder.promptVersionFor(target, true), version)
-            assertTrue(version.contains("v3-source-repetition"))
+            assertTrue(version.contains("v4-playback-context"))
         }
     }
 

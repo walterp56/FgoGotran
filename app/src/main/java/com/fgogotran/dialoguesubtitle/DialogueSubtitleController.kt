@@ -14,6 +14,8 @@ import com.fgogotran.ocr.OcrEngine
 import com.fgogotran.localization.AppLanguageManager
 import com.fgogotran.subtitle.ScreenOcrWorkflowState
 import com.fgogotran.translation.BattleHistoryReservation
+import com.fgogotran.translation.DialogueSubtitlePlaybackContext
+import com.fgogotran.translation.DialogueSubtitleReference
 import com.fgogotran.translation.SceneTranslateInput
 import com.fgogotran.translation.SessionTranslationHistory
 import com.fgogotran.translation.TextNormalizer
@@ -47,7 +49,10 @@ class DialogueSubtitleController @Inject constructor(
     private val analytics: AppAnalytics
 ) {
     private data class Input(
-        val rows: List<String>, val references: List<String>, val history: BattleHistoryReservation,
+        val rows: List<String>,
+        val references: List<DialogueSubtitlePlaybackContext.Entry>,
+        val contextEntry: DialogueSubtitlePlaybackContext.Entry,
+        val history: BattleHistoryReservation,
         val targetLocale: String
     ) {
         val source get() = rows.joinToString("\n")
@@ -60,7 +65,7 @@ class DialogueSubtitleController @Inject constructor(
     private val presentation = DialogueSubtitlePresentationState<Delivered>()
     private val requests = mutableMapOf<Long, Job>()
     private val inputs = mutableMapOf<Long, Input>()
-    private val referenceSources = ArrayDeque<String>()
+    private val playbackContext = DialogueSubtitlePlaybackContext()
     private var overlay: DialogueSubtitleOverlay? = null
     private var userContext: Context? = null
     private var generation = 0L
@@ -69,8 +74,6 @@ class DialogueSubtitleController @Inject constructor(
     private var width = 0
     private var height = 0
     private var includeRuby = SettingsRepository.DEFAULT_TRANSLATION_INCLUDE_RUBY
-    private var contextEnabled = SettingsRepository.DEFAULT_TRANSLATION_CONTEXT_ENABLED
-    private var contextCount = SettingsRepository.DEFAULT_TRANSLATION_CONTEXT_SCENE_COUNT
     private var currentTargetLocale = SettingsRepository.TARGET_LANGUAGE_SIMPLIFIED
     private var backlogWarned = false
 
@@ -78,8 +81,7 @@ class DialogueSubtitleController @Inject constructor(
         val locale: String,
         val apiProfile: TranslationApiProfile,
         val engine: String,
-        val includeRuby: Boolean,
-        val context: Pair<Boolean, Int>
+        val includeRuby: Boolean
     )
 
     fun init(context: Context) {
@@ -89,16 +91,13 @@ class DialogueSubtitleController @Inject constructor(
             var initialized = false
             combine(
                 settings.targetLanguage, settings.apiProfile, settings.ocrEngine,
-                settings.translationIncludeRuby,
-                combine(settings.translationContextEnabled, settings.translationContextSceneCount, ::Pair)
-            ) { locale, profile, engine, ruby, context ->
-                SubtitleSettings(locale, profile, engine, ruby, context)
+                settings.translationIncludeRuby
+            ) { locale, profile, engine, ruby ->
+                SubtitleSettings(locale, profile, engine, ruby)
             }.distinctUntilChanged().collect { values ->
                 if (initialized && workflow.isDialogue) reset()
                 currentTargetLocale = values.locale
                 includeRuby = values.includeRuby
-                contextEnabled = values.context.first
-                contextCount = values.context.second.coerceIn(0, 2)
                 initialized = true
             }
         }
@@ -146,7 +145,7 @@ class DialogueSubtitleController @Inject constructor(
                 accept(events)
             }
             if (assembler.playbackEnded) {
-                referenceSources.clear()
+                playbackContext.clear()
                 pixels.reset()
                 FgoLogger.debug(TAG, "Dialogue panel ended; final source window has a short render grace; other late results remain in LOG")
             }
@@ -176,14 +175,13 @@ class DialogueSubtitleController @Inject constructor(
                 TranslationRubyPolicy.prepare(SceneTranslateInput(null, row.text, emptyList()), includeRuby)
                     .dialogue.orEmpty()
             }
-            val references = if (contextEnabled) referenceSources.takeLast(contextCount) else emptyList()
+            val references = playbackContext.previousEntries()
+            val contextEntry = playbackContext.capture(preparedRows.joinToString(""))
             val targetLocale = currentTargetLocale
-            inputs[event.id] = Input(preparedRows, references,
+            inputs[event.id] = Input(preparedRows, references, contextEntry,
                 SessionTranslationHistory.reserveDialogueSubtitleEntry("dialogue:$generation:${event.id}", event.source, targetLocale),
                 targetLocale)
             delivery.enqueue(event)
-            referenceSources.addLast(preparedRows.joinToString(""))
-            while (referenceSources.size > 2) referenceSources.removeFirst()
             FgoLogger.debug(TAG, "Queued ${event.id}, backlog=${delivery.size}: ${event.source}")
         }
         pumpTranslations()
@@ -201,11 +199,16 @@ class DialogueSubtitleController @Inject constructor(
                         TranslateResult(input.source, "source-punctuation", true,
                             targetLocale = input.targetLocale, trustedForContext = false, countsAsUsage = false,
                             dialogueSubtitleRows = input.rows)
-                    } else withContext(Dispatchers.IO) {
-                        translator.translate(input.source, maxTokens = 512,
-                            preserveRubyMeaning = TextNormalizer.hasRubyAnnotations(input.source),
-                            promptProfile = TranslationPromptProfile.DIALOGUE_SUBTITLE,
-                            subtitleReferenceJapanese = input.references, subtitleRowCount = input.rows.size)
+                    } else {
+                        // Read completed translations on Main before starting the request. A slower
+                        // earlier request can still contribute its Japanese without blocking this one.
+                        val references = input.references.map { DialogueSubtitleReference(it.japanese, it.translation) }
+                        withContext(Dispatchers.IO) {
+                            translator.translate(input.source, maxTokens = 512,
+                                preserveRubyMeaning = TextNormalizer.hasRubyAnnotations(input.source),
+                                promptProfile = TranslationPromptProfile.DIALOGUE_SUBTITLE,
+                                subtitleReferences = references, subtitleRowCount = input.rows.size)
+                        }
                     }
                     if (version != generation || !workflow.isDialogue) return@launch
                     if (result.isFailure || result.backend == "none" || result.translatedText.isBlank()) {
@@ -217,6 +220,7 @@ class DialogueSubtitleController @Inject constructor(
                         }
                         SessionTranslationHistory.completeDialogueSubtitleEntry(input.history, result.translatedText, result.targetLocale)
                         if (translatedRows.size == event.rows.size && translatedRows.all(String::isNotBlank)) {
+                            playbackContext.complete(input.contextEntry, result)
                             presentation.complete(event, translatedRows, Delivered(result, event), SystemClock.elapsedRealtime())
                         } else FgoLogger.warn(TAG, "Row alignment unavailable for ${event.id}; translation retained in LOG")
                         FgoLogger.debug(TAG, "Translation ready ${event.id}: ${SystemClock.elapsedRealtime() - started}ms, cache=${result.cached}")
@@ -280,13 +284,13 @@ class DialogueSubtitleController @Inject constructor(
     }
     fun suspendObservation() {
         pause()
-        assembler.clear(); referenceSources.clear(); pixels.reset()
+        assembler.clear(); playbackContext.clear(); pixels.reset()
         width = 0; height = 0
     }
     fun reset() {
         generation++; observationGeneration++; paused = true
         requests.values.toList().forEach { it.cancel() }
-        requests.clear(); inputs.clear(); delivery.clear(); presentation.clear(); assembler.clear(); referenceSources.clear(); pixels.reset()
+        requests.clear(); inputs.clear(); delivery.clear(); presentation.clear(); assembler.clear(); playbackContext.clear(); pixels.reset()
         width = 0; height = 0; backlogWarned = false
         overlay?.hide()
     }

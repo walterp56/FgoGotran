@@ -71,4 +71,17 @@ class DialogueSubtitleWorkflowTest {
         assertFalse(overlay.contains(".setMaxLines("))
         assertFalse(overlay.contains(".setEllipsize("))
     }
+
+    @Test fun `summon captures playback references before clearing and ignores the story context setting`() {
+        val controller = source("dialoguesubtitle/DialogueSubtitleController.kt")
+        assertFalse(controller.contains("translationContextEnabled"))
+        assertFalse(controller.contains("translationContextSceneCount"))
+        assertTrue(controller.contains("val references = playbackContext.previousEntries()"))
+        assertTrue(controller.contains("subtitleReferences = references"))
+        val panelEnd = controller.substringAfter("val events = assembler.observe")
+            .substringBefore("private suspend fun recognize")
+        assertTrue(panelEnd.indexOf("accept(events)") in 0 until panelEnd.indexOf("playbackContext.clear()"))
+        val service = source("accessibility/FgoAccessibilityService.kt")
+        assertTrue(service.contains("if (isJapaneseServer() && translationContextEnabled)"))
+    }
 }

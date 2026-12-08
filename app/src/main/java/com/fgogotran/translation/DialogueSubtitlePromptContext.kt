@@ -1,23 +1,54 @@
 package com.fgogotran.translation
 
-/** Source-only snapshots never wait for, or inherit the identity of, a previous API completion. */
-internal fun prepareDialogueSubtitleReferences(sources: List<String>): List<String> {
-    val selected = sources.takeLast(2).map(String::trim).filter(String::isNotEmpty)
-    val output = ArrayDeque<String>()
-    var characters = 0
-    for (source in selected.asReversed()) {
-        // Omit an over-budget reference rather than cutting its sentence in half.
-        if (characters + source.length <= 320) { output.addFirst(source); characters += source.length }
+data class DialogueSubtitleReference(val japanese: String, val translation: String? = null)
+
+/** Main-thread playback history. A queued input captures only entries preceding that input. */
+internal class DialogueSubtitlePlaybackContext {
+    class Entry(val japanese: String) {
+        var translation: String? = null
     }
-    return output.toList()
+
+    private val entries = mutableListOf<Entry>()
+
+    fun previousEntries(): List<Entry> = entries.toList()
+
+    fun capture(japanese: String): Entry {
+        val entry = Entry(japanese.trim())
+        if (entry.japanese.isNotEmpty()) entries.add(entry)
+        return entry
+    }
+
+    fun complete(entry: Entry, result: TranslateResult) {
+        // After clear, only requests already queued in that playback still hold this entry.
+        if (result.trustedForContext && !result.isFailure && result.translatedText.isNotBlank()) {
+            entry.translation = result.translatedText
+        }
+    }
+
+    fun clear() {
+        entries.clear()
+    }
 }
 
-internal fun buildDialogueSubtitleReferencePrompt(sources: List<String>): String =
-    if (sources.isEmpty()) "" else buildPromptSection(
+internal fun buildDialogueSubtitleReferencePrompt(references: List<DialogueSubtitleReference>): String {
+    val blocks = references.mapNotNull { reference ->
+        val japanese = reference.japanese.trim()
+        if (japanese.isEmpty()) return@mapNotNull null
+        val translation = reference.translation?.trim().orEmpty()
+        if (translation.isNotEmpty()) {
+            "Japanese: $japanese\nTranslation: $translation"
+        } else {
+            "Japanese: $japanese"
+        }
+    }
+    if (blocks.isEmpty()) return ""
+    return buildPromptSection(
         "reference_context",
-        "Previous Japanese from this playback is reference only; translate only the current Japanese. " +
-            "Do not assume the same speaker.\n" + sources.joinToString("\n")
+        "Earlier Japanese and translations from this summon playback are reference only. " +
+            "Use prior translations for consistent terminology and tone where appropriate. " +
+            "Translate only the current Japanese. Do not assume the same speaker.\n" + blocks.joinToString("\n\n")
     )
+}
 
 /** Canonical cached/output rows. Never invent alignment by splitting a translated sentence. */
 internal fun dialogueSubtitleTranslatedRows(text: String, expectedCount: Int): List<String>? {
