@@ -8,13 +8,19 @@ import java.text.Normalizer
 /**
  * OCR normalization for the downloaded chapter database.
  *
- * This is the app-side half of the `fgogotran-ocr-v2` contract produced by
+ * This is the app-side half of the `fgogotran-ocr-v3` contract produced by
  * `story_builder/build-story-db.mjs`: the legacy stored key keeps the masculine
- * side of a gender control, the player-name slot keeps a token, ruby readings are
- * dropped, then NFKC, whitespace, the FGO punctuation set, and bar characters
- * (`― — ─ ━`, the `[line N]` rule the game paints) are removed. Both the builder
- * and this object must change together; a mismatch would silently break exact
- * lookup.
+ * side of a gender control, the player-name slot keeps a token, ruby readings and
+ * emphasis markers are dropped, then NFKC, whitespace, the FGO punctuation set, and
+ * bar characters (`― — ─ ━`, the `[line N]` rule the game paints) are removed. Both
+ * the builder and this object must change together; a mismatch would silently break
+ * exact lookup.
+ *
+ * `⟦…⟧` marks the words the game draws emphasis dots above. The marks stay in the
+ * displayed strings, because the overlay paints the dots from them, but OCR never
+ * reads them: [normalize] deletes them before hashing. Packs published before
+ * `fgogotran-ocr-v3` kept the marks inside `jp_norm`/`jp_hash`, so [foldKey] strips
+ * them as well and the fuzzy path still reaches those older rows.
  *
  * The stored key describes only one of the two renderings a `[&male:female]`
  * row can have. [genderVariants] is the additive API used by the app-side index:
@@ -42,6 +48,9 @@ object StoryOcrNormalizer {
     private val masterName = Regex("\\[%(\\d+)\\]")
     private val masterNameToken = Regex("%\\d+")
     private val ruby = Regex("〈[^〉]*〉")
+    // `⟦…⟧` is the pack's emphasis mark: presentation, not text. OCR never reads it,
+    // so it must leave the key or every marked row misses its own capture.
+    private val emphasis = Regex("[\\u27E6\\u27E7]")
     private val spaces = Regex("[\\s\\u3000]+")
     // `・` is the source middle dot, but OCR reports the same glyph as the Latin `·` (U+00B7)
     // or a bullet `•` (U+2022) on large spaced-out titles. Both are punctuation and must leave
@@ -66,6 +75,7 @@ object StoryOcrNormalizer {
         }
         .replace(masterName, "%$1")
         .replace(ruby, "")
+        .replace(emphasis, "")
         .let { Normalizer.normalize(it, Normalizer.Form.NFKC) }
         .replace(spaces, "")
         .replace(punctuation, "")
@@ -159,9 +169,16 @@ object StoryOcrNormalizer {
      */
     fun fuzzyKey(text: String): String = foldKey(normalize(text))
 
-    /** Folds a [normalize]d string; exposed so the builder/test side can mirror it. */
+    /**
+     * Folds a [normalize]d string; exposed so the builder/test side can mirror it.
+     *
+     * Packs published before `fgogotran-ocr-v3` keep the `⟦…⟧` emphasis marks inside
+     * `jp_norm`, so the marks are dropped here too: such a row folds onto the same key
+     * as the plain OCR reading, and the fuzzy path still reaches it.
+     */
     fun foldKey(normalized: String): String = KanaFold.smallKana(
         normalized
+            .replace(emphasis, "")
             .replace(waveDashes, "~")
             .replace(horizontalBars, "ー")
             .replace('一', 'ー')

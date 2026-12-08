@@ -317,4 +317,29 @@ class StoryOcrNormalizerTest {
         assertEquals("本文", DialogueSize.strip("⟬S⟭本文"))
         assertEquals("本文", DialogueSize.strip("本文"))
     }
+
+    /**
+     * `⟦…⟧` marks the words the game draws emphasis dots above (fixture copied from the
+     * built `main-501.db`). OCR never reads the marks, so they are presentation and must
+     * leave the key, exactly like the size marker — otherwise the row misses its capture.
+     */
+    @Test
+    fun `emphasis marks do not change the matching key`() {
+        val plain = "(僕は……これを……飲まなくては……!)"
+        val marked = "（僕は……⟦これを⟧……⟦飲まなくては⟧……！）"
+        assertEquals("僕はこれを飲まなくては", StoryOcrNormalizer.normalize(marked))
+        assertEquals("b9a27d6455d386271ca8e9c3daebb9402d417a30", StoryOcrNormalizer.hash(marked))
+        assertEquals(StoryOcrNormalizer.hash(plain), StoryOcrNormalizer.hash(marked))
+        assertEquals(StoryOcrNormalizer.fuzzyKey(plain), StoryOcrNormalizer.fuzzyKey(marked))
+    }
+
+    /** `fgogotran-ocr-v2` packs kept the marks in `jp_norm`; the fuzzy path must still fit them. */
+    @Test
+    fun `a v2 stored key with emphasis marks folds onto the plain key`() {
+        val storedNorm = "僕は⟦これを⟧⟦飲まなくては⟧"
+        assertEquals(
+            StoryOcrNormalizer.fuzzyKey("(僕は……これを……飲まなくては……!)"),
+            StoryOcrNormalizer.foldKey(storedNorm)
+        )
+    }
 }

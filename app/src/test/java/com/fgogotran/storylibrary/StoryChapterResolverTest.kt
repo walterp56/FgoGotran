@@ -483,6 +483,18 @@ class StoryChapterResolverTest {
         assertEquals(listOf(EmphasisRange(2, 3)), scene.dialogue?.emphasisRanges)
     }
 
+    /**
+     * The pack marks the words the game draws emphasis dots above with `⟦…⟧`; OCR never reads
+     * those marks, so the stored key drops them and the plain reading still resolves.
+     */
+    @Test
+    fun `a pack line marked with emphasis dots matches the plain reading`() = runBlocking {
+        val scene = resolver.translateScene(
+            SceneTranslateInput(null, "(僕は……これを……飲まなくては……!)", emptyList())
+        )!!
+        assertEquals("（我……這個……非得喝下去……！）", scene.dialogue?.translatedText)
+    }
+
     /** A matched row carries the stored line, so bilingual display never shows OCR damage. */
     @Test
     fun `a matched line carries the stored japanese`() = runBlocking {
@@ -589,7 +601,7 @@ class StoryChapterResolverTest {
             meta(raw, "chapter_id", CHAPTER)
             meta(raw, "content_version", "test")
             meta(raw, "status", "finished")
-            meta(raw, "entry_count", "20")
+            meta(raw, "entry_count", "21")
             insert(raw, 1, "スラノッブ", "スラニョっ！？", "史萊姆阿信", "史萊諾！？")
             insert(raw, 2, "オルガマリー", "そうですね。", "奧爾嘉瑪麗", "說得也是。")
             // Both normalize to `だって`, so only the frame kind can separate them.
@@ -637,6 +649,13 @@ class StoryChapterResolverTest {
             insert(
                 raw, 20, "", "なにしてん[&だ:の]、社長", "", "你在說什麼啊，社長",
                 type = "choice", script = "s9"
+            )
+            // The pack marks the words the game draws emphasis dots above with `⟦…⟧`;
+            // OCR never reads those marks, so the stored key drops them and the plain
+            // reading still resolves.
+            insert(
+                raw, 21, "ジキル", "（僕は……⟦これを⟧……⟦飲まなくては⟧……！）",
+                "傑基爾", "（我……這個……非得喝下去……！）", script = "s10"
             )
             for ((script, jp, seq) in listOf(
                 Triple("s1", "スラニョっ！？", 1),

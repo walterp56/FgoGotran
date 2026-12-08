@@ -57,7 +57,7 @@ const LOCALES = {
 };
 const SCHEMA_VERSION = 1;
 const BUILDER = 'story_builder/build-story-db.mjs v1';
-const NORMALIZATION = 'fgogotran-ocr-v2';
+const NORMALIZATION = 'fgogotran-ocr-v3';
 const GENDER_CONTROL = /\[&([^:\]]*):([^\]]*)\]/;
 const GENDER_MALE = 'male';
 const GENDER_FEMALE = 'female';
@@ -72,12 +72,18 @@ const sha1 = (value) => createHash('sha1').update(value).digest('hex');
 
 // Same normalization contract as
 // app/src/main/java/com/fgogotran/storylibrary/StoryOcrNormalizer.kt: gender control keeps the
-// male side, the player name keeps a token, ruby readings are dropped, then NFKC, whitespace,
-// and punctuation are removed. `\u00B7` / `\u2022` are the middle-dot forms OCR reports for `・`
-// on large spaced-out titles, so they are punctuation on both sides of the lookup.
+// male side, the player name keeps a token, ruby readings are dropped, emphasis markers are
+// dropped, then NFKC, whitespace, and punctuation are removed. `\u00B7` / `\u2022` are the
+// middle-dot forms OCR reports for `・` on large spaced-out titles, so they are punctuation on
+// both sides of the lookup.
 const genderControl = /\[&([^:\]]*):([^\]]*)\]/g;
 const masterName = /\[%(\d+)\]/g;
 const ruby = /〈[^〉]*〉/g;
+// `⟦…⟧` marks the words the game draws emphasis dots above. The app paints the dots from
+// these marks, so they stay in the displayed strings, but the OCR reading never contains
+// them: like the size marker and ruby readings they are presentation and must leave the
+// lookup key, or every marked row would stop matching its own capture.
+const emphasis = /[\u27E6\u27E7]/g;
 const spaces = /[\s\u3000]+/g;
 const punctuation = /[。、，．,.！？!?…‥・：:；;「」『』（）()\[\]［］〈〉《》\u2015\u2014\u2500\u2501\u00B7\u2022]/g;
 function normalizeJp(text) {
@@ -87,6 +93,7 @@ function normalizeJp(text) {
     .replace(genderControl, (_, male, female) => male || female)
     .replace(masterName, '%$1')
     .replace(ruby, '')
+    .replace(emphasis, '')
     .normalize('NFKC')
     .replace(spaces, '')
     .replace(punctuation, '');
