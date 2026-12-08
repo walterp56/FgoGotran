@@ -99,7 +99,7 @@ fun StoryLibraryScreen(
     val announcements by repository.announcementsState.collectAsStateWithLifecycle()
     val install by repository.installState.collectAsStateWithLifecycle()
     val enabled by settingsRepository.storyChapterDbEnabled.collectAsStateWithLifecycle(initialValue = false)
-    val fastOcr by settingsRepository.storyChapterFastOcr.collectAsStateWithLifecycle(initialValue = true)
+    val fuzzyMatch by settingsRepository.storyChapterFuzzyMatch.collectAsStateWithLifecycle(initialValue = true)
     val apiFallback by settingsRepository.storyChapterApiFallback.collectAsStateWithLifecycle(initialValue = false)
     val apiReady by settingsRepository.translationApiReady.collectAsStateWithLifecycle(initialValue = false)
     val activeChapterId by settingsRepository.storyChapterId.collectAsStateWithLifecycle(initialValue = "")
@@ -369,18 +369,13 @@ fun StoryLibraryScreen(
     if (showSettings) {
         StorySettingsSheet(
             enabled = enabled,
-            ocrEnabled = fastOcr,
+            fuzzyEnabled = fuzzyMatch,
             apiFallback = apiFallback,
             apiReady = apiReady,
             hasChapter = hasChapter,
             onEnabledChange = { checked -> scope.launch { repository.setEnabled(checked) } },
-            onOcrChange = { checked ->
-                scope.launch {
-                    // One switch owns both story-only OCR features: the region-based
-                    // reader and the tolerant pack matcher.
-                    settingsRepository.setStoryChapterFastOcr(checked)
-                    settingsRepository.setStoryChapterFuzzyMatch(checked)
-                }
+            onFuzzyChange = { checked ->
+                scope.launch { settingsRepository.setStoryChapterFuzzyMatch(checked) }
             },
             onApiFallbackChange = { checked -> scope.launch { settingsRepository.setStoryChapterApiFallback(checked) } },
             onDismiss = { showSettings = false }

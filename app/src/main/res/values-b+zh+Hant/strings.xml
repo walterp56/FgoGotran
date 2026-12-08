@@ -499,8 +499,8 @@
     <string name="story_library_disabled_badge">已停用</string>
     <string name="story_library_applied_badge">已套用</string>
     <string name="story_library_settings_hint">只影響遊戲內劇情。</string>
-    <string name="story_library_ocr_title">劇情庫專用 OCR</string>
-    <string name="story_library_ocr_summary">只讀對話、名字與選項區域，並容忍漏字；關閉後改用一般 OCR。</string>
+    <string name="story_library_ocr_title">劇情庫模糊比對</string>
+    <string name="story_library_ocr_summary">容忍 OCR 漏字與近似寫法；關閉後只接受精確比對。</string>
     <string name="story_library_search_hint">搜尋章節、活動</string>
     <string name="story_library_filter_downloaded">已下載</string>
     <string name="story_library_no_chapter">尚未選擇章節</string>
@@ -529,8 +529,6 @@
     <string name="story_chapter_text_not_found">未在所選章節（%1$s）中找到這句文本。請確認 FGO 已開啟該章節；若是新發布的子章節，請在劇情庫中點「更新」。</string>
     <string name="story_chapter_fuzzy_title">容錯比對 OCR 文字</string>
     <string name="story_chapter_fuzzy_summary">OCR 漏字或把「～」辨識成「〜」時也盡量對上劇情庫。比對不確定時保留原文，不會亂猜。</string>
-    <string name="story_library_fast_ocr_title">快速 Story OCR</string>
-    <string name="story_library_fast_ocr_summary">劇情庫改用專為查表設計的 OCR：只讀固定的對話、名字與選項區域，命中就結束。關閉後改回原本給 API 使用的辨識流程。</string>
     <string name="story_library_api_fallback_title">API 備援</string>
     <string name="story_library_api_fallback_summary">未命中時前 2 條由 API 補譯；連續 3 條未命中即停止並提示。</string>
     <string name="story_api_fallback_warning">未打包的章節：劇情庫沒有這一章的翻譯，已停止補譯；請在劇情庫下載。</string>

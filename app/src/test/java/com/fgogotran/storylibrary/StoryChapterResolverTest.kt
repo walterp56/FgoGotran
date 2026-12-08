@@ -287,34 +287,15 @@ class StoryChapterResolverTest {
     }
 
     /**
-     * The Story Library OCR accepts a fast read only when the pack agrees with it, and the
-     * probe must not move the flow: the real lookup runs a moment later.
-     */
-    @Test
-    fun `the fast-path probe answers without changing the flow`() = runBlocking {
-        assertTrue(resolver.probe("スラニョっ！？", "", StoryChapterResolver.LineKind.DIALOGUE))
-        assertFalse(resolver.probe("まったく別の文章です", "", StoryChapterResolver.LineKind.DIALOGUE))
-        // No flow was established, so the ambiguous line is still a miss, not a guess.
-        val miss = resolver.translateLine(
-            "はい。", "", StoryChapterResolver.LineKind.DIALOGUE
-        ) as StoryChapterResolver.LineResult.Miss
-        assertEquals(false, miss.chapterMismatch)
-        // Punctuation-only reads resolve through the stored dialog as well.
-        assertTrue(resolver.probe("……", "村人", StoryChapterResolver.LineKind.DIALOGUE))
-        assertTrue(resolver.probe("……", "", StoryChapterResolver.LineKind.CHOICE))
-    }
-
-    /**
      * Real capture: the stylized `オオオォ……。` came back as `才才才才……。` from both
      * crops, with high confidence, and the two readings share no bigram — no score
      * threshold reaches them. The flow still identifies the frame, so the expected line
-     * is taken, and the fast-path probe agrees on the first attempt.
+     * is taken.
      */
     @Test
     fun `a read the pack cannot explain resolves from the confirmed flow`() = runBlocking {
         val first = resolver.translateScene(SceneTranslateInput("", "スラニョっ！？", emptyList()))!!
         assertEquals("史萊諾！？", first.dialogue?.translatedText)
-        assertTrue(resolver.probe("才才才才才", "オルガマリー", StoryChapterResolver.LineKind.DIALOGUE))
         val scene = resolver.translateScene(
             SceneTranslateInput("オルガマリー", "才才才才才", emptyList())
         )!!
@@ -368,29 +349,29 @@ class StoryChapterResolverTest {
     /** Without a freshly confirmed line the flow says nothing about the frame on screen. */
     @Test
     fun `the flow inference needs a freshly confirmed line`() = runBlocking {
-        // No line has resolved yet.
-        assertFalse(resolver.probe("才才才才才", "オルガマリー", StoryChapterResolver.LineKind.DIALOGUE))
         resolver.translateLine("スラニョっ！？", "", StoryChapterResolver.LineKind.DIALOGUE)
-        assertTrue(resolver.probe("才才才才才", "オルガマリー", StoryChapterResolver.LineKind.DIALOGUE))
         // One miss means the reader may have skipped, so the flow no longer speaks for
-        // the frame. The probe answers the same lookup without registering a miss.
+        // the frame and the ambiguous read stays a miss.
         assertTrue(
             resolver.translateLine(
                 "まったく別の文章です", "", StoryChapterResolver.LineKind.DIALOGUE
             ) is StoryChapterResolver.LineResult.Miss
         )
-        assertFalse(resolver.probe("才才才才才", "オルガマリー", StoryChapterResolver.LineKind.DIALOGUE))
+        assertTrue(
+            resolver.translateLine(
+                "才才才才才", "オルガマリー", StoryChapterResolver.LineKind.DIALOGUE
+            ) is StoryChapterResolver.LineResult.Miss
+        )
     }
 
     /**
-     * Real capture from the event: the fast read lost the bar and read the variant kanji
-     * (`一「絶劔…`), so it must fall back; the pipeline read keeps the ruby and drops the
+     * Real capture from the event: the damaged read lost the bar and read the variant kanji
+     * (`一「絶劔…`), so it must not match; the pipeline read keeps the ruby and drops the
      * kanji, and the scene opening still identifies the script.
      */
     @Test
     fun `a damaged scene opening identifies the new scene`() = runBlocking {
         resolver.translateLine("スラニョっ！？", "", StoryChapterResolver.LineKind.DIALOGUE)
-        assertFalse(resolver.probe("一「絶劔！！無穹一閃』！", "沖田オルタ", StoryChapterResolver.LineKind.DIALOGUE))
         val hit = resolver.translateLine(
             "───『絶〈ぜっけん〉！！無穹一〈むきゅういっせん〉閃』！",
             "沖田オルタ",

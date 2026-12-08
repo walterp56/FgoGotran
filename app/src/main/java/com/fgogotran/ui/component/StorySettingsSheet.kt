@@ -43,12 +43,12 @@ import com.fgogotran.ui.theme.FgoUiColors
 @Composable
 fun StorySettingsSheet(
     enabled: Boolean,
-    ocrEnabled: Boolean,
+    fuzzyEnabled: Boolean,
     apiFallback: Boolean,
     apiReady: Boolean,
     hasChapter: Boolean,
     onEnabledChange: (Boolean) -> Unit,
-    onOcrChange: (Boolean) -> Unit,
+    onFuzzyChange: (Boolean) -> Unit,
     onApiFallbackChange: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -90,9 +90,9 @@ fun StorySettingsSheet(
                 symbol = "⌕",
                 title = stringResource(R.string.story_library_ocr_title),
                 summary = stringResource(R.string.story_library_ocr_summary),
-                checked = ocrEnabled,
+                checked = fuzzyEnabled,
                 switchEnabled = hasChapter,
-                onChange = onOcrChange
+                onChange = onFuzzyChange
             )
             HorizontalDivider()
             SettingRow(

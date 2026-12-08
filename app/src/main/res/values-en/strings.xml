@@ -498,8 +498,8 @@
     <string name="story_library_disabled_badge">Disabled</string>
     <string name="story_library_applied_badge">Applied</string>
     <string name="story_library_settings_hint">Only affects in-game story.</string>
-    <string name="story_library_ocr_title">Story library OCR</string>
-    <string name="story_library_ocr_summary">Reads only the dialogue, name and choice regions, and tolerates missing glyphs. Turn off to use the general OCR.</string>
+    <string name="story_library_ocr_title">Fuzzy story matching</string>
+    <string name="story_library_ocr_summary">Tolerates OCR slips and near-identical wording; turn off to accept exact matches only.</string>
     <string name="story_library_search_hint">Search chapters or events</string>
     <string name="story_library_filter_downloaded">Downloaded</string>
     <string name="story_library_no_chapter">No chapter selected</string>
@@ -528,8 +528,6 @@
     <string name="story_chapter_text_not_found">This line was not found in the selected chapter (%1$s). Check that FGO is on that chapter; for a newly released sub-chapter, tap Update in Story Library.</string>
     <string name="story_chapter_fuzzy_title">Tolerant OCR matching</string>
     <string name="story_chapter_fuzzy_summary">Still match the chapter database when OCR drops a character or reads ～ as 〜. Ambiguous lines keep the original text instead of guessing.</string>
-    <string name="story_library_fast_ocr_title">Fast story OCR</string>
-    <string name="story_library_fast_ocr_summary">The story library reads the fixed dialogue, name, and choice areas with a lookup-oriented OCR and stops as soon as the pack matches. Turn this off to use the API pipeline instead.</string>
     <string name="story_library_api_fallback_title">API fallback</string>
     <string name="story_library_api_fallback_summary">The first 2 misses are translated by the API; 3 misses in a row stop the fallback and show a hint.</string>
     <string name="story_api_fallback_warning">Chapter not in the story pack: the library has no translation for it, so API fallback stopped. Download it in the story library.</string>

@@ -103,7 +103,6 @@ class SettingsRepository @Inject constructor(
         val KEY_STORY_CHAPTER_VERSION = stringPreferencesKey("story_chapter_version")
         val KEY_STORY_CHAPTER_SHA256 = stringPreferencesKey("story_chapter_sha256")
         val KEY_STORY_CHAPTER_FUZZY_MATCH = booleanPreferencesKey("story_chapter_fuzzy_match")
-        val KEY_STORY_CHAPTER_FAST_OCR = booleanPreferencesKey("story_chapter_fast_ocr")
         val KEY_STORY_CHAPTER_API_FALLBACK = booleanPreferencesKey("story_chapter_api_fallback")
         val KEY_FOREGROUND_TEST_OVERRIDE_ENABLED = booleanPreferencesKey("foreground_test_override_enabled")
         val KEY_OCR_ENGINE = stringPreferencesKey("ocr_engine")
@@ -1403,14 +1402,6 @@ class SettingsRepository @Inject constructor(
     }
 
     /**
-     * Whether story frames use the Story Library OCR instead of the API pipeline. Default
-     * on; turning it off runs exactly the pipeline that predates the fast path.
-     */
-    val storyChapterFastOcr: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[KEY_STORY_CHAPTER_FAST_OCR] ?: true
-    }
-
-    /**
      * Whether a Story Library miss may fall back to the API. Default off.
      *
      * The switch is only useful together with a usable API configuration; the caller also
@@ -1423,11 +1414,6 @@ class SettingsRepository @Inject constructor(
     suspend fun setStoryChapterDbEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_STORY_CHAPTER_DB_ENABLED] = enabled }
         FgoLogger.debug(tag, "Setting updated: story_chapter_db_enabled=$enabled")
-    }
-
-    suspend fun setStoryChapterFastOcr(enabled: Boolean) {
-        context.dataStore.edit { it[KEY_STORY_CHAPTER_FAST_OCR] = enabled }
-        FgoLogger.debug(tag, "Setting updated: story_chapter_fast_ocr=$enabled")
     }
 
     suspend fun setStoryChapterApiFallback(enabled: Boolean) {
