@@ -68,13 +68,6 @@ fun StorySettingsSheet(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
-            Text(
-                text = stringResource(R.string.story_library_settings_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 3.dp, bottom = 6.dp)
-            )
-
             SettingRow(
                 symbol = "◉",
                 title = stringResource(R.string.story_library_switch_title),
