@@ -367,6 +367,25 @@ class SettingsRepository @Inject constructor(
             else -> TARGET_LANGUAGE_SIMPLIFIED
         }
 
+        /** Translation language a first launch should store, or null when one already exists. */
+        internal fun initialTargetLanguageFor(current: String?, uiLanguageTag: String): String? =
+            if (current == null) normalizeTargetLanguage(uiLanguageTag) else null
+
+        /**
+         * Writes [uiLanguageTag]'s translation language when the store has no target yet.
+         * The store is a parameter so a fresh preferences file can be exercised in tests.
+         */
+        internal suspend fun seedInitialTargetLanguage(
+            store: DataStore<Preferences>,
+            uiLanguageTag: String
+        ) {
+            val current = store.data.first()[KEY_TARGET_LANGUAGE]
+            val seeded = initialTargetLanguageFor(current, uiLanguageTag) ?: return
+            store.edit { prefs ->
+                if (prefs[KEY_TARGET_LANGUAGE] == null) prefs[KEY_TARGET_LANGUAGE] = seeded
+            }
+        }
+
         fun normalizeGameServer(server: String): String =
             server.takeIf { it in SUPPORTED_GAME_SERVERS } ?: DEFAULT_GAME_SERVER
 
@@ -1206,6 +1225,15 @@ class SettingsRepository @Inject constructor(
         val normalizedLocale = normalizeTargetLanguage(locale)
         context.dataStore.edit { it[KEY_TARGET_LANGUAGE] = normalizedLocale }
         FgoLogger.debug(tag, "Setting updated: target_language=$normalizedLocale")
+    }
+
+    /**
+     * Stores the interface language as the translation language exactly once, for a user who
+     * has never picked one. The stored value behaves like a normal setting, so later
+     * UI-language changes do not move the translation language.
+     */
+    suspend fun seedInitialTargetLanguageIfUnset(uiLanguageTag: String) {
+        seedInitialTargetLanguage(context.dataStore, uiLanguageTag)
     }
 
     suspend fun getGameServer(): String {

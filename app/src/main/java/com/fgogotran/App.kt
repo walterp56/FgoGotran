@@ -1,7 +1,14 @@
 package com.fgogotran
 
 import android.app.Application
+import com.fgogotran.data.SettingsRepository
+import com.fgogotran.localization.AppLanguageManager
 import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Application entry point for Hilt dependency injection.
@@ -12,4 +19,22 @@ import dagger.hilt.android.HiltAndroidApp
  * providers are created lazily on first access.
  */
 @HiltAndroidApp
-class App : Application()
+class App : Application() {
+
+    @Inject lateinit var settingsRepository: SettingsRepository
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate() {
+        super.onCreate()
+        // A translation language is only stored once someone picks one, so a fresh install
+        // always started in Simplified Chinese even on a Traditional Chinese or English
+        // interface. Store the interface language on the first launch; afterwards it is a
+        // normal setting and later UI-language changes never move it.
+        scope.launch {
+            settingsRepository.seedInitialTargetLanguageIfUnset(
+                AppLanguageManager.effectiveLanguageTag(this@App)
+            )
+        }
+    }
+}

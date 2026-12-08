@@ -201,12 +201,21 @@ object AppLanguageManager {
         FgoLogger.info(TAG, "UI language updated: $normalized")
     }
 
-    /** Applies an explicit UI locale to Activity and View-based contexts. */
+    /**
+     * Applies an explicit UI locale to Activity and View-based contexts.
+     *
+     * Unsupported system languages use the English interface, so they need the same wrapping;
+     * otherwise Android resolves strings from `values/`, which is Simplified Chinese.
+     */
     fun wrap(context: Context): Context {
         val language = getLanguage(context)
-        if (language == LANGUAGE_SYSTEM) return context
+        val wrapped = when {
+            language != LANGUAGE_SYSTEM -> language
+            needsEnglishFallback(context) -> LANGUAGE_ENGLISH
+            else -> return context
+        }
 
-        val locale = Locale.forLanguageTag(language)
+        val locale = Locale.forLanguageTag(wrapped)
         val configuration = Configuration(context.resources.configuration)
         configuration.setLocales(LocaleList(locale))
         return context.createConfigurationContext(configuration)
@@ -279,13 +288,10 @@ object AppLanguageManager {
     }
 
     private fun resolveSystemLanguage(context: Context): String {
-        val locales = context.resources.configuration.locales
-        val locale = if (locales.size() == 0) Locale.getDefault() else locales[0]
-        if (locale.language.equals("en", ignoreCase = true)) {
-            return LANGUAGE_ENGLISH
-        }
+        val locale = systemLocale(context)
         if (!locale.language.equals("zh", ignoreCase = true)) {
-            return LANGUAGE_SIMPLIFIED
+            // English and every unsupported language use the English interface.
+            return LANGUAGE_ENGLISH
         }
         val script = locale.script
         val region = locale.country.uppercase(Locale.ROOT)
@@ -294,6 +300,17 @@ object AppLanguageManager {
         } else {
             LANGUAGE_SIMPLIFIED
         }
+    }
+
+    private fun systemLocale(context: Context): Locale {
+        val locales = context.resources.configuration.locales
+        return if (locales.size() == 0) Locale.getDefault() else locales[0]
+    }
+
+    private fun needsEnglishFallback(context: Context): Boolean {
+        val language = systemLocale(context).language
+        return !language.equals("en", ignoreCase = true) &&
+            !language.equals("zh", ignoreCase = true)
     }
 
     fun normalizeLanguage(language: String): String =
