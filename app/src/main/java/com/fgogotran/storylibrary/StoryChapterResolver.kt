@@ -290,8 +290,6 @@ class StoryChapterResolver @Inject constructor(
             flowSeq = lastSeq
         )?.let { return it }
 
-        if (!fuzzyMatchingEnabled()) return null
-
         // The reader is inside a confirmed script: story order is the strongest
         // prior, so a partially recognized line resolves to its logical position
         // before the whole pack is searched.
@@ -540,7 +538,7 @@ class StoryChapterResolver @Inject constructor(
         return database.rowBySeq(match.entry.id)
     }
 
-    private suspend fun matchChoice(
+    private fun matchChoice(
         database: StoryChapterDatabase,
         text: String,
         dialogueRow: StoryChapterDatabase.Row?,
@@ -568,7 +566,6 @@ class StoryChapterResolver @Inject constructor(
             flowScriptId = dialogueRow?.scriptId ?: lastScriptId,
             flowSeq = dialogueRow?.seq ?: lastSeq
         )?.let { return it }
-        if (!fuzzyMatchingEnabled()) return null
         // A choice has no speaker and only a few characters, so a whole-pack approximate
         // hit is another scene's button far more often than an OCR slip. Only the script
         // of the confirmed flow may answer; without one, only an exact row may.
@@ -591,7 +588,7 @@ class StoryChapterResolver @Inject constructor(
      * rendered capture. Both sides are reduced to the template instead: the exact
      * template wins first, then the same approximate rule as an ordinary line.
      */
-    private suspend fun matchSlot(
+    private fun matchSlot(
         database: StoryChapterDatabase,
         text: String,
         playerName: String,
@@ -616,7 +613,6 @@ class StoryChapterResolver @Inject constructor(
                 return row
             }
         }
-        if (!fuzzyMatchingEnabled()) return null
         // A choice slot obeys the same script-bound rule as an ordinary choice.
         if (choice && flowScriptId == null) return null
 
@@ -678,7 +674,7 @@ class StoryChapterResolver @Inject constructor(
     }
 
     /** Exact speaker lookup first; the approximate lookup only runs on a miss. */
-    private suspend fun resolveName(
+    private fun resolveName(
         database: StoryChapterDatabase,
         speaker: String,
         locale: StoryLocale
@@ -691,14 +687,10 @@ class StoryChapterResolver @Inject constructor(
             FgoLogger.debug(tag, "Story speaker matched with a plate suffix: $key")
             return targets
         }
-        if (!fuzzyMatchingEnabled()) return null
         val targets = database.fuzzyNameTargets(key, locale, lastScriptId, lastSeq) ?: return null
         FgoLogger.debug(tag, "Story speaker matched approximately: $key")
         return targets
     }
-
-    private suspend fun fuzzyMatchingEnabled(): Boolean =
-        settingsRepository.storyChapterFuzzyMatch.first()
 
     private fun flowExpected(database: StoryChapterDatabase): StoryChapterDatabase.Row? {
         val script = lastScriptId ?: return null

@@ -102,7 +102,6 @@ class SettingsRepository @Inject constructor(
         val KEY_STORY_CHAPTER_ID = stringPreferencesKey("story_chapter_id")
         val KEY_STORY_CHAPTER_VERSION = stringPreferencesKey("story_chapter_version")
         val KEY_STORY_CHAPTER_SHA256 = stringPreferencesKey("story_chapter_sha256")
-        val KEY_STORY_CHAPTER_FUZZY_MATCH = booleanPreferencesKey("story_chapter_fuzzy_match")
         val KEY_STORY_CHAPTER_API_FALLBACK = booleanPreferencesKey("story_chapter_api_fallback")
         val KEY_FOREGROUND_TEST_OVERRIDE_ENABLED = booleanPreferencesKey("foreground_test_override_enabled")
         val KEY_OCR_ENGINE = stringPreferencesKey("ocr_engine")
@@ -1396,11 +1395,6 @@ class SettingsRepository @Inject constructor(
         prefs[KEY_STORY_CHAPTER_SHA256] ?: ""
     }
 
-    /** Whether OCR lines may match the chapter pack approximately. Default on. */
-    val storyChapterFuzzyMatch: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[KEY_STORY_CHAPTER_FUZZY_MATCH] ?: true
-    }
-
     /**
      * Whether a Story Library miss may fall back to the API. Default off.
      *
@@ -1419,11 +1413,6 @@ class SettingsRepository @Inject constructor(
     suspend fun setStoryChapterApiFallback(enabled: Boolean) {
         context.dataStore.edit { it[KEY_STORY_CHAPTER_API_FALLBACK] = enabled }
         FgoLogger.debug(tag, "Setting updated: story_chapter_api_fallback=$enabled")
-    }
-
-    suspend fun setStoryChapterFuzzyMatch(enabled: Boolean) {
-        context.dataStore.edit { it[KEY_STORY_CHAPTER_FUZZY_MATCH] = enabled }
-        FgoLogger.debug(tag, "Setting updated: story_chapter_fuzzy_match=$enabled")
     }
 
     suspend fun setStoryChapter(chapterId: String, contentVersion: String, sha256: String) {

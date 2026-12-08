@@ -500,8 +500,6 @@
     <string name="story_library_disabled_badge">已停用</string>
     <string name="story_library_applied_badge">已套用</string>
     <string name="story_library_settings_hint">只影响游戏内剧情。</string>
-    <string name="story_library_ocr_title">剧情库模糊匹配</string>
-    <string name="story_library_ocr_summary">容忍 OCR 漏字与近似写法；关闭后只接受精确匹配。</string>
     <string name="story_library_search_hint">搜索章节、活动</string>
     <string name="story_library_filter_downloaded">已下载</string>
     <string name="story_library_no_chapter">尚未选择章节</string>
@@ -528,15 +526,13 @@
     <string name="story_library_settings_button">设置</string>
     <string name="story_library_refresh_short">整理</string>
     <string name="story_chapter_text_not_found">未在所选章节（%1$s）中找到这句文本。请确认 FGO 已打开该章节；若是新发布的子章节，请在剧情库中点“更新”。</string>
-    <string name="story_chapter_fuzzy_title">容错匹配 OCR 文本</string>
-    <string name="story_chapter_fuzzy_summary">OCR 漏字或把「～」认成「〜」时也尽量对上剧情库。拿不准时保留原文，不会乱猜。</string>
     <string name="story_library_api_fallback_title">API 补译</string>
     <string name="story_library_api_fallback_summary">未命中时前 2 条由 API 补译；连续 3 条未命中即停止并提示。</string>
     <string name="story_api_fallback_warning">未打包的章节：剧情库没有这一章的翻译，已停止补译；请在剧情库下载。</string>
     <string name="story_api_fallback_api_warning">API 连续 3 次翻译失败，回退暂停 60 秒；请检查网络或 API 设置。</string>
     <string name="story_api_fallback_no_backup_warning">剧情库没有这一章：可以重试，或开启 API 备援（填入 API Key）。</string>
     <string name="story_api_fallback_auth_warning">API Key 无效或额度不足，已暂停回退。请检查 API 设置。</string>
-    <string name="story_api_fallback_unreadable_warning">连续 3 行没有识别到文字，请检查快速 Story OCR 或画面遮挡。</string>
+    <string name="story_api_fallback_unreadable_warning">连续 3 行没有识别到文字，请检查画面遮挡或截图是否正常。</string>
 </resources>
 
 

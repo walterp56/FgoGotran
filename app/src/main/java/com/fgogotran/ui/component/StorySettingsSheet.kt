@@ -36,19 +36,17 @@ import com.fgogotran.R
 import com.fgogotran.ui.theme.FgoUiColors
 
 /**
- * Story-library settings as a bottom sheet: the four switches live here instead of
+ * Story-library settings as a bottom sheet: the switches live here instead of
  * pushing the chapter catalogue down the page.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StorySettingsSheet(
     enabled: Boolean,
-    fuzzyEnabled: Boolean,
     apiFallback: Boolean,
     apiReady: Boolean,
     hasChapter: Boolean,
     onEnabledChange: (Boolean) -> Unit,
-    onFuzzyChange: (Boolean) -> Unit,
     onApiFallbackChange: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -84,15 +82,6 @@ fun StorySettingsSheet(
                 checked = enabled,
                 switchEnabled = hasChapter,
                 onChange = onEnabledChange
-            )
-            HorizontalDivider()
-            SettingRow(
-                symbol = "⌕",
-                title = stringResource(R.string.story_library_ocr_title),
-                summary = stringResource(R.string.story_library_ocr_summary),
-                checked = fuzzyEnabled,
-                switchEnabled = hasChapter,
-                onChange = onFuzzyChange
             )
             HorizontalDivider()
             SettingRow(
