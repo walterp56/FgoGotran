@@ -224,6 +224,9 @@ class StoryChapterRepository @Inject constructor(
                 _installState.value = _installState.value.copy(phase = StoryInstallPhase.INSTALLING)
                 invalidateActiveDatabase()
                 storage.install(temp, chapterId)
+                // A reopen that raced the move above may have cached the old inode under
+                // the new key; drop it once the replacement is in place.
+                invalidateActiveDatabase()
                 settingsRepository.setStoryChapter(chapterId, version, actualSha)
                 settingsRepository.setStoryChapterDbEnabled(true)
                 _installState.value = StoryInstallUiState(
@@ -313,36 +316,51 @@ class StoryChapterRepository @Inject constructor(
     /**
      * The database for the active chapter, or null when the switch is off, no
      * chapter is selected, or the installed file is missing or corrupt.
+     *
+     * The cache key carries the file's own size and mtime as well as the catalog
+     * version: reinstalling the same version replaces the file under a new inode,
+     * and an SQLite handle that stays open keeps reading the unlinked bytes.
      */
     internal suspend fun activeDatabase(): StoryChapterDatabase? {
-        if (!isEnabled()) return null
-        val chapterId = activeChapterId()
-        if (chapterId.isBlank()) return null
+        val chapterId = if (isEnabled()) activeChapterId() else ""
+        if (chapterId.isBlank()) {
+            // A cleared or disabled chapter must not keep the replaced file's handle.
+            invalidateActiveDatabase()
+            return null
+        }
         val version = activeVersion()
-        val key = "$chapterId@$version"
         synchronized(databaseLock) {
+            val file = storage.chapterFile(chapterId)
+            if (!file.isFile || file.length() <= 0L) {
+                releaseCachedDatabase()
+                return null
+            }
+            val key = databaseCacheKey(chapterId, version, file)
             val cached = cachedDatabase
             if (cached != null && cachedDatabaseKey == key) return cached
-            cached?.close()
-            cachedDatabase = null
-            cachedDatabaseKey = ""
-            val file = storage.chapterFile(chapterId)
-            if (!file.isFile || file.length() <= 0L) return null
+            releaseCachedDatabase()
             val opened = runCatching { StoryChapterDatabase.open(file, chapterId) }
                 .onFailure { FgoLogger.warn(tag, "Active chapter database is unusable: $chapterId", it) }
                 .getOrNull() ?: return null
             cachedDatabase = opened
             cachedDatabaseKey = key
+            FgoLogger.debug(
+                tag,
+                "Chapter database opened: ${opened.describe()}, file=${file.length()}B@${file.lastModified()}"
+            )
             return opened
         }
     }
 
     fun invalidateActiveDatabase() {
-        synchronized(databaseLock) {
-            cachedDatabase?.close()
-            cachedDatabase = null
-            cachedDatabaseKey = ""
-        }
+        synchronized(databaseLock) { releaseCachedDatabase() }
+    }
+
+    /** Caller holds [databaseLock]. */
+    private fun releaseCachedDatabase() {
+        cachedDatabase?.close()
+        cachedDatabase = null
+        cachedDatabaseKey = ""
     }
 
     private suspend fun download(url: String, target: File, expectedBytes: Long) {
@@ -390,3 +408,13 @@ class StoryChapterRepository @Inject constructor(
         private const val PROGRESS_STEP_BYTES = 256 * 1024L
     }
 }
+
+/**
+ * Identity of the file an open handle reads, not of the catalog entry it came from.
+ *
+ * `chapterId@version` alone survives a reinstall of the same version, and the SQLite
+ * handle would keep serving the replaced (unlinked) pack. Size and mtime change with
+ * almost every replacement, so the handle is reopened instead.
+ */
+internal fun databaseCacheKey(chapterId: String, version: String, file: File): String =
+    "$chapterId@$version@${file.length()}@${file.lastModified()}"

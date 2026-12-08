@@ -26,11 +26,17 @@ internal class StoryChapterDatabase private constructor(
     private val db: SQLiteDatabase,
     val chapterId: String,
     val contentVersion: String,
+    /** `fgogotran-ocr-v3` for packs whose key drops the emphasis marks; empty on legacy packs. */
+    val normalization: String,
     val status: String,
     val entryCount: Int,
     private val names: Map<String, NameTargets>
 ) {
     data class NameTargets(val cn: String, val tw: String, val en: String)
+
+    /** One line that names the exact pack a lookup is reading; logs only, never matched. */
+    fun describe(): String = "$chapterId@$contentVersion entries=$entryCount " +
+        "normalization=${normalization.ifBlank { "legacy" }}"
 
     /** Built on the first approximate miss; exact lookups never pay for it. */
     private val fuzzyIndex: FuzzyIndex by lazy { buildFuzzyIndex() }
@@ -805,6 +811,7 @@ internal class StoryChapterDatabase private constructor(
                     db = db,
                     chapterId = chapterId,
                     contentVersion = meta(db, "content_version"),
+                    normalization = meta(db, "normalization"),
                     status = meta(db, "status"),
                     entryCount = entryCount,
                     names = loadNames(db)
