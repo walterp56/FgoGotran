@@ -112,6 +112,10 @@ fun GuideScreen(
                     text = stringResource(R.string.guide_mode_dialogue_text)
                 )
                 GuideModeRow(
+                    mode = stringResource(R.string.menu_live),
+                    text = stringResource(R.string.guide_mode_live_text)
+                )
+                GuideModeRow(
                     mode = stringResource(R.string.guide_auto_40),
                     text = stringResource(R.string.guide_auto_13)
                 )
@@ -133,6 +137,18 @@ fun GuideScreen(
 
             GuideSectionCard(
                 number = "4",
+                title = stringResource(R.string.home_story_library_title),
+                body = stringResource(R.string.guide_story_library_usage)
+            ) {
+                Text(
+                    text = stringResource(R.string.guide_story_library_api_fallback),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FgoUiColors.text(darkAlpha = 0.65f, secondary = true)
+                )
+            }
+
+            GuideSectionCard(
+                number = "5",
                 title = stringResource(R.string.guide_auto_29),
                 body = stringResource(R.string.guide_auto_2)
             ) {

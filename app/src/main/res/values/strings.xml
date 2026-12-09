@@ -155,6 +155,7 @@
     <string name="mode_glyph_dialogue">召</string>
     <string name="mode_desc_dialogue">召唤字幕模式，自动识别，不用点击。</string>
     <string name="menu_live">实时字幕</string>
+    <string name="guide_mode_live_text">实时翻译游戏播放的日语语音。先在「语音设置」配置 Azure Speech，再从悬浮菜单开启，并按提示授予捕获权限。</string>
     <string name="menu_manual">手动</string>
     <string name="menu_semi">半自动</string>
     <string name="menu_auto">全自动</string>
@@ -220,6 +221,8 @@
     <string name="guide_auto_26">点击按钮翻译当前画面。</string>
     <string name="guide_auto_27">选择阅读方式</string>
     <string name="guide_auto_28">看懂悬浮按钮</string>
+    <string name="guide_story_library_usage">从首页打开「剧情库」，点章节卡片查看详情，再选「下载并应用」。已下载的章节可直接「应用」。回到 FGO 阅读同一章节，匹配成功时会显示离线译文。</string>
+    <string name="guide_story_library_api_fallback">如果已设置翻译 API，可在「剧情库设定」中开启「API 补译」。识别到的对话无法匹配时会由 API 补译。连续 3 次匹配失败后，会暂停补译并显示提示。</string>
     <string name="guide_auto_29">隐私与统计</string>
     <string name="guide_auto_30">使用指南</string>
     <string name="guide_auto_31">设置位置</string>

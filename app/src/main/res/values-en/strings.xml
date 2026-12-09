@@ -155,6 +155,7 @@
     <string name="mode_glyph_dialogue">SU</string>
     <string name="mode_desc_dialogue">Summon subtitles: automatic recognition; no tap needed.</string>
     <string name="menu_live">Live</string>
+    <string name="guide_mode_live_text">Translate Japanese game audio into live subtitles. Set up Azure Speech in Voice settings, then enable Live from the floating menu and grant capture permission when prompted.</string>
     <string name="menu_manual">Manual</string>
     <string name="menu_semi">Semi</string>
     <string name="menu_auto">Auto</string>
@@ -220,6 +221,8 @@
     <string name="guide_auto_26">Tap the button to translate the current screen.</string>
     <string name="guide_auto_27">Choose a reading mode</string>
     <string name="guide_auto_28">Floating button guide</string>
+    <string name="guide_story_library_usage">Open Story Library from Home. Tap a chapter card for details, then choose Download &amp; apply. If you’ve already downloaded the chapter, choose Apply. Return to the same chapter in FGO to see offline translations when a match is found.</string>
+    <string name="guide_story_library_api_fallback">Once your translation API is configured, you can turn on API fallback in Story Library settings. It translates recognized dialogue when the library can’t find a match. After three consecutive misses, the app pauses fallback and shows a message.</string>
     <string name="guide_auto_29">Privacy &amp; analytics</string>
     <string name="guide_auto_30">Guide</string>
     <string name="guide_auto_31">Location</string>
