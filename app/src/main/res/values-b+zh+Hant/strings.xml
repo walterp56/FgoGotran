@@ -223,7 +223,7 @@
     <string name="guide_auto_27">選擇閱讀方式</string>
     <string name="guide_auto_28">看懂懸浮按鈕</string>
     <string name="guide_story_library_usage">從首頁開啟「劇情庫」，點章節卡片查看詳情，再選「下載並套用」。已下載的章節可直接「套用」。回到 FGO 閱讀同一章節，配對成功時會顯示離線譯文。</string>
-    <string name="guide_story_library_api_fallback">如已設定翻譯 API，可在「劇情庫設定」開啟「API 補譯」。辨識到的對話無法配對時會由 API 補譯。連續 3 次配對失敗後，會暫停補譯並顯示提示。</string>
+    <string name="guide_story_library_api_fallback">設定翻譯 API 後，可在「劇情庫設定」開啟「API 補譯」，翻譯劇情庫無法配對的對話和個別選項。對話連續 3 次配對失敗後，會暫停對話補譯並顯示提示。</string>
     <string name="guide_auto_29">隱私與統計</string>
     <string name="guide_auto_30">使用指南</string>
     <string name="guide_auto_31">設定位置</string>
@@ -528,8 +528,8 @@
     <string name="story_library_refresh_short">整理</string>
     <string name="story_chapter_text_not_found">未在所選章節（%1$s）中找到這句文本。請確認 FGO 已開啟該章節；若是新發布的子章節，請在劇情庫中點「更新」。</string>
     <string name="story_library_api_fallback_title">API 補譯</string>
-    <string name="story_library_api_fallback_summary">辨識到的對話無法與劇情庫配對時，使用 API 補譯。連續 3 次配對失敗後，暫停補譯並顯示提示。</string>
-    <string name="story_api_fallback_warning">未打包的章節：劇情庫沒有這一章的翻譯，已停止補譯；請在劇情庫下載。</string>
+    <string name="story_library_api_fallback_summary">使用 API 翻譯劇情庫無法配對的對話和個別選項。對話連續 3 次配對失敗後，暫停對話補譯並顯示提示。</string>
+    <string name="story_api_fallback_warning">未打包的章節：劇情庫沒有這一章的翻譯，已停止對話補譯，請在劇情庫下載。</string>
     <string name="story_api_fallback_api_warning">API 連續 3 次翻譯失敗，回退暫停 60 秒；請檢查網路或 API 設定。</string>
     <string name="story_api_fallback_no_backup_warning">劇情庫沒有這一章：可以重試，或開啟 API 備援（填入 API Key）。</string>
     <string name="story_api_fallback_auth_warning">API Key 無效或額度不足，已暫停回退。請檢查 API 設定。</string>

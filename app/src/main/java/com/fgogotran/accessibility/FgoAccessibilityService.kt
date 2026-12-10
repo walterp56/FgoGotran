@@ -3148,7 +3148,7 @@ class FgoAccessibilityService : AccessibilityService() {
         missingRequiredRenderReason(
             sceneSource = sceneSource,
             instructions = instructions,
-            chapterPack = sceneTranslation.chapterPack
+            translation = sceneTranslation
         )?.let { reason ->
             FgoLogger.warn(tag, "Translation result incomplete; not marking source as rendered: $reason")
             rememberFailedRenderAttempt(mode, sourceFingerprint)
@@ -3337,7 +3337,7 @@ class FgoAccessibilityService : AccessibilityService() {
         source.regions.filter { it.region.region == TextRegion.CHOICE_BUTTON }.zip(translation.choices)
             .filter { (region, _) -> region.region in displayedRegions }
             .forEach { (_, result) -> displayed.add(result) }
-        val storyDisplayed = if (translation.chapterPack && !translation.storyFallback) {
+        val storyDisplayed = if (translation.chapterPack || translation.storyFallback) {
             displayed.filter { result ->
                 result.backend == "chapter-db" && !result.isFailure && result.translatedText.isNotBlank()
             }
@@ -3664,18 +3664,18 @@ class FgoAccessibilityService : AccessibilityService() {
         val fallbackEnabled = storyFrame &&
             settingsRepository.storyChapterApiFallback.first() &&
             settingsRepository.translationApiReady.first()
-        // Once the chapter is known not to be in the pack, the API stops being asked: the
-        // dialogue box carries the warning instead, so no translation has to be discarded.
         val dialogueLine = sceneSource.translationContent.translateDialogue
+        // The unpacked-chapter warning occupies the dialogue box. Choices can still use the API.
         val warningActive = storyFrame && dialogueLine && storyApiFallbackGuard.isUnpacked
-        val fallbackAttempt = fallbackEnabled && !warningActive && storyApiFallbackGuard.mayAttempt()
+        val fallbackAttempt = fallbackEnabled && storyApiFallbackGuard.mayAttempt()
         var result = withRunnerContext(Dispatchers.IO) {
             translator.translateScene(
                 input,
                 voiceTarget?.hintContext,
                 forceFreshTranslation = forceFreshTranslation,
                 storyChapter = storyFrame,
-                storyApiFallback = fallbackAttempt
+                storyApiFallback = fallbackAttempt && !warningActive,
+                storyChoiceApiFallback = fallbackAttempt
             )
         }
         if (storyFrame) {
@@ -3726,9 +3726,7 @@ class FgoAccessibilityService : AccessibilityService() {
         result: SceneTranslateResult,
         fallbackEnabled: Boolean
     ): String? {
-        // Warnings count dialogue lines only. A choice-only frame (and a name-only frame)
-        // never feeds a streak: the fallback never translates choice buttons, so a button
-        // the pack does not know is not evidence about the chapter.
+        // A choice-only frame skips the dialogue warning streaks, even if it used the API.
         if (!sceneSource.translationContent.translateDialogue) return null
         val hasText = !sceneSource.input.dialogue.isNullOrBlank()
         val packMissed = (result.chapterPack && result.dialogue == null && hasText) ||
@@ -3977,12 +3975,14 @@ class FgoAccessibilityService : AccessibilityService() {
     private fun missingRequiredRenderReason(
         sceneSource: SceneSource,
         instructions: List<RenderInstruction>,
-        chapterPack: Boolean = false
+        translation: SceneTranslateResult
     ): String? {
         // The chapter pack paints only what it recognised. A miss there is the normal
         // outcome (the game's own text stays), so it is not an incomplete render: no
         // retry, no failure feedback and no warning notice.
-        if (chapterPack) return null
+        if (translation.chapterPack) return null
+        // A dialogue fallback can carry independently resolved Story Library choices.
+        if (translation.storyFallback && instructions.any { it.region.region == TextRegion.CHOICE_BUTTON }) return null
         val content = sceneSource.translationContent
         val renderedHasDialogue = instructions.any {
             it.region.region == TextRegion.DIALOGUE_BOX && it.translatedText.isNotBlank()
@@ -3990,6 +3990,7 @@ class FgoAccessibilityService : AccessibilityService() {
         if (content.translateDialogue && !renderedHasDialogue) {
             return "dialogue translation missing"
         }
+        if (translation.storyFallback) return null
 
         val requiredChoices = sceneSource.regions
             .filter { it.region.region == TextRegion.CHOICE_BUTTON }

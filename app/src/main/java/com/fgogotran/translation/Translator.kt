@@ -234,9 +234,7 @@ data class SceneTranslateResult(
     val voiceHint: VoiceLineHint? = null,
     val generalPreparedSourceDialogue: String? = null,
     /**
-     * The chapter pack missed this frame and the answer came from the API instead.
-     *
-     * Only dialogue takes this path; choices stay all-or-nothing on the pack.
+     * The dialogue line missed the chapter pack and was sent through the API fallback.
      */
     val storyFallback: Boolean = false,
     /**
@@ -255,7 +253,7 @@ data class SceneTranslateResult(
      */
     val dialogueSize: DialogueSize = DialogueSize.NORMAL,
     /**
-     * The downloaded chapter pack answered this frame.
+     * The result came from a chapter pack lookup, with optional API translations for missed choices.
      *
      * A pack miss is a normal outcome, not a failed render: the surface keeps the game's
      * own text and never shows a warning, so the caller must not treat a blank line or a
@@ -2167,7 +2165,8 @@ class Translator @Inject constructor(
         voiceHintContext: VoiceHintContext? = null,
         forceFreshTranslation: Boolean = false,
         storyChapter: Boolean = false,
-        storyApiFallback: Boolean = false
+        storyApiFallback: Boolean = false,
+        storyChoiceApiFallback: Boolean = storyApiFallback
     ): SceneTranslateResult {
         val packed = input.copy(
             dialogue = input.dialogue?.let { EmphasisText.encode(it, input.dialogueEmphasisRanges) },
@@ -2176,15 +2175,32 @@ class Translator @Inject constructor(
             }, dialogueEmphasisRanges = emptyList(), choiceEmphasisRanges = emptyList()
         )
         var result = translateSceneInternal(packed, voiceHintContext, forceFreshTranslation, storyChapter)
-        // The pack wins whenever it knows the line. Only a dialogue miss with readable
-        // source text may continue into the API pipeline, and only dialogue takes that
-        // path: choices stay all-or-nothing on the pack.
-        if (storyChapter && storyApiFallback && result.chapterPack && result.dialogue == null &&
-            !packed.dialogue.isNullOrBlank()
-        ) {
-            result = translateSceneInternal(
-                packed, voiceHintContext, forceFreshTranslation, storyChapter = false
-            ).copy(storyFallback = true)
+        if (result.chapterPack && (storyApiFallback || storyChoiceApiFallback)) {
+            val dialogueMissed = storyApiFallback && result.dialogue == null && !packed.dialogue.isNullOrBlank()
+            val missingChoices = packed.choices.mapIndexed { index, choice ->
+                choice.takeIf { storyChoiceApiFallback && result.choices[index].translatedText.isBlank() }.orEmpty()
+            }
+            if (dialogueMissed || missingChoices.any(String::isNotBlank)) {
+                val fallbackInput = packed.copy(
+                    name = packed.name.takeIf { dialogueMissed },
+                    dialogue = packed.dialogue.takeIf { dialogueMissed },
+                    choices = missingChoices,
+                    requestVoiceHint = dialogueMissed && packed.requestVoiceHint
+                )
+                val fallback = translateSceneInternal(fallbackInput, voiceHintContext, forceFreshTranslation)
+                val choices = result.choices.mapIndexed { index, packChoice ->
+                    if (missingChoices[index].isBlank()) return@mapIndexed packChoice
+                    // An API echo may be OCR noise. Keep the original game button in that case.
+                    val source = TextNormalizer.stripRubyAnnotations(missingChoices[index])
+                    fallback.choices[index].takeIf {
+                        !it.isFailure && it.trustedForContext && it.backend != MASKED_TEXT_BACKEND &&
+                            it.translatedText.isNotBlank() &&
+                            !TextNormalizer.stripRubyAnnotations(it.translatedText).equals(source, ignoreCase = true)
+                    } ?: packChoice
+                }
+                result = if (dialogueMissed) fallback.copy(choices = choices, storyFallback = true)
+                else result.copy(choices = choices)
+            }
         }
         return result.copy(name = result.name?.withDecodedEmphasis(),
             dialogue = result.dialogue?.withDecodedEmphasis(),
@@ -2198,9 +2214,7 @@ class Translator @Inject constructor(
         forceFreshTranslation: Boolean = false,
         storyChapter: Boolean = false
     ): SceneTranslateResult {
-        // A downloaded chapter pack wins over every other backend on a story frame: a miss
-        // keeps the original text (or the "check the selected chapter" warning) instead of
-        // reaching the API. Every other surface asks without this flag and stays on the API.
+        // The chapter lookup runs first. The caller uses this same pipeline for permitted misses.
         if (storyChapter) storyChapterResolver.translateScene(input)?.let { return it }
         val rawNormalizedName = input.name?.let(TextNormalizer::normalizeForTranslation)?.takeIf { it.isNotBlank() }
         val rawNormalizedDialogue = input.dialogue

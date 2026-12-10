@@ -111,10 +111,8 @@ class StoryChapterResolver @Inject constructor(
     /**
      * Translates a whole scene from the active chapter pack.
      *
-     * @return null when the chapter pack is inactive; otherwise a result in which every
-     * miss is blank, so the game's own text stays and no warning is painted. A choice
-     * frame is all-or-nothing: one plate the pack cannot answer leaves the whole frame
-     * unpainted instead of mixing translations with the original.
+     * @return null when the chapter pack is inactive. Choice results keep their input
+     * positions, with a blank result for each choice the pack cannot translate.
      */
     suspend fun translateScene(input: SceneTranslateInput): SceneTranslateResult? {
         if (!repository.isEnabled()) return null
@@ -128,7 +126,7 @@ class StoryChapterResolver @Inject constructor(
             return SceneTranslateResult(
                 name = null,
                 dialogue = null,
-                choices = emptyList(),
+                choices = input.choices.map { result("", locale) },
                 chapterPack = true
             )
         }
@@ -176,32 +174,16 @@ class StoryChapterResolver @Inject constructor(
             }
         }
 
-        // All-or-nothing: a choice frame is painted only when every plate resolves, so a
-        // half-recognised frame never mixes translations with the game's source text and
-        // a pack miss never repaints the Japanese button.
-        val choiceRows = input.choices.map { choice ->
-            if (choice.isBlank()) null else matchChoice(database, choice, dialogueRow, storyLocale, playerName)
-        }
-        input.choices.forEachIndexed { index, choice ->
-            val row = choiceRows[index]
-            if (row != null && choice.isNotBlank()) {
-                logGenderVariantMismatch(database, row, choice, gender)
-            }
-        }
-        val everyChoiceResolved = input.choices.indices.none { index ->
-            input.choices[index].isNotBlank() && choiceRows[index] == null
-        }
-        val choiceResults = input.choices.mapIndexed { index, _ ->
-            val row = choiceRows[index]
-            if (!everyChoiceResolved || row == null) {
-                result("", locale)
-            } else {
-                result(
-                    renderLine(row.dialog(locale), playerName, gender),
-                    locale,
-                    render(row.jpText, playerName, gender)
-                )
-            }
+        val choiceResults = input.choices.map { choice ->
+            if (choice.isBlank()) return@map result("", locale)
+            val row = matchChoice(database, choice, dialogueRow, storyLocale, playerName)
+                ?: return@map result("", locale)
+            logGenderVariantMismatch(database, row, choice, gender)
+            result(
+                renderLine(row.dialog(locale), playerName, gender),
+                locale,
+                render(row.jpText, playerName, gender)
+            )
         }
 
         return SceneTranslateResult(

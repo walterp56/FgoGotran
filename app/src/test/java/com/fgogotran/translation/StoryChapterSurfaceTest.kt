@@ -33,6 +33,7 @@ import io.ktor.utils.io.ByteReadChannel
 import java.io.File
 import java.lang.reflect.Proxy
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
@@ -66,8 +67,8 @@ class StoryChapterSurfaceTest {
     private lateinit var translator: Translator
     private val requests = mutableListOf<String>()
 
-    /** The API answer; crop mode asks for a JSON array, every other surface for plain text. */
     private var answer = "這是測試譯文。"
+    private var responseStatus = HttpStatusCode.OK
 
     @Before
     fun setUp() = runBlocking {
@@ -103,7 +104,7 @@ class StoryChapterSurfaceTest {
                 requests += (data.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()
                 val body = """{"choices":[{"message":{"content":${Json.encodeToString(answer)}},"finish_reason":"stop"}]}"""
                 return HttpResponseData(
-                    HttpStatusCode.OK, GMTDate(),
+                    responseStatus, GMTDate(),
                     headersOf(HttpHeaders.ContentType, "application/json"),
                     HttpProtocolVersion.HTTP_1_1, ByteReadChannel(body), callContext()
                 )
@@ -184,6 +185,107 @@ class StoryChapterSurfaceTest {
         assertTrue(requests.isEmpty())
     }
 
+    @Test
+    fun `choice hits stay visible with fallback disabled`() = runBlocking {
+        val scene = translator.translateScene(
+            SceneTranslateInput(null, null, listOf(MISSED_CHOICE, PACK_CHOICE)), storyChapter = true
+        )
+        assertEquals(listOf("", PACK_CHOICE_TARGET), scene.choices.map { it.translatedText })
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun `choice hits never go through the API`() = runBlocking {
+        val scene = translator.translateScene(
+            SceneTranslateInput(null, null, listOf(PACK_CHOICE)), storyChapter = true, storyApiFallback = true
+        )
+        assertEquals(listOf(PACK_CHOICE_TARGET), scene.choices.map { it.translatedText })
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun `choice fallback submits only misses and puts answers back in button order`() = runBlocking {
+        val otherMiss = "扉の中でもう少し待とう。"
+        answer = """["我們去下一個房間。","在門裡再等一會兒。"]"""
+        val scene = translator.translateScene(
+            SceneTranslateInput(null, null, listOf(MISSED_CHOICE, PACK_CHOICE, otherMiss)),
+            storyChapter = true, storyApiFallback = true
+        )
+        assertEquals(listOf("我們去下一個房間。", PACK_CHOICE_TARGET, "在門裡再等一會兒。"),
+            scene.choices.map { it.translatedText })
+        assertEquals(listOf("deepseek", "chapter-db", "deepseek"), scene.choices.map { it.backend })
+        assertFalse(scene.storyFallback)
+        assertTrue(requests.single().contains(MISSED_CHOICE))
+        assertTrue(requests.single().contains(otherMiss))
+        assertFalse(requests.single().contains(PACK_CHOICE))
+    }
+
+    @Test
+    fun `choice fallback works when the pack resolves dialogue`() = runBlocking {
+        answer = """["我們去下一個房間。"]"""
+        val scene = translator.translateScene(
+            SceneTranslateInput(SPEAKER, PACK_LINE, listOf(PACK_CHOICE, MISSED_CHOICE)),
+            storyChapter = true, storyApiFallback = true
+        )
+        assertEquals(PACK_LINE_TARGET, scene.dialogue?.translatedText)
+        assertEquals(listOf(PACK_CHOICE_TARGET, "我們去下一個房間。"), scene.choices.map { it.translatedText })
+        assertFalse(scene.storyFallback)
+        assertTrue(requests.single().contains(MISSED_CHOICE))
+        assertFalse(requests.single().contains(PACK_LINE))
+    }
+
+    @Test
+    fun `choice fallback is independent of the dialogue fallback warning`() = runBlocking {
+        answer = """["我們去下一個房間。"]"""
+        val scene = translator.translateScene(
+            SceneTranslateInput(null, MISSED_DIALOGUE, listOf(MISSED_CHOICE)),
+            storyChapter = true, storyApiFallback = false, storyChoiceApiFallback = true
+        )
+        assertEquals(null, scene.dialogue)
+        assertEquals("我們去下一個房間。", scene.choices.single().translatedText)
+        assertTrue(requests.single().contains(MISSED_CHOICE))
+        assertFalse(requests.single().contains(MISSED_DIALOGUE))
+    }
+
+    @Test
+    fun `dialogue fallback preserves pack choices and fills only missing choices`() = runBlocking {
+        answer = """{"dialogue":"風向忽然變了。","choices":["我們去下一個房間。"]}"""
+        val scene = translator.translateScene(
+            SceneTranslateInput(null, MISSED_DIALOGUE, listOf(PACK_CHOICE, MISSED_CHOICE)),
+            storyChapter = true, storyApiFallback = true
+        )
+        assertTrue(scene.storyFallback)
+        assertEquals("風向忽然變了。", scene.dialogue?.translatedText)
+        assertEquals(listOf(PACK_CHOICE_TARGET, "我們去下一個房間。"), scene.choices.map { it.translatedText })
+        assertTrue(requests.single().contains(MISSED_DIALOGUE))
+        assertTrue(requests.single().contains(MISSED_CHOICE))
+        assertFalse(requests.single().contains(PACK_CHOICE))
+    }
+
+    @Test
+    fun `choice fallback failure leaves only the database translations`() = runBlocking {
+        responseStatus = HttpStatusCode.Unauthorized
+        val scene = translator.translateScene(
+            SceneTranslateInput(null, null, listOf(PACK_CHOICE, MISSED_CHOICE)),
+            storyChapter = true, storyApiFallback = true
+        )
+        assertEquals(listOf(PACK_CHOICE_TARGET, ""), scene.choices.map { it.translatedText })
+        assertTrue(requests.isNotEmpty())
+        assertTrue(requests.all { it.contains(MISSED_CHOICE) && !it.contains(PACK_CHOICE) })
+    }
+
+    @Test
+    fun `choice fallback echo leaves the game text visible`() = runBlocking {
+        val misreadChoice = "iy 7!?"
+        answer = Json.encodeToString(listOf(misreadChoice))
+        val scene = translator.translateScene(
+            SceneTranslateInput(null, null, listOf(PACK_CHOICE, misreadChoice)),
+            storyChapter = true, storyApiFallback = true
+        )
+        assertEquals(listOf(PACK_CHOICE_TARGET, ""), scene.choices.map { it.translatedText })
+        assertTrue(requests.single().contains(misreadChoice))
+    }
+
     /** No story flag: the same scene reaches the API instead of the pack. */
     @Test
     fun `a scene without the story flag keeps the API`() = runBlocking {
@@ -230,12 +332,13 @@ class StoryChapterSurfaceTest {
             )
             for ((key, value) in listOf(
                 "chapter_id" to CHAPTER, "content_version" to "test",
-                "status" to "finished", "entry_count" to "2"
+                "status" to "finished", "entry_count" to "3"
             )) {
                 raw.execSQL("INSERT INTO meta(key, value) VALUES(?, ?)", arrayOf(key, value))
             }
             insert(raw, 1, SPEAKER, PACK_LINE, PACK_LINE_TARGET)
             insert(raw, 2, "", "そうか。", "這樣啊。")
+            insert(raw, 3, "", PACK_CHOICE, PACK_CHOICE_TARGET, type = "choice")
         } finally {
             raw.close()
         }
@@ -246,7 +349,8 @@ class StoryChapterSurfaceTest {
         seq: Int,
         name: String,
         jp: String,
-        target: String
+        target: String,
+        type: String = "dialogue"
     ) {
         val norm = StoryOcrNormalizer.normalize(jp)
         val hash = if (norm.isEmpty()) "" else StoryOcrNormalizer.sha1(norm)
@@ -255,7 +359,7 @@ class StoryChapterSurfaceTest {
                 "choice_group, choice_slot, jp_name, jp_dialog, jp_norm, jp_hash, cn_name, cn_dialog, " +
                 "tw_name, tw_dialog, en_name, en_dialog) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             arrayOf(
-                "e$seq", seq, "s1", "scene-1", seq, "dialogue", null, null, null,
+                "e$seq", seq, "s1", "scene-1", seq, type, null, null, null,
                 name, jp, norm, hash,
                 target, target, target, target, target, target
             )
@@ -279,6 +383,10 @@ class StoryChapterSurfaceTest {
         const val SPEAKER = "才蔵"
         const val PACK_LINE = "アズサの見立てでは、この谷は二重底だ。"
         const val PACK_LINE_TARGET = "阿祖紗的看法是，這條溪谷有雙層底。"
+        const val PACK_CHOICE = "大丈夫だ、任せてくれ。"
+        const val PACK_CHOICE_TARGET = "放心，交給我吧。"
+        const val MISSED_CHOICE = "次の部屋へ進もう。"
+        const val MISSED_DIALOGUE = "風向きが急に変わった。"
         const val API_ANSWER = "這是測試譯文。"
     }
 }

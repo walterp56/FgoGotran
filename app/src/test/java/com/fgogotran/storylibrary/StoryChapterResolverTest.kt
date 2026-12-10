@@ -176,18 +176,13 @@ class StoryChapterResolverTest {
         assertEquals("你在說什麼啊，社長", scene.choices[1].translatedText)
     }
 
-    /**
-     * A choice frame is painted all-or-nothing: one plate the pack cannot answer leaves
-     * the whole frame untouched, so the game's own buttons stay readable instead of a
-     * mixed frame or a copy of the Japanese source.
-     */
     @Test
-    fun `one missed choice leaves the whole frame unpainted`() = runBlocking {
+    fun `one missed choice keeps the other choice translation`() = runBlocking {
         val scene = resolver.translateScene(
             SceneTranslateInput(null, null, listOf("だって……！", "まったく別の文章です"))
         )!!
         assertTrue(scene.chapterPack)
-        assertEquals(listOf("", ""), scene.choices.map { it.translatedText })
+        assertEquals(listOf("可是……！", ""), scene.choices.map { it.translatedText })
     }
 
     /** Every plate resolves: the frame paints all of them, source punctuation included. */
