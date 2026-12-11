@@ -536,6 +536,9 @@
     <string name="story_api_fallback_no_backup_warning">The story library has no text for this chapter. Retry, or turn on the API backup and add an API key.</string>
     <string name="story_api_fallback_auth_warning">The API key is invalid or out of quota, so the fallback is paused. Check the API settings.</string>
     <string name="story_api_fallback_unreadable_warning">Three lines in a row had no readable text. Check whether something covers the box or the screenshot is working.</string>
+    <string name="home_status_ready_label">Ready</string>
+    <string name="home_status_running_label">Running</string>
+    <string name="home_status_setup_label">Setup needed</string>
 </resources>
 
 

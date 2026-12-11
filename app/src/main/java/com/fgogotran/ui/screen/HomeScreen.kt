@@ -14,6 +14,7 @@ import androidx.annotation.StringRes
 import androidx.annotation.StyleRes
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -33,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -146,6 +148,18 @@ fun HomeScreen(
         mutableStateOf(pm.isIgnoringBatteryOptimizations(context.packageName))
     }
     val serviceAction = homeServiceAction(serviceRunning, canDrawOverlays, accessibilityState)
+    val homeStatusLabel = stringResource(
+        when {
+            serviceRunning -> R.string.home_status_running_label
+            serviceAction == HomeServiceAction.START -> R.string.home_status_ready_label
+            else -> R.string.home_status_setup_label
+        }
+    )
+    val homeStatusColor = if (serviceRunning || serviceAction == HomeServiceAction.START) {
+        FgoUiColors.success
+    } else {
+        FgoUiColors.warning
+    }
     var showPermissionDetails by rememberSaveable { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -291,16 +305,41 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "FgoGotran",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = FgoUiColors.blueText,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "FgoGotran",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = FgoUiColors.blueText
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(homeStatusColor)
+                        )
+                        Text(
+                            text = homeStatusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = homeStatusColor
+                        )
+                        Text(
+                            text = "· " + gameServerLabel(context, gameServer) + " → " +
+                                targetLanguageLabel(context, targetLocale),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 TextButton(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(stringResource(R.string.home_settings))
                 }
@@ -399,21 +438,6 @@ fun HomeScreen(
                         }
                     }
                     HomeChevron()
-                }
-            }
-
-            serviceAction.noticeRes?.let { noticeRes ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                ) {
-                    Text(
-                        stringResource(noticeRes),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
                 }
             }
 
@@ -567,6 +591,13 @@ private fun gameServerLabel(context: Context, server: String): String =
         SettingsRepository.GAME_SERVER_TW -> context.getString(R.string.home_server_tw)
         SettingsRepository.GAME_SERVER_EN -> context.getString(R.string.home_server_en)
         else -> context.getString(R.string.home_server_jp)
+    }
+
+private fun targetLanguageLabel(context: Context, locale: String): String =
+    when (SettingsRepository.normalizeTargetLanguage(locale)) {
+        SettingsRepository.TARGET_LANGUAGE_TRADITIONAL -> context.getString(R.string.settings_target_traditional)
+        SettingsRepository.TARGET_LANGUAGE_ENGLISH -> context.getString(R.string.settings_target_english)
+        else -> context.getString(R.string.settings_target_simplified)
     }
 
 @Composable

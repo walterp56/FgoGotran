@@ -537,6 +537,9 @@
     <string name="story_api_fallback_no_backup_warning">劇情庫沒有這一章：可以重試，或開啟 API 備援（填入 API Key）。</string>
     <string name="story_api_fallback_auth_warning">API Key 無效或額度不足，已暫停回退。請檢查 API 設定。</string>
     <string name="story_api_fallback_unreadable_warning">連續 3 行沒有辨識到文字，請檢查畫面遮擋或截圖是否正常。</string>
+    <string name="home_status_ready_label">就緒</string>
+    <string name="home_status_running_label">執行中</string>
+    <string name="home_status_setup_label">需要設定</string>
 </resources>
 
 
