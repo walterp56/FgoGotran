@@ -134,13 +134,55 @@ class OverlayUiSizingWorkflowTest {
 
     @Test
     fun `large app page labels can wrap without a page redesign`() {
-        val settings = source("ui/screen/TranslationPreferencesScreen.kt").substringAfter("private fun TranslationLanguageSelector(")
-            .substringBefore("\n@Composable")
-        assertFalse(settings.contains("maxLines = 1"))
+        val picker = source("ui/component/TranslationLanguagePicker.kt")
+        assertTrue(picker.contains("FlowRow("))
+        assertTrue(picker.contains("TextButton("))
+        assertTrue(picker.contains("targetLanguageOptions.map { stringResource(it.labelRes) }"))
+        assertTrue(picker.contains("Modifier.width(targetWidth)"))
+        assertTrue(picker.contains("heightIn(min = 48.dp)"))
+        assertTrue(picker.contains("heightIn(min = targetTextHeight)"))
+        assertFalse(picker.contains("OutlinedButton("))
+        assertFalse(picker.contains("maxLines = 1"))
         val home = source("ui/screen/HomeScreen.kt").substringAfter("private fun StatusActionCard(")
             .substringBefore("\n@Composable")
         assertTrue(home.contains("Modifier.widthIn(max = 160.dp)"))
         assertTrue(home.contains("Text(actionText)"))
+    }
+
+    @Test
+    fun `home language picker uses the shared preference above the story library`() {
+        val home = source("ui/screen/HomeScreen.kt").substringBefore("private fun ServerPreference(")
+        val picker = home.indexOf("TranslationLanguagePicker(selectedLocale = targetLocale)")
+        assertTrue(picker > home.indexOf("ServerPreference("))
+        assertTrue(picker < home.indexOf("onClick = onStoryLibrary"))
+        assertTrue(home.substringBefore("TranslationLanguagePicker(selectedLocale = targetLocale)")
+            .trimEnd().endsWith("if (gameServer == SettingsRepository.GAME_SERVER_JP) {"))
+        assertTrue(home.contains("settingsRepository.targetLanguage.collectAsState"))
+        assertTrue(home.contains("settingsRepository.setTargetLanguage(locale)"))
+        val control = source("ui/component/TranslationLanguagePicker.kt").substringAfter("internal fun TranslationLanguagePicker(")
+        val direction = control.substringBefore("DropdownMenu(")
+        assertTrue(direction.contains("R.string.home_translation_from"))
+        assertTrue(direction.contains("R.string.settings_source_japanese"))
+        assertTrue(direction.contains("R.string.home_translation_to"))
+        assertTrue(direction.contains("stringResource(currentOption.labelRes)"))
+        assertFalse(control.contains("settings_auto_23"))
+        assertFalse(control.contains("home_translation_language_scope"))
+        assertFalse(direction.contains("for (option in targetLanguageOptions)"))
+        assertTrue(control.substringAfter("DropdownMenu(").contains("for (option in targetLanguageOptions)"))
+
+        val summary = source("ui/screen/SettingsScreen.kt")
+            .substringAfter("iconRes = R.drawable.ic_settings_tune,")
+            .substringBefore("iconRes = R.drawable.ic_settings_voice,")
+        assertTrue(summary.contains("onClick = onTranslationPreferences"))
+        assertTrue(summary.contains("showOriginalGameText"))
+        assertTrue(summary.contains("settings_translation_context_summary"))
+        assertTrue(summary.contains("translationIncludeRuby"))
+        assertTrue(summary.contains("playerProfile?.name"))
+        assertTrue(summary.contains("playerProfile?.gender"))
+        assertFalse(summary.contains("targetLanguage"))
+        val preferences = source("ui/screen/TranslationPreferencesScreen.kt")
+        assertFalse(preferences.contains("setTargetLanguage("))
+        assertTrue(preferences.contains("TranslationRubyExample(targetLanguage)"))
     }
 
     private fun source(relativePath: String): String = listOf(

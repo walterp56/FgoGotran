@@ -33,8 +33,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -198,10 +196,6 @@ fun TranslationPreferencesScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             TranslationPreferenceCard(title = stringResource(R.string.settings_translation_language_display)) {
-                TranslationLanguageSelector(
-                    selectedLocale = targetLanguage,
-                    onSelect = { locale -> scope.launch { settingsRepository.setTargetLanguage(locale) } }
-                )
                 PreferenceSwitchRow(
                     title = stringResource(R.string.settings_auto_29),
                     subtitle = stringResource(R.string.settings_auto_12),
@@ -341,26 +335,6 @@ private fun TranslationPreferenceCard(
     }
 }
 
-private val targetLanguageOptions = listOf(
-    TargetLanguageOption(
-        locale = SettingsRepository.TARGET_LANGUAGE_SIMPLIFIED,
-        labelRes = R.string.settings_target_simplified
-    ),
-    TargetLanguageOption(
-        locale = SettingsRepository.TARGET_LANGUAGE_TRADITIONAL,
-        labelRes = R.string.settings_target_traditional
-    ),
-    TargetLanguageOption(
-        locale = SettingsRepository.TARGET_LANGUAGE_ENGLISH,
-        labelRes = R.string.settings_target_english
-    )
-)
-
-private data class TargetLanguageOption(
-    val locale: String,
-    @StringRes val labelRes: Int
-)
-
 private val playerGenderOptions = listOf(
     PlayerGenderOption(
         gender = SettingsRepository.PLAYER_GENDER_MALE,
@@ -376,113 +350,6 @@ private data class PlayerGenderOption(
     val gender: String,
     @StringRes val labelRes: Int
 )
-
-@Composable
-internal fun translationLanguageLabel(locale: String): String {
-    val normalizedLocale = SettingsRepository.normalizeTargetLanguage(locale)
-    val option = targetLanguageOptions.first { it.locale == normalizedLocale }
-    return stringResource(option.labelRes)
-}
-
-@Composable
-private fun TranslationLanguageSelector(
-    selectedLocale: String,
-    onSelect: (String) -> Unit
-) {
-    val normalizedLocale = SettingsRepository.normalizeTargetLanguage(selectedLocale)
-    var expanded by remember { mutableStateOf(false) }
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            stringResource(R.string.settings_auto_23),
-            style = MaterialTheme.typography.bodyMedium,
-            color = FgoUiColors.text(darkAlpha = 0.82f)
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                modifier = Modifier
-                    .weight(0.34f)
-                    .heightIn(min = 48.dp),
-                shape = MaterialTheme.shapes.small,
-                color = FgoUiColors.optionContainer(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)),
-                border = BorderStroke(
-                    1.dp,
-                    FgoUiColors.controlOutline(MaterialTheme.colorScheme.outline.copy(alpha = 0.24f))
-                )
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        stringResource(R.string.settings_source_japanese),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = FgoSettingsColors.value,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-            Text(
-                "→",
-                style = MaterialTheme.typography.bodyLarge,
-                color = FgoSettingsColors.supporting
-            )
-            Box(modifier = Modifier.weight(0.66f)) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable(role = Role.Button) { expanded = true },
-                    shape = MaterialTheme.shapes.small,
-                    color = FgoUiColors.optionContainer(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
-                    border = BorderStroke(
-                        1.dp,
-                        FgoUiColors.controlOutline(MaterialTheme.colorScheme.outline.copy(alpha = 0.34f))
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            translationLanguageLabel(normalizedLocale),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text("▾", style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    targetLanguageOptions.forEach { option ->
-                        val selected = option.locale == normalizedLocale
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    stringResource(option.labelRes),
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (selected) FgoUiColors.blueText else MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            onClick = {
-                                expanded = false
-                                onSelect(option.locale)
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun PlayerGenderSelector(

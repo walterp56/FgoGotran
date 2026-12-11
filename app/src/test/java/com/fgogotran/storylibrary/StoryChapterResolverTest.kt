@@ -105,6 +105,18 @@ class StoryChapterResolverTest {
         assertEquals("史萊諾！？", scene.dialogue?.translatedText)
     }
 
+    @Test
+    fun `changing the saved target language uses another translation from the same installed chapter`() = runBlocking {
+        val input = SceneTranslateInput(null, "スラニョっ！？", emptyList())
+        for ((locale, expected) in listOf("zh-Hant" to "史萊諾！？", "en" to "Slanyo!?", "zh-Hans" to "史莱诺！？")) {
+            settings.setTargetLanguage(locale)
+            val dialogue = requireNotNull(resolver.translateScene(input)?.dialogue)
+            assertEquals(expected, dialogue.translatedText)
+            assertEquals(locale, dialogue.targetLocale)
+            assertEquals(CHAPTER, repository.activeChapterId())
+        }
+    }
+
     /**
      * Real capture: the OCR plate resolved to a different character than the row the line
      * came from. Rendering the plate's answer would contradict the dialogue, so the row
@@ -578,7 +590,8 @@ class StoryChapterResolverTest {
             meta(raw, "content_version", "test")
             meta(raw, "status", "finished")
             meta(raw, "entry_count", "21")
-            insert(raw, 1, "スラノッブ", "スラニョっ！？", "史萊姆阿信", "史萊諾！？")
+            insert(raw, 1, "スラノッブ", "スラニョっ！？", "史萊姆阿信", "史萊諾！？",
+                simplifiedDialogue = "史莱诺！？", englishDialogue = "Slanyo!?")
             insert(raw, 2, "オルガマリー", "そうですね。", "奧爾嘉瑪麗", "說得也是。")
             // Both normalize to `だって`, so only the frame kind can separate them.
             insert(raw, 3, "村人", "だって……、", "村民", "因為……、")
@@ -660,7 +673,9 @@ class StoryChapterResolverTest {
         nameTarget: String,
         dialogTarget: String,
         type: String = "dialogue",
-        script: String = "s1"
+        script: String = "s1",
+        simplifiedDialogue: String = dialogTarget,
+        englishDialogue: String = dialogTarget
     ) {
         val norm = StoryOcrNormalizer.normalize(jp)
         // The builder stores an empty hash when normalization leaves nothing; sha1("")
@@ -673,7 +688,7 @@ class StoryChapterResolverTest {
             arrayOf(
                 "e$seq", seq, script, "scene-1", seq, type, null, null, null,
                 name, jp, norm, hash,
-                nameTarget, dialogTarget, nameTarget, dialogTarget, nameTarget, dialogTarget
+                nameTarget, simplifiedDialogue, nameTarget, dialogTarget, nameTarget, englishDialogue
             )
         )
     }

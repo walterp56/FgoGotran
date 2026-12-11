@@ -437,13 +437,14 @@ fun SettingsScreen(
                 body = ""
             ) {
                 SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_23),
-                    value = translationLanguageLabel(targetLanguage)
-                )
-                SettingsInfoRow(
                     label = stringResource(R.string.settings_auto_29),
                     value = stringResource(if (showOriginalGameText) R.string.settings_auto_44 else R.string.settings_auto_45),
                     valueColor = if (showOriginalGameText) FgoUiColors.success else FgoUiColors.warning
+                )
+                SettingsInfoRow(
+                    label = stringResource(R.string.settings_auto_7),
+                    value = stringResource(if (translationIncludeRuby) R.string.settings_auto_44 else R.string.settings_auto_45),
+                    valueColor = if (translationIncludeRuby) FgoUiColors.success else FgoUiColors.warning
                 )
                 SettingsInfoRow(
                     label = stringResource(R.string.settings_auto_11),
@@ -453,11 +454,6 @@ fun SettingsScreen(
                         stringResource(R.string.settings_auto_45)
                     },
                     valueColor = if (translationContextEnabled) FgoUiColors.success else FgoUiColors.warning
-                )
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_7),
-                    value = stringResource(if (translationIncludeRuby) R.string.settings_auto_44 else R.string.settings_auto_45),
-                    valueColor = if (translationIncludeRuby) FgoUiColors.success else FgoUiColors.warning
                 )
                 HorizontalDivider()
                 SettingsInfoRow(

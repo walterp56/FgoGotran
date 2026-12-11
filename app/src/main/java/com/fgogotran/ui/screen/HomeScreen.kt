@@ -50,6 +50,7 @@ import com.fgogotran.storylibrary.StoryCatalogChapter
 import com.fgogotran.storylibrary.StoryCatalogRules
 import com.fgogotran.storylibrary.StoryChapterCategory
 import com.fgogotran.storylibrary.StoryChapterRepository
+import com.fgogotran.ui.component.TranslationLanguagePicker
 import com.fgogotran.ui.component.storyCategoryColors
 import com.fgogotran.ui.component.storyCategoryEmblemLabel
 import com.fgogotran.ui.theme.FgoUiColors
@@ -294,8 +295,6 @@ fun HomeScreen(
 //                textAlign = TextAlign.Center
 //            )
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-
             // Service running notice bar
 //            if (serviceRunning) {
 //                Surface(
@@ -319,44 +318,11 @@ fun HomeScreen(
 //                }
 //            }
 
-            StatusActionCard(
-                label = stringResource(R.string.home_accessibility_label),
-                statusText = accessibilityRunningStatusText,
-                statusColor = accessibilityRunningStatusColor,
-                enabled = accessibilityState == AccessibilityConnectionState.CONNECTED,
-                actionText = stringResource(R.string.home_action_settings),
-                onClick = {
-                    when (accessibilityState) {
-                        AccessibilityConnectionState.DISABLED,
-                        AccessibilityConnectionState.CONNECTED -> showAccessibilityDisclosure(context, dialogTheme)
-                        AccessibilityConnectionState.ENABLED_NOT_CONNECTED,
-                        AccessibilityConnectionState.UNKNOWN -> showAccessibilityNotConnectedDialog(context, dialogTheme)
-                    }
+            if (gameServer == SettingsRepository.GAME_SERVER_JP) {
+                TranslationLanguagePicker(selectedLocale = targetLocale) { locale ->
+                    scope.launch { settingsRepository.setTargetLanguage(locale) }
                 }
-            )
-
-            StatusActionCard(
-                label = stringResource(R.string.home_overlay_label),
-                statusText = if (canDrawOverlays) stringResource(R.string.home_granted) else stringResource(R.string.home_not_granted),
-                statusColor = if (canDrawOverlays) FgoUiColors.success else FgoUiColors.warning,
-                enabled = canDrawOverlays,
-                actionText = stringResource(
-                    if (canDrawOverlays) R.string.home_action_manage else R.string.home_action_grant
-                ),
-                onClick = { showOverlayPermissionDisclosure(context, dialogTheme) }
-            )
-
-            val batteryColor = if (isIgnoringBatteryOptimizations) FgoUiColors.success else FgoUiColors.warning
-            val batteryText = if (isIgnoringBatteryOptimizations) stringResource(R.string.home_battery_optimization_off) else stringResource(R.string.home_battery_optimization_on)
-            StatusActionCard(
-                label = stringResource(R.string.home_battery_optimization),
-                statusText = batteryText,
-                secondary = stringResource(R.string.home_optional_stability),
-                statusColor = batteryColor,
-                enabled = isIgnoringBatteryOptimizations,
-                actionText = stringResource(R.string.home_action_settings),
-                onClick = { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-            )
+            }
 
             val activeStoryChapter = storyCatalog.chapters.firstOrNull { it.chapterId == storyChapterId }
             val activeStoryTitle = activeStoryChapter
@@ -380,7 +346,6 @@ fun HomeScreen(
             val storyEmblem = storyCategoryEmblemLabel(storyCategory)
             val storyEmblemColor = storyCategoryColors(storyCategory).first()
 
-            HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -451,6 +416,47 @@ fun HomeScreen(
                     }
                 }
             }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+            StatusActionCard(
+                label = stringResource(R.string.home_accessibility_label),
+                statusText = accessibilityRunningStatusText,
+                statusColor = accessibilityRunningStatusColor,
+                enabled = accessibilityState == AccessibilityConnectionState.CONNECTED,
+                actionText = stringResource(R.string.home_action_settings),
+                onClick = {
+                    when (accessibilityState) {
+                        AccessibilityConnectionState.DISABLED,
+                        AccessibilityConnectionState.CONNECTED -> showAccessibilityDisclosure(context, dialogTheme)
+                        AccessibilityConnectionState.ENABLED_NOT_CONNECTED,
+                        AccessibilityConnectionState.UNKNOWN -> showAccessibilityNotConnectedDialog(context, dialogTheme)
+                    }
+                }
+            )
+
+            StatusActionCard(
+                label = stringResource(R.string.home_overlay_label),
+                statusText = if (canDrawOverlays) stringResource(R.string.home_granted) else stringResource(R.string.home_not_granted),
+                statusColor = if (canDrawOverlays) FgoUiColors.success else FgoUiColors.warning,
+                enabled = canDrawOverlays,
+                actionText = stringResource(
+                    if (canDrawOverlays) R.string.home_action_manage else R.string.home_action_grant
+                ),
+                onClick = { showOverlayPermissionDisclosure(context, dialogTheme) }
+            )
+
+            val batteryColor = if (isIgnoringBatteryOptimizations) FgoUiColors.success else FgoUiColors.warning
+            val batteryText = if (isIgnoringBatteryOptimizations) stringResource(R.string.home_battery_optimization_off) else stringResource(R.string.home_battery_optimization_on)
+            StatusActionCard(
+                label = stringResource(R.string.home_battery_optimization),
+                statusText = batteryText,
+                secondary = stringResource(R.string.home_optional_stability),
+                statusColor = batteryColor,
+                enabled = isIgnoringBatteryOptimizations,
+                actionText = stringResource(R.string.home_action_settings),
+                onClick = { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

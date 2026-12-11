@@ -16,6 +16,7 @@ import com.fgogotran.terminology.LocalGlossaryDao
 import com.fgogotran.terminology.TermDao
 import com.fgogotran.translation.assets.TranslationAssetStore
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import java.io.File
@@ -119,6 +120,20 @@ class ChineseHonorificNormalizationTest {
         assertName(alias, "冲田·J·总司", "zh-Hans")
         settings.setTargetLanguage("en")
         assertName(alias, "Okita J. Souji", "en")
+    }
+
+    @Test fun requestConfigurationUsesTheLatestSavedTargetLanguage() = runBlocking {
+        val previousLanguage = settings.targetLanguage.first()
+        try {
+            for (locale in listOf("zh-Hant", "en", "zh-Hans")) {
+                settings.setTargetLanguage(locale)
+                val config = requireNotNull(invokeSuspending("getRuntimeConfig"))
+                val targetLanguage = config.javaClass.getDeclaredField("targetLanguage").apply { isAccessible = true }
+                assertEquals(locale, targetLanguage.get(config))
+            }
+        } finally {
+            settings.setTargetLanguage(previousLanguage)
+        }
     }
 
     @Test fun existingHonorificsAreRecognisedInEitherChineseScript() {
