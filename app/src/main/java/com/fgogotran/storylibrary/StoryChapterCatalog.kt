@@ -33,6 +33,10 @@ data class StoryCatalogChapter(
     val dbUrl: String? = null,
     val dbSha256: String? = null,
     val dbSize: Long = 0L,
+    /** Compressed (gzip) copy of [dbUrl]; the raw file remains the source of truth. */
+    val dbGzUrl: String? = null,
+    val dbGzSize: Long = 0L,
+    val dbGzSha256: String? = null,
     val entryCount: Int = 0,
     val coverage: StoryChapterCoverage? = null
 )

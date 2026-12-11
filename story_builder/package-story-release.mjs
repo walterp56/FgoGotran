@@ -6,6 +6,7 @@
  * Output (mirrors the terminology DB release layout):
  *   release/cdn/story/<chapter-id>/releases/<version>/story.db
  *   release/cdn/story/<chapter-id>/releases/<version>/story.db.sha256
+ *   release/cdn/story/<chapter-id>/releases/<version>/story.db.gz
  *   release/cdn/story/<chapter-id>/latest.json
  *   release/cdn/story/latest/catalog.json
  *
@@ -19,10 +20,11 @@
  */
 
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { loadCatalog } from './lib/story-catalog.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -35,9 +37,12 @@ const SCHEMA_VERSION = 1;
 const ANNOUNCEMENT_LEVELS = ['info', 'success', 'warning'];
 
 const usage = 'Usage: node story_builder/package-story-release.mjs <chapter-id> [--version <ver>] ' +
-  '[--out <dir>] [--base-url <url>] [--minimum-app-version <ver>] [--check] [--pretty]\n' +
+  '[--out <dir>] [--base-url <url>] [--minimum-app-version <ver>] [--keep-old-releases] ' +
+  '[--check] [--pretty]\n' +
   '       node story_builder/package-story-release.mjs --catalog-only [--out <dir>] ' +
-  '[--base-url <url>] [--minimum-app-version <ver>] [--check] [--pretty]';
+  '[--base-url <url>] [--minimum-app-version <ver>] [--check] [--pretty]\n' +
+  '       node story_builder/package-story-release.mjs --compress-existing [--out <dir>] ' +
+  '[--base-url <url>] [--minimum-app-version <ver>] [--pretty]';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
@@ -45,6 +50,7 @@ function parseArgs(argv) {
   const flags = {
     version: '', out: join(repoRoot, 'release', 'cdn'), baseUrl: 'https://cdn.fgogotran.com',
     minimumAppVersion: '4.1.0', check: false, pretty: false, catalogOnly: false,
+    compressExisting: false, keepOldReleases: false,
   };
   const positional = [];
   const value = (index) => {
@@ -61,6 +67,8 @@ function parseArgs(argv) {
     else if (arg === '--check') flags.check = true;
     else if (arg === '--pretty') flags.pretty = true;
     else if (arg === '--catalog-only') flags.catalogOnly = true;
+    else if (arg === '--compress-existing') flags.compressExisting = true;
+    else if (arg === '--keep-old-releases') flags.keepOldReleases = true;
     else if (arg.startsWith('--')) throw new Error(usage);
     else positional.push(arg);
   }
@@ -114,13 +122,17 @@ async function buildCatalogDocument(catalog, out, flags) {
         dbUrl: published.dbUrl,
         dbSha256: published.dbSha256,
         dbSize: published.dbSize,
+        dbGzUrl: published.dbGzUrl ?? null,
+        dbGzSize: published.dbGzSize ?? 0,
+        dbGzSha256: published.dbGzSha256 ?? null,
         entryCount: published.entryCount,
         coverage: published.coverage,
       }));
     } else {
       chapters.push(catalogEntry(row, {
         available: false, contentVersion: null, dbUrl: null, dbSha256: null,
-        dbSize: null, entryCount: null, coverage: null,
+        dbSize: null, dbGzUrl: null, dbGzSize: 0, dbGzSha256: null,
+        entryCount: null, coverage: null,
       }));
     }
   }
@@ -211,6 +223,31 @@ async function checkRelease(catalog, out, flags) {
     const bytes = await readFile(dbPath);
     if (sha256(bytes) !== chapter.dbSha256) problems.push(row.chapterId + ': dbSha256 mismatch');
     if (bytes.length !== chapter.dbSize) problems.push(row.chapterId + ': dbSize mismatch');
+    if (chapter.dbGzUrl) {
+      const gzPath = join(out, 'story', row.chapterId, 'releases', chapter.contentVersion, 'story.db.gz');
+      if (!(await exists(gzPath))) {
+        problems.push(row.chapterId + ': missing ' + gzPath);
+      } else {
+        const gzBytes = await readFile(gzPath);
+        if (Number(chapter.dbGzSize ?? 0) !== gzBytes.length) {
+          problems.push(row.chapterId + ': dbGzSize mismatch');
+        }
+        if (chapter.dbGzSha256 && sha256(gzBytes) !== chapter.dbGzSha256) {
+          problems.push(row.chapterId + ': dbGzSha256 mismatch');
+        }
+        try {
+          const unzipped = gunzipSync(gzBytes);
+          if (unzipped.length !== chapter.dbSize) {
+            problems.push(row.chapterId + ': gzip payload size mismatch');
+          }
+          if (sha256(unzipped) !== chapter.dbSha256) {
+            problems.push(row.chapterId + ': gzip payload sha mismatch');
+          }
+        } catch (error) {
+          problems.push(row.chapterId + ': gzip is unreadable (' + error.message + ')');
+        }
+      }
+    }
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
       const meta = readMeta(db);
@@ -272,6 +309,72 @@ async function checkAnnouncements(out) {
   return problems;
 }
 
+/**
+ * `--compress-existing`: add `story.db.gz` next to every already-published DB and record
+ * its URL/size/sha in that chapter's `latest.json`, then regenerate the catalog. The raw
+ * file stays the source of truth and the version does not change.
+ */
+async function compressExisting(catalog, flags) {
+  const chapters = [];
+  for (const row of [...catalog.values()].sort((a, b) => a.chapterId.localeCompare(b.chapterId))) {
+    const latestPath = join(flags.out, 'story', row.chapterId, 'latest.json');
+    if (!(await exists(latestPath))) {
+      chapters.push({ chapterId: row.chapterId, skipped: 'no published release' });
+      continue;
+    }
+    const latest = JSON.parse(await readFile(latestPath, 'utf8'));
+    const version = latest.contentVersion;
+    const dbPath = join(flags.out, 'story', row.chapterId, 'releases', version, 'story.db');
+    if (!version || !latest.dbUrl || !(await exists(dbPath))) {
+      chapters.push({ chapterId: row.chapterId, skipped: 'missing published database' });
+      continue;
+    }
+    const bytes = await readFile(dbPath);
+    const digest = sha256(bytes);
+    if (latest.dbSha256 && latest.dbSha256 !== digest) {
+      throw new Error(row.chapterId + ': published story.db does not match latest.json sha256');
+    }
+    const gzBytes = gzipSync(bytes, { level: 9 });
+    await writeFile(join(flags.out, 'story', row.chapterId, 'releases', version, 'story.db.gz'), gzBytes);
+    latest.dbGzUrl = latest.dbUrl + '.gz';
+    latest.dbGzSize = gzBytes.length;
+    latest.dbGzSha256 = sha256(gzBytes);
+    await writeFile(latestPath, JSON.stringify(latest, null, 2) + '\n', 'utf8');
+    chapters.push({
+      chapterId: row.chapterId,
+      version,
+      dbBytes: bytes.length,
+      gzBytes: gzBytes.length,
+      gzPercentage: Number(((gzBytes.length / bytes.length) * 100).toFixed(1)),
+    });
+  }
+  const written = await writeCatalogAndAnnouncements(catalog, flags);
+  return {
+    ok: true,
+    compressExisting: true,
+    chapters,
+    catalog: join(flags.out, 'story', 'latest', 'catalog.json'),
+    catalogChapters: written.document.chapters.length,
+  };
+}
+
+/**
+ * Removes every older `releases/<version>` folder for one chapter so the packaged
+ * tree, and therefore a folder upload, contains only the newest date folder. The
+ * version pattern keeps unrelated files/directories untouched.
+ */
+async function pruneOldReleases(releasesDir, currentVersion) {
+  if (!(await exists(releasesDir))) return [];
+  const removed = [];
+  for (const name of await readdir(releasesDir)) {
+    if (name === currentVersion) continue;
+    if (!/^\d{4}\.\d{2}\.\d{2}\.\d+$/.test(name)) continue;
+    await rm(join(releasesDir, name), { recursive: true, force: true });
+    removed.push(name);
+  }
+  return removed;
+}
+
 async function main(argv) {
   const { positional, flags } = parseArgs(argv);
   const catalog = await loadCatalog(catalogPath);
@@ -298,6 +401,12 @@ async function main(argv) {
       announcementsFile: join(flags.out, 'story', 'latest', 'announcements.json'),
     };
     console.log(flags.pretty ? JSON.stringify(report, null, 2) : JSON.stringify(report));
+    return;
+  }
+
+  if (flags.compressExisting) {
+    const result = await compressExisting(catalog, flags);
+    console.log(flags.pretty ? JSON.stringify(result, null, 2) : JSON.stringify(result));
     return;
   }
 
@@ -341,6 +450,9 @@ async function main(argv) {
   const bytes = await readFile(publishedDb);
   const digest = sha256(bytes);
   await writeFile(join(releaseDir, 'story.db.sha256'), digest + '  story.db\n', 'utf8');
+  const gzBytes = gzipSync(bytes, { level: 9 });
+  const gzDigest = sha256(gzBytes);
+  await writeFile(join(releaseDir, 'story.db.gz'), gzBytes);
 
   const dbUrl = flags.baseUrl + '/story/' + chapterId + '/releases/' + version + '/story.db';
   const chapterManifest = {
@@ -358,6 +470,9 @@ async function main(argv) {
     dbUrl,
     dbSha256: digest,
     dbSize: bytes.length,
+    dbGzUrl: dbUrl + '.gz',
+    dbGzSize: gzBytes.length,
+    dbGzSha256: gzDigest,
     entryCount,
     coverage,
   };
@@ -365,6 +480,9 @@ async function main(argv) {
 
   const written = await writeCatalogAndAnnouncements(catalog, flags);
   const document = written.document;
+  const prunedReleases = flags.keepOldReleases
+    ? []
+    : await pruneOldReleases(releasesDir, version);
 
   const report = {
     ok: true,
@@ -374,9 +492,14 @@ async function main(argv) {
     dbBytes: bytes.length,
     dbSha256: digest,
     dbUrl,
+    dbGz: join(releaseDir, 'story.db.gz'),
+    dbGzBytes: gzBytes.length,
+    dbGzSha256: gzDigest,
+    dbGzUrl: dbUrl + '.gz',
     entryCount,
     status: row.status,
     latest: row.latest === 1,
+    prunedReleases,
     chaptersInCatalog: document.chapters.length,
     published: document.chapters.filter((chapter) => chapter.available).map((chapter) => chapter.chapterId),
     announcements: written.announcements.announcements.length,

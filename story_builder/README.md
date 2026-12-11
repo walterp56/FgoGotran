@@ -370,11 +370,20 @@ node story_builder/package-story-release.mjs event-80639 --check   # verify publ
 .\scripts\release-story.ps1 -S3Uri s3://YOUR_BUCKET -CloudFrontDistributionId YOUR_DISTRIBUTION_ID
 ```
 
+The release script uploads `story.db`, `story.db.gz`, `story.db.sha256`,
+`latest.json`, `announcements.json`, and `catalog.json` (catalog last), then
+prunes older `releases/<version>/` prefixes for that chapter so the CDN keeps
+only the version it just published. Pass `-KeepOldReleases` to keep both the
+local and the S3 folders; a cached catalog can point at an old version for up to
+the 10-minute catalog TTL, so prune after clients have refreshed if that window
+matters.
+
 Output mirrors the terminology DB release:
 
 ```text
 release/cdn/story/<chapter-id>/releases/<version>/story.db
 release/cdn/story/<chapter-id>/releases/<version>/story.db.sha256
+release/cdn/story/<chapter-id>/releases/<version>/story.db.gz
 release/cdn/story/<chapter-id>/latest.json
 release/cdn/story/latest/catalog.json        # the app menu mapping
 release/cdn/story/latest/announcements.json  # the Story Library announcement board
@@ -384,6 +393,25 @@ Upload the versioned chapter files first, then `story/<id>/latest.json`, then
 `story/latest/announcements.json`, then `story/latest/catalog.json` last. The app
 compares `contentVersion` with the installed pack: a newer version is what the
 **Update** button re-downloads after a day-by-day sub-chapter release.
+
+`story.db.gz` is an optional compressed copy of `story.db` (gzip, level 9). The
+app prefers it, expands it, and still verifies the raw `dbSize`/`dbSha256`; a
+missing, truncated, or unreadable `.gz` falls back to `story.db`, so the raw file
+must stay published. Serve the `.gz` as `application/gzip` or
+`application/octet-stream` **without** `Content-Encoding: gzip` (otherwise a
+client may expand it once before the app does).
+
+For releases published before gzip support, add the compressed copies without
+bumping the version:
+
+```powershell
+node story_builder/package-story-release.mjs --compress-existing
+node story_builder/package-story-release.mjs --check
+```
+
+That writes `story.db.gz` next to every published database, records
+`dbGzUrl`/`dbGzSize`/`dbGzSha256` in each `latest.json`, and regenerates the
+catalog. `dbUrl`, `dbSha256`, and `dbSize` keep describing the raw file.
 
 ### Announcement board
 
@@ -405,7 +433,13 @@ node story_builder/package-story-release.mjs --check      # names a stale board
 
 `--check` fails when the published `announcements.json` no longer lists the same
 ids as the source, so an edited board is never silently skipped at upload time.
-A normal chapter release also regenerates both files.
+A normal chapter release also regenerates and uploads both files.
+
+Older `releases/<version>` folders are pruned locally by
+`package-story-release.mjs` after a successful package (pass
+`--keep-old-releases` to keep them) and pruned in S3 by `release-story.ps1`
+unless `-KeepOldReleases` is passed, so both the packaged folder and the CDN
+contain only one date folder per chapter.
 
 Database schema (`PRAGMA user_version = 1`), one file holding all three locales:
 

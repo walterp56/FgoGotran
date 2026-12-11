@@ -29,6 +29,15 @@ class StoryChapterStorage @Inject constructor(
 
     fun downloadFile(chapterId: String): File = File(directory(), "${safeId(chapterId)}.db.download")
 
+    /** Compressed download staging file, removed after it has been verified and expanded. */
+    fun downloadGzFile(chapterId: String): File = File(directory(), "${safeId(chapterId)}.db.download.gz")
+
+    /** Removes both staging files; safe when neither exists. */
+    fun deleteDownloads(chapterId: String) {
+        downloadFile(chapterId).delete()
+        downloadGzFile(chapterId).delete()
+    }
+
     fun hasChapter(chapterId: String): Boolean {
         val file = chapterFile(chapterId)
         return file.isFile && file.length() > 0L
@@ -43,6 +52,10 @@ class StoryChapterStorage @Inject constructor(
         val download = downloadFile(chapterId)
         if (download.exists() && !download.delete()) {
             throw IOException("Unable to delete stale download: ${download.absolutePath}")
+        }
+        val downloadGz = downloadGzFile(chapterId)
+        if (downloadGz.exists() && !downloadGz.delete()) {
+            throw IOException("Unable to delete stale compressed download: ${downloadGz.absolutePath}")
         }
     }
 

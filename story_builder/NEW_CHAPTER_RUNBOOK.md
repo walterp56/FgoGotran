@@ -261,6 +261,25 @@ node story_builder/package-story-release.mjs <chapter-id> `
 node story_builder/package-story-release.mjs <chapter-id> --check
 ```
 
+The package also writes `story.db.gz` and records `dbGzUrl`/`dbGzSize`/
+`dbGzSha256` in `latest.json`; the app verifies the expanded raw database and
+falls back to `story.db` if the compressed copy is unusable. To add compressed
+copies to versions that were published before gzip support:
+
+```powershell
+node story_builder/package-story-release.mjs --compress-existing
+```
+
+That mode does not bump `contentVersion` and leaves `dbUrl`/`dbSha256` unchanged.
+
+Packaging prunes older `releases/<version>/` folders locally unless
+`--keep-old-releases` is passed. The automatic publisher
+(`.\scripts\release-story.ps1 -S3Uri ...`) uploads `story.db`, `story.db.gz`,
+`story.db.sha256`, `latest.json`, `announcements.json`, and `catalog.json`
+(catalog last), then removes older `releases/<version>/` prefixes in S3 unless
+`-KeepOldReleases` is passed. `-KeepOldReleases` also keeps the older local
+release folders.
+
 Do not overwrite a version that users may already have cached. Use a new
 `contentVersion`.
 
@@ -283,10 +302,13 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 On a test device:
 
 1. Refresh the catalog.
-2. Download the new chapter.
+2. Download the new chapter; the app tries `story.db.gz` first and falls back to
+   `story.db` if the compressed copy is missing or unreadable.
 3. Confirm the old pack is not deleted until the new one verifies.
 4. Open the chapter and test a few dialogue/choice rows.
 5. Update to a newer release and confirm the atomic replacement.
+6. Temporarily point the catalog at a version without `dbGzUrl` (or remove the
+   `.gz`) and confirm the download still succeeds through `story.db`.
 
 Publication/upload needs explicit authorization; this runbook stops before CDN
 publication.

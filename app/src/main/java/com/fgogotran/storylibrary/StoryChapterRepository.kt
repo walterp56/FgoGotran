@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.zip.GZIPInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -192,25 +193,63 @@ class StoryChapterRepository @Inject constructor(
                 // Never delete the working chapter before its replacement has
                 // downloaded, verified, and opened successfully. A day-by-day
                 // update must leave the old pack usable if the network fails.
-                runCatching { storage.downloadFile(chapterId).delete() }
                 val temp = storage.downloadFile(chapterId)
                 temp.parentFile?.mkdirs()
-                _installState.value = StoryInstallUiState(
-                    chapterId = chapterId,
-                    phase = StoryInstallPhase.DOWNLOADING,
-                    totalBytes = chapter.dbSize,
-                    contentVersion = chapter.contentVersion.orEmpty()
-                )
-                download(dbUrl, temp, chapter.dbSize)
+                var verifiedSha = ""
+                var downloaded = false
+                var lastError: Throwable? = null
+                for (source in chapter.downloadSources()) {
+                    if (installCancelled) throw CancellationException("Install cancelled")
+                    storage.deleteDownloads(chapterId)
+                    try {
+                        _installState.value = StoryInstallUiState(
+                            chapterId = chapterId,
+                            phase = StoryInstallPhase.DOWNLOADING,
+                            totalBytes = source.expectedBytes,
+                            contentVersion = chapter.contentVersion.orEmpty()
+                        )
+                        if (source.gzip) {
+                            val compressed = storage.downloadGzFile(chapterId)
+                            download(source.url, compressed, source.expectedBytes)
+                            _installState.value =
+                                _installState.value.copy(phase = StoryInstallPhase.VERIFYING)
+                            decompressGzip(compressed, temp, chapter.dbSize)
+                            runCatching { compressed.delete() }
+                        } else {
+                            download(source.url, temp, source.expectedBytes)
+                            _installState.value =
+                                _installState.value.copy(phase = StoryInstallPhase.VERIFYING)
+                        }
+                        check(temp.length() == chapter.dbSize) {
+                            "Size mismatch: expected=${chapter.dbSize}, actual=${temp.length()}"
+                        }
+                        val actualSha = storage.sha256(temp)
+                        check(actualSha.equals(sha256, ignoreCase = true)) {
+                            "SHA-256 mismatch: expected=${sha256.take(12)}…, actual=${actualSha.take(12)}…"
+                        }
+                        verifiedSha = actualSha
+                        downloaded = true
+                        FgoLogger.debug(tag, "Story chapter source verified: ${source.url}")
+                        break
+                    } catch (cancelled: CancellationException) {
+                        storage.deleteDownloads(chapterId)
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        // The compressed copy is an optimisation; a broken or missing one
+                        // must never block the raw download that worked before gzip existed.
+                        FgoLogger.warn(
+                            tag,
+                            "Story chapter download attempt failed: ${source.url}",
+                            error
+                        )
+                        lastError = error
+                        storage.deleteDownloads(chapterId)
+                    }
+                }
+                if (!downloaded) {
+                    throw lastError ?: IllegalStateException("Chapter database download failed")
+                }
 
-                _installState.value = _installState.value.copy(phase = StoryInstallPhase.VERIFYING)
-                val actualSha = storage.sha256(temp)
-                check(actualSha.equals(sha256, ignoreCase = true)) {
-                    "SHA-256 mismatch: expected=${sha256.take(12)}…, actual=${actualSha.take(12)}…"
-                }
-                check(temp.length() == chapter.dbSize) {
-                    "Size mismatch: expected=${chapter.dbSize}, actual=${temp.length()}"
-                }
                 val database = StoryChapterDatabase.open(temp, chapterId)
                 val version = database.contentVersion.ifBlank { chapter.contentVersion.orEmpty() }
                 val entries = database.entryCount
@@ -227,7 +266,7 @@ class StoryChapterRepository @Inject constructor(
                 // A reopen that raced the move above may have cached the old inode under
                 // the new key; drop it once the replacement is in place.
                 invalidateActiveDatabase()
-                settingsRepository.setStoryChapter(chapterId, version, actualSha)
+                settingsRepository.setStoryChapter(chapterId, version, verifiedSha)
                 settingsRepository.setStoryChapterDbEnabled(true)
                 _installState.value = StoryInstallUiState(
                     chapterId = chapterId,
@@ -238,14 +277,14 @@ class StoryChapterRepository @Inject constructor(
                 )
                 FgoLogger.info(tag, "Story chapter installed: $chapterId version=$version")
             } catch (error: CancellationException) {
-                // Cancelled from the UI (or the screen left): drop the partial file and
+                // Cancelled from the UI (or the screen left): drop the partial files and
                 // leave the card idle instead of showing a failure.
-                runCatching { storage.downloadFile(chapterId).delete() }
+                storage.deleteDownloads(chapterId)
                 FgoLogger.info(tag, "Story chapter install cancelled: $chapterId")
                 _installState.value = StoryInstallUiState()
                 throw error
             } catch (error: Throwable) {
-                runCatching { storage.downloadFile(chapterId).delete() }
+                storage.deleteDownloads(chapterId)
                 FgoLogger.warn(tag, "Story chapter install failed: $chapterId", error)
                 _installState.value = StoryInstallUiState(
                     chapterId = chapterId,
@@ -418,3 +457,57 @@ class StoryChapterRepository @Inject constructor(
  */
 internal fun databaseCacheKey(chapterId: String, version: String, file: File): String =
     "$chapterId@$version@${file.length()}@${file.lastModified()}"
+
+/** One place a chapter database can be fetched from, raw or gzip-compressed. */
+internal data class StoryDownloadSource(
+    val url: String,
+    val gzip: Boolean,
+    val expectedBytes: Long
+)
+
+/**
+ * Download candidates for a chapter, compressed first when the catalog advertises it.
+ *
+ * The raw file is always last, so a missing, corrupt, or unreadable `.gz` falls back to
+ * exactly the download path that shipped before gzip existed.
+ */
+internal fun StoryCatalogChapter.downloadSources(): List<StoryDownloadSource> {
+    val rawUrl = dbUrl
+    if (rawUrl.isNullOrBlank() || dbSize <= 0L) return emptyList()
+    return buildList {
+        val gzUrl = dbGzUrl
+        if (!gzUrl.isNullOrBlank() && dbGzSize > 0L) {
+            add(StoryDownloadSource(url = gzUrl, gzip = true, expectedBytes = dbGzSize))
+        }
+        add(StoryDownloadSource(url = rawUrl, gzip = false, expectedBytes = dbSize))
+    }
+}
+
+/**
+ * Expands [source] into [target], refusing payloads larger than [expectedBytes].
+ *
+ * GZIP also verifies its own CRC while reading, so a truncated or corrupt archive throws
+ * here and the caller retries the raw file instead of installing a partial database.
+ */
+internal fun decompressGzip(source: File, target: File, expectedBytes: Long) {
+    require(expectedBytes > 0L) { "Expected size must be positive" }
+    GZIPInputStream(source.inputStream().buffered()).use { input ->
+        target.outputStream().buffered().use { output ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var written = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                written += read
+                check(written <= expectedBytes) {
+                    "Gzip payload exceeds expected size: expected=$expectedBytes"
+                }
+                output.write(buffer, 0, read)
+            }
+            check(written == expectedBytes) {
+                "Gzip payload size mismatch: expected=$expectedBytes, actual=$written"
+            }
+        }
+    }
+}
