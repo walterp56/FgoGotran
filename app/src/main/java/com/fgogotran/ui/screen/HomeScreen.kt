@@ -43,7 +43,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.fgogotran.accessibility.AccessibilityConnectionState
@@ -372,13 +375,24 @@ fun HomeScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         if (storyStatus != null) {
-                            val status = if (storyUpdateAvailable) {
-                                "$storyStatus · " + stringResource(R.string.home_story_library_update_badge)
+                            val statusColor = if (storyChapterEnabled) {
+                                FgoUiColors.success
                             } else {
-                                storyStatus
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             }
-                            Text(
-                                status,
+                            val updateLabel = if (storyUpdateAvailable) {
+                                stringResource(R.string.home_story_library_update_badge)
+                            } else {
+                                null
+                            }
+                            androidx.compose.material3.Text(
+                                text = buildAnnotatedString {
+                                    withStyle(SpanStyle(color = statusColor)) { append(storyStatus) }
+                                    if (updateLabel != null) {
+                                        append(" · ")
+                                        append(updateLabel)
+                                    }
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
