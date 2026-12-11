@@ -41,7 +41,9 @@ Assistant:
    [chocolate-workflow.md](chocolate-workflow.md); there is no
    `story-library.mjs lookup --chocolate` command yet.
 2. Reports the exact event ID, `main-<war-id>`, `interlude-<quest-id>`, or
-   `chocolate-<servantId>`, title, script count, and any ambiguity.
+   `chocolate-<servantId>`, title, script count, and any ambiguity. For an
+   interlude, also reports the servant name(s) and the proposed
+   `<servant> — <chapter>` title.
 3. If the match is clear, asks:
 
 ```text
@@ -60,6 +62,8 @@ On `approve tsv`, assistant:
   generic prepare command until per-servant automation exists
 - keeps the chapter ID as `event-<event-id>`, `main-<war-id>`,
   `interlude-<quest-id>`, or `chocolate-<servantId>`
+- for an interlude, keeps the servant-oriented catalog title
+  `<servant> — <chapter>`; the title proposal gate rejects a bare chapter title
 - validates the TSV, source inventory, and script count
 - reports entries, scripts, coverage placeholders, and any source anomaly
 - stops and asks:

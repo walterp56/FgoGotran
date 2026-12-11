@@ -70,3 +70,50 @@ test('applies only the three title columns and preserves the row shape', () => {
   assert.equal(rows[1].en_title, 'The Beginning of Aftertime');
   assert.equal(rows[1].jp_title, 'JP');
 });
+
+test('requires the localized servant prefix for an interlude', () => {
+  const servantNames = {
+    jp: '渡辺綱',
+    cn: '渡边纲',
+    tw: '渡邊綱',
+    en: 'Watanabe-no-Tsuna',
+  };
+  const good = {
+    chapter_id: 'interlude-91104701',
+    titles: {
+      jp: '渡辺綱 — 鬼と修羅と華と華',
+      cn: '渡边纲 — 鬼与修罗与花与花',
+      tw: '渡邊綱 — 鬼與修羅與華與華',
+      en: 'Watanabe-no-Tsuna — Oni, Shura, and Two Blossoms',
+    },
+  };
+  assert.deepEqual(validateProposal(good, 'interlude-91104701', servantNames), []);
+
+  const bad = {
+    chapter_id: 'interlude-91104701',
+    titles: {
+      jp: '鬼と修羅と華と華',
+      cn: '鬼与修罗与花与花',
+      tw: '鬼與修羅與華與華',
+      en: 'Oni, Shura, and Two Blossoms',
+    },
+  };
+  assert.match(
+    validateProposal(bad, 'interlude-91104701', servantNames).join('\n'),
+    /interlude title must start with/
+  );
+});
+
+test('applies an interlude jp title when the proposal supplies it', () => {
+  const text = catalog([row('interlude-91104701', '鬼と修羅と華と華', 'CN', 'TW', 'EN')]);
+  const result = applyProposal(text, {
+    chapter_id: 'interlude-91104701',
+    titles: {
+      jp: '渡辺綱 — 鬼と修羅と華と華',
+      cn: '渡边纲 — 鬼与修罗与花与花',
+      tw: '渡邊綱 — 鬼與修羅與華與華',
+      en: 'Watanabe-no-Tsuna — Oni, Shura, and Two Blossoms',
+    },
+  });
+  assert.equal(parseCatalog(result.text).rows[0].jp_title, '渡辺綱 — 鬼と修羅と華と華');
+});

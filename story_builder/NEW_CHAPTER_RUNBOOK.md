@@ -58,7 +58,17 @@ node story_builder/story-library.mjs prepare --interlude <quest-id>
 ```
 
 The chapter ID is `interlude-<quest-id>`, for example `interlude-91100102`.
-Use one DB per interlude.
+Use one DB per interlude. Interlude menu titles must use the servant-oriented
+format:
+
+```text
+<localized servant name> — <localized chapter title>
+```
+
+`lookup --interlude` now reports the quest's `servant_id` and localized servant
+names. `prepare` stores that servant metadata in `source-inventory.json`, and
+the title proposal requires all four titles to begin with the localized servant
+name and ` — `. Do not use a bare chapter title for an interlude.
 
 ### Chocolate servant chapters
 
@@ -292,6 +302,11 @@ Do not overwrite a version that users may already have cached. Use a new
 
 Add one row to `story_builder/catalog.tsv` for the new chapter. The generated
 catalog points the App at `latest`.
+
+For an interlude, the four title cells must follow
+`<localized servant name> — <localized chapter title>`, matching the chocolate
+convention. The title proposal workflow enforces this once the prepared
+inventory contains `servant` metadata.
 
 Update `story_builder/announcements.json` with user-facing “what’s new” text.
 Keep story content out of the announcement; use a short release description.

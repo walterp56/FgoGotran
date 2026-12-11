@@ -35,7 +35,7 @@ export const catalogHeader = [
   'status',
   'order',
 ];
-const titleColumns = { cn: 2, tw: 3, en: 4 };
+const titleColumns = { jp: 1, cn: 2, tw: 3, en: 4 };
 
 export function parseCatalog(text) {
   const lines = text.split(/\r?\n/).filter((line) => line.length > 0);
@@ -73,6 +73,24 @@ function readTitles(path) {
   };
 }
 
+function readInventory(chapterId, root = scriptDir) {
+  try {
+    return JSON.parse(readFileSync(join(root, 'work', chapterId, 'source-inventory.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function servantNamesForChapter(chapterId, root = scriptDir) {
+  const inventory = readInventory(chapterId, root);
+  return inventory?.servant?.names ?? null;
+}
+
+function withoutServantPrefix(value, servantName) {
+  const prefix = servantName + ' — ';
+  return value.startsWith(prefix) ? value.slice(prefix.length) : value;
+}
+
 export function buildContext(chapterId, root = scriptDir) {
   const catalog = parseCatalog(readFileSync(join(root, 'catalog.tsv'), 'utf8'));
   const row = findChapterRow(catalog, chapterId);
@@ -83,17 +101,45 @@ export function buildContext(chapterId, root = scriptDir) {
     .map((entry) => clean(entry.jp_dialog))
     .filter(Boolean);
   const names = [...new Set(table.rows.map((entry) => clean(entry.jp_name)).filter(Boolean))];
-  const inventoryPath = join(chapterDir, 'source-inventory.json');
-  let inventory = null;
-  try {
-    inventory = JSON.parse(readFileSync(inventoryPath, 'utf8'));
-  } catch {
-    // The title can still be proposed from the title and dialogue sample.
+  const inventory = readInventory(chapterId, root);
+  const servant = inventory?.servant?.names ? inventory.servant : null;
+  const isInterlude = chapterId.startsWith('interlude-');
+  const constraints = [
+    'One line per title; no tabs.',
+    'Preserve official names, terminology, and any official localized title.',
+    'Keep the title concise enough for the chapter menu.',
+    'Explain the choice briefly for each locale.',
+  ];
+  if (isInterlude) {
+    constraints.push(
+      'Interlude titles must use "<localized servant name> — <localized chapter title>" in all locales.',
+      'Use a single em dash U+2014 with one space on each side: " — ".',
+      'For interludes, include jp, cn, tw, and en titles in the proposal.',
+      'Add the servant class/form only when needed to disambiguate servants with the same name.'
+    );
   }
+  const localizedPrefixes = servant
+    ? {
+        jp: `${servant.names.jp} — `,
+        cn: `${servant.names.cn} — `,
+        tw: `${servant.names.tw} — `,
+        en: `${servant.names.en} — `,
+      }
+    : null;
+  const sourceTitle = servant
+    ? withoutServantPrefix(row.jp_title, servant.names.jp)
+    : row.jp_title;
   return {
     chapter_id: chapterId,
-    source_title: row.jp_title,
+    source_title: sourceTitle,
     category: row.category,
+    ...(isInterlude ? {
+      servant,
+      interlude_title_format: {
+        separator: ' — ',
+        localized_prefixes: localizedPrefixes,
+      },
+    } : {}),
     existing_titles: {
       jp: row.jp_title,
       cn: row.cn_title,
@@ -106,13 +152,10 @@ export function buildContext(chapterId, root = scriptDir) {
     opening_dialogues: dialogs.slice(0, 3),
     closing_dialogues: dialogs.slice(-3),
     instructions: {
-      output: 'Propose one menu title per locale: cn, tw, en.',
-      constraints: [
-        'One line per title; no tabs.',
-        'Preserve official names, terminology, and any official localized title.',
-        'Keep the title concise enough for the chapter menu.',
-        'Explain the choice briefly for each locale.',
-      ],
+      output: isInterlude
+        ? 'Propose one menu title per locale: jp, cn, tw, en.'
+        : 'Propose one menu title per locale: cn, tw, en.',
+      constraints,
     },
   };
 }
@@ -125,12 +168,24 @@ function hasHan(value) {
   return /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(value);
 }
 
-export function validateProposal(proposal, chapterId) {
+export function validateProposal(proposal, chapterId, servantNames = null) {
   const problems = [];
   if (!proposal || typeof proposal !== 'object') return ['proposal must be an object'];
   if (proposal.chapter_id !== chapterId) problems.push('chapter_id does not match ' + chapterId);
   const titles = proposal.titles;
   if (!titles || typeof titles !== 'object') return problems.concat('titles is required');
+
+  if (Object.hasOwn(titles, 'jp')) {
+    const value = titles.jp;
+    if (typeof value !== 'string' || !value.trim()) {
+      problems.push('jp: title is empty');
+    } else {
+      if (/[\t\r\n]/.test(value)) problems.push('jp: title contains a tab or newline');
+      if (value !== value.trim()) problems.push('jp: title has leading or trailing whitespace');
+      if (value.length > 100) problems.push('jp: title is longer than 100 characters');
+    }
+  }
+
   for (const locale of ['cn', 'tw', 'en']) {
     const value = titles[locale];
     if (typeof value !== 'string' || !value.trim()) {
@@ -143,6 +198,22 @@ export function validateProposal(proposal, chapterId) {
     if (hasKana(value)) problems.push(locale + ': title contains kana');
     if (locale === 'en' && hasHan(value)) problems.push('en: title contains Han characters');
   }
+
+  if (servantNames) {
+    for (const locale of ['jp', 'cn', 'tw', 'en']) {
+      const value = titles[locale];
+      if (typeof value !== 'string' || !value.trim()) {
+        problems.push(locale + ': interlude title is required');
+        continue;
+      }
+      const servantName = servantNames[locale] || servantNames.jp;
+      const prefix = servantName + ' — ';
+      if (!value.startsWith(prefix)) {
+        problems.push(locale + ': interlude title must start with "' + prefix + '"');
+      }
+    }
+  }
+
   return problems;
 }
 
@@ -155,6 +226,7 @@ export function applyProposal(text, proposal) {
     if (!lines[index].startsWith(proposal.chapter_id + '\t')) continue;
     const columns = lines[index].split('\t');
     if (columns.length !== catalogHeader.length) throw new Error('catalog row has an unexpected shape');
+    if (typeof proposal.titles.jp === 'string') columns[titleColumns.jp] = proposal.titles.jp;
     columns[titleColumns.cn] = proposal.titles.cn;
     columns[titleColumns.tw] = proposal.titles.tw;
     columns[titleColumns.en] = proposal.titles.en;
@@ -180,7 +252,11 @@ function main(argv) {
   if (command !== 'check' && command !== 'apply') throw new Error(usage);
   if (!proposalPath) throw new Error(usage);
   const proposal = readProposal(proposalPath);
-  const problems = validateProposal(proposal, chapterId);
+  const problems = validateProposal(
+    proposal,
+    chapterId,
+    servantNamesForChapter(chapterId)
+  );
   if (problems.length) {
     process.stderr.write(problems.join('\n') + '\n');
     process.exitCode = 1;

@@ -352,9 +352,38 @@ translation work itself.
 
 Chapter titles are not translated by the dialogue batch agent. Use the separate
 title proposal workflow in [title-agent.md](title-agent.md): generate a context,
-review the CN/TW/EN proposal, run `title-proposal.mjs check`, then `apply`. The
-apply step writes only the three localized title cells and leaves every other
-catalog field unchanged.
+review the proposal (CN/TW/EN, plus JP for interludes), run
+`title-proposal.mjs check`, then `apply`. The apply step writes the three
+localized title cells, plus the JP title when an interlude proposal supplies it,
+and leaves every other catalog field unchanged.
+
+**Interludes use the servant-oriented title format**:
+
+```text
+<localized servant name> — <localized chapter title>
+```
+
+The servant id is resolved from the interlude quest's `svtGet` /
+`svtFriendship` release condition and stored in the prepared
+`source-inventory.json`; the title context supplies all four localized servant
+names. Interlude proposals therefore include `jp` as well as `cn`, `tw`, and
+`en`, and `title-proposal.mjs` rejects a title that omits the servant prefix.
+Existing example:
+
+```text
+interlude-91104701
+JP: 渡辺綱 — 鬼と修羅と華と華
+CN: 渡边纲 — 鬼与修罗与花与花
+TW: 渡邊綱 — 鬼與修羅與華與華
+EN: Watanabe-no-Tsuna — Oni, Shura, and Two Blossoms
+```
+
+Add the servant class or form only when needed to distinguish servants with the
+same name, matching the chocolate convention.
+
+For a title-only menu correction where the chapter DB content is unchanged,
+regenerate the catalog with `package-story-release.mjs --catalog-only`; do not
+rebuild or repackage the chapter DB just to change a display title.
 
 `status: finished` is enforced against the data: the builder fails if any locale
 is incomplete. While an event releases day by day, keep `progressing` and bump

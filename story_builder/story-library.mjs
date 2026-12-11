@@ -68,6 +68,33 @@ function warOccurrences(war, { questTypes = null } = {}) {
   return occurrences;
 }
 
+const interludeServantConditions = new Set(['svtGet', 'svtFriendship']);
+
+function interludeServantId(quest) {
+  const ids = [...new Set((quest.releaseConditions ?? [])
+    .filter((condition) => interludeServantConditions.has(condition.type) &&
+      positiveInteger(condition.targetId))
+    .map((condition) => condition.targetId))];
+  return ids.length === 1 ? ids[0] : null;
+}
+
+async function servantNames(servantId) {
+  const names = {};
+  const regions = [['JP', 'jp'], ['CN', 'cn'], ['TW', 'tw'], ['NA', 'en']];
+  await Promise.all(regions.map(async ([region, key]) => {
+    try {
+      const { data } = await metadata('/nice/' + region + '/svt/' + servantId);
+      names[key] = String(data.name ?? '').replace(/\s+/g, ' ').trim();
+    } catch {
+      names[key] = '';
+    }
+  }));
+  for (const key of ['cn', 'tw', 'en']) {
+    if (!names[key]) names[key] = names.jp || '';
+  }
+  return names;
+}
+
 async function metadata(path) {
   const url = atlas + path;
   const response = await fetch(url, {
@@ -229,6 +256,10 @@ async function inventoryInterlude(questId) {
   if (!occurrences.length) {
     throw new Error('Atlas interlude quest ' + questId + ' has no scripts');
   }
+  const servantId = interludeServantId(quest);
+  const servant = servantId
+    ? { id: servantId, names: await servantNames(servantId) }
+    : null;
   const after = (await metadata('/info')).data.JP;
   if (!before?.hash || before.hash !== after?.hash || before.timestamp !== after?.timestamp) {
     throw new Error('Atlas JP data changed during inventory lookup. Retry the inventory.');
@@ -243,6 +274,7 @@ async function inventoryInterlude(questId) {
     region: 'JP',
     atlas_war_id: quest.warId,
     atlas_quest_id: questId,
+    ...(servant ? { servant } : {}),
     atlas_revision: before,
     retrieved_at_utc: new Date().toISOString(),
     sources: [questSource],
@@ -305,8 +337,18 @@ async function lookupInterlude(query) {
       war_id: quest.warId,
       phases: quest.phases?.length ?? quest.phaseScripts?.length ?? 0,
       script_count: (quest.phaseScripts ?? []).reduce((sum, phase) => sum + phase.scripts.length, 0),
+      servant_id: interludeServantId(quest),
     }))
     .sort((a, b) => a.atlas_quest_id - b.atlas_quest_id);
+  const servantIds = [...new Set(candidates.map((candidate) => candidate.servant_id).filter(Boolean))];
+  const namesById = new Map();
+  await Promise.all(servantIds.map(async (servantId) => {
+    namesById.set(servantId, await servantNames(servantId));
+  }));
+  for (const candidate of candidates) {
+    candidate.servant_names = candidate.servant_id ? namesById.get(candidate.servant_id) : null;
+    candidate.servant_name = candidate.servant_names?.jp ?? null;
+  }
   return { query, read_only: true, candidates };
 }
 
