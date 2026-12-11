@@ -16,6 +16,11 @@ git log -3 --oneline
 Commit the current agent/validator/app changes first, so a translation run is not
 mixed with code changes.
 
+Before `prepare`, verify the chapter's Atlas script completeness with
+[ATLAS_SCRIPT_UPDATE_VERIFICATION.md](ATLAS_SCRIPT_UPDATE_VERIFICATION.md). The
+gate requires every script in the war manifest to return metadata and non-empty
+raw text; a single working script is not sufficient.
+
 Do **not** reuse old response files after a policy change. A response produced
 before the current quote/punctuation rules may still contain `「」` and will fail
 `check`.

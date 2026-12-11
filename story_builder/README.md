@@ -27,6 +27,10 @@ script IDs. JP script text comes from the raw script URLs that Atlas publishes.
 [Atlas event index](https://apps.atlasacademy.io/db/JP/events) ·
 [Official event schedule](https://news.fate-go.jp/2026/10/2026gudaguda/)
 
+For the per-chapter script-completeness gate before `prepare`, use
+[ATLAS_SCRIPT_UPDATE_VERIFICATION.md](ATLAS_SCRIPT_UPDATE_VERIFICATION.md). It
+checks every script ID in the war manifest, not a single sample.
+
 JP is the source. The target locales are Simplified Chinese (`zh-Hans`),
 Traditional Chinese (`zh-Hant`), and English (`en`). Check official regional
 text in Atlas CN, TW, and NA, respectively. Measure coverage per target locale
