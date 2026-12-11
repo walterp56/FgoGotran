@@ -22,21 +22,12 @@ class TraditionalChineseResourcesTest {
     }
 
     @Test
-    fun `annotation card names both decorations and restores the compact Chaldea comparison`() {
-        for ((folder, title, label) in listOf(
-            Triple("values", "小字与注点", "效果预览"),
-            Triple("values-b+zh+Hant", "小字與註點", "效果預覽"),
-            Triple("values-en", "Ruby and emphasis dots", "Preview")
-        )) {
-            val strings = resources(folder)
-            assertEquals(title, strings.getValue("settings_auto_7").text, folder)
-            assertEquals(label, strings.getValue("settings_ruby_example_label").text, folder)
-            assertFalse(strings.containsKey("settings_ruby_example_original_label"), folder)
-            assertEquals("迦勒底".takeIf { folder != "values-en" } ?: "Chaldea",
-                strings.getValue("settings_ruby_example_translated_annotation").text, folder)
+    fun `retired annotation controls have no localized strings`() {
+        for (folder in listOf("values", "values-b+zh+Hant", "values-en")) {
+            val keys = resources(folder).keys
+            assertFalse(keys.any { it.startsWith("settings_ruby_example_") }, folder)
+            assertFalse("settings_auto_7" in keys, folder)
         }
-        assertEquals("星見台", defaults.getValue("settings_ruby_example_base").text)
-        assertEquals("カルデア", defaults.getValue("settings_ruby_example_annotation").text)
     }
 
     @Test

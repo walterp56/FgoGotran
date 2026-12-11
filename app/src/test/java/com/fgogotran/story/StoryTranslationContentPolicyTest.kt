@@ -2,7 +2,6 @@ package com.fgogotran.story
 
 import com.fgogotran.translation.SceneDialogueContext
 import com.fgogotran.translation.SceneTranslateInput
-import com.fgogotran.translation.TranslationRubyPolicy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -134,8 +133,7 @@ class StoryTranslationContentPolicyTest {
         val selected = StoryTranslationContentPolicy.evaluate(source).prepare(source)
 
         assertSame(context, selected.previousDialogueContexts.single())
-        assertEquals(listOf("", "星見台〈カルデア〉へ行く", ""), TranslationRubyPolicy.prepare(selected, true).choices)
-        assertEquals(listOf("", "星見台へ行く", ""), TranslationRubyPolicy.prepare(selected, false).choices)
+        assertEquals(listOf("", "星見台〈カルデア〉へ行く", ""), selected.choices)
         assertEquals(listOf("！？", "星見台〈カルデア〉へ行く", "……"), source.choices)
         assertEquals("星見台〈カルデア〉へ。", context.sourceDialogue)
     }

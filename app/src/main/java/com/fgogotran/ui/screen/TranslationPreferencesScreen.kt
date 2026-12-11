@@ -1,13 +1,5 @@
 package com.fgogotran.ui.screen
 
-import android.content.res.Configuration
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
-import com.fgogotran.overlay.RubyTextPainter
-import java.util.Locale
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
@@ -21,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,7 +25,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -55,8 +45,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -99,9 +87,6 @@ fun TranslationPreferencesScreen(
     )
     val translationContextSceneCount by settingsRepository.translationContextSceneCount.collectAsState(
         initial = SettingsRepository.DEFAULT_TRANSLATION_CONTEXT_SCENE_COUNT
-    )
-    val translationIncludeRuby by settingsRepository.translationIncludeRuby.collectAsState(
-        initial = SettingsRepository.DEFAULT_TRANSLATION_INCLUDE_RUBY
     )
     var playerName by rememberSaveable { mutableStateOf("") }
     var playerGender by rememberSaveable {
@@ -204,16 +189,6 @@ fun TranslationPreferencesScreen(
                         scope.launch { settingsRepository.setShowOriginalGameText(enabled) }
                     }
                 )
-                HorizontalDivider()
-                PreferenceSwitchRow(
-                    title = stringResource(R.string.settings_auto_7),
-                    subtitle = stringResource(R.string.settings_auto_2),
-                    checked = translationIncludeRuby,
-                    onCheckedChange = { enabled ->
-                        scope.launch { settingsRepository.setTranslationIncludeRuby(enabled) }
-                    }
-                )
-                TranslationRubyExample(targetLanguage)
             }
 
             TranslationPreferenceCard(title = stringResource(R.string.dialogue_playback_title), headerAction = {
@@ -221,7 +196,7 @@ fun TranslationPreferencesScreen(
                     Text(stringResource(R.string.dialogue_playback_reset))
                 }
             }) {
-                DialoguePlaybackPreferences(dialoguePlayback, targetLanguage, showOriginalGameText, translationIncludeRuby,
+                DialoguePlaybackPreferences(dialoguePlayback, targetLanguage, showOriginalGameText,
                     onSpeed = { scope.launch { settingsRepository.setDialogueTextSpeed(it) } },
                     onPause = { scope.launch { settingsRepository.setDialoguePunctuationPause(it) } })
             }
@@ -552,111 +527,5 @@ private fun PreferenceSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange
         )
-    }
-}
-
-@Composable
-private fun TranslationRubyExample(targetLanguage: String) {
-    val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val locale = SettingsRepository.normalizeTargetLanguage(targetLanguage)
-    val targetResources = remember(context, configuration, locale) {
-        context.createConfigurationContext(Configuration(configuration).apply {
-            setLocale(Locale.forLanguageTag(locale))
-        }).resources
-    }
-    val japaneseBase = stringResource(R.string.settings_ruby_example_base)
-    val japaneseRuby = stringResource(R.string.settings_ruby_example_annotation)
-    val translatedBase = targetResources.getString(R.string.settings_ruby_example_translated_base)
-    val translatedRuby = targetResources.getString(R.string.settings_ruby_example_translated_annotation)
-    val annotationColor = FgoUiColors.blueText
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = stringResource(R.string.settings_ruby_example_label),
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall,
-            color = FgoUiColors.text(darkAlpha = 0.6f, secondary = true)
-        )
-        Box(modifier = Modifier.weight(1f)) {
-            RubyPreviewText(japaneseBase, japaneseRuby, annotationColor = annotationColor)
-        }
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        for (enabled in listOf(true, false)) {
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = stringResource(if (enabled) R.string.settings_ruby_example_on else R.string.settings_ruby_example_off),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                RubyPreviewText(translatedBase, translatedRuby.takeIf { enabled },
-                    annotationColor = annotationColor,
-                    contentAlignment = Alignment.TopCenter)
-            }
-        }
-    }
-    Text(
-        text = stringResource(R.string.settings_ruby_example_meaning),
-        style = MaterialTheme.typography.bodySmall,
-        color = FgoUiColors.text(darkAlpha = 0.82f)
-    )
-}
-
-/** A compact preview with ruby centered over its base and both sizes sharing one width scale. */
-@Composable
-private fun RubyPreviewText(
-    base: String,
-    annotation: String?,
-    annotationColor: Color = MaterialTheme.colorScheme.onSurface,
-    contentAlignment: Alignment = Alignment.TopEnd
-) {
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val bodyStyle = MaterialTheme.typography.titleLarge.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = contentAlignment) {
-        val preferredRubyStyle = bodyStyle.copy(fontSize = bodyStyle.fontSize * RubyTextPainter.SIZE_RATIO)
-        val width = maxOf(
-            measurer.measure(base, bodyStyle, softWrap = false, maxLines = 1).size.width,
-            annotation?.let { measurer.measure(it, preferredRubyStyle, softWrap = false, maxLines = 1).size.width } ?: 0
-        ).coerceAtLeast(1)
-        val factor = minOf(1f, with(density) { maxWidth.toPx() } / width).coerceAtLeast(0.01f)
-        val bodySize = bodyStyle.fontSize * factor
-        val rubySize = bodySize * RubyTextPainter.SIZE_RATIO
-        val rubyLineHeight = rubySize * 1.2f
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Box(
-                modifier = Modifier.height(with(density) { rubyLineHeight.toDp() }),
-                contentAlignment = Alignment.BottomCenter
-            ) {
-                if (annotation != null) {
-                    androidx.compose.material3.Text(
-                        text = annotation,
-                        style = bodyStyle.copy(fontSize = rubySize, lineHeight = rubyLineHeight),
-                        color = annotationColor,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-            androidx.compose.material3.Text(
-                text = base,
-                style = bodyStyle.copy(fontSize = bodySize, lineHeight = bodySize * 1.2f),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
     }
 }

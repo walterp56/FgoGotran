@@ -29,13 +29,12 @@ class StoryTranslationContentWorkflowTest {
     }
 
     @Test
-    fun `request copy is filtered before ruby and API while accepted OCR and choice completeness stay intact`() {
+    fun `request copy preserves annotations while accepted OCR and choice completeness stay intact`() {
         assertTrue(service.contains("val translationContent = StoryTranslationContentPolicy.evaluate(input)"))
         val request = function("translateSceneSource")
         assertTrue(request.indexOf("sceneSource.translationContent.prepare(sceneSource.input)") <
-            request.indexOf("TranslationRubyPolicy.prepare(fullInput, includeRuby)"))
-        assertTrue(request.indexOf("TranslationRubyPolicy.prepare(fullInput, includeRuby)") <
             request.indexOf("translator.translateScene("))
+        assertTrue(Regex("""translator\.translateScene\(\s*input,""").containsMatchIn(request))
         assertFalse(function("sceneSourceFor").contains("StoryTranslationContentPolicy"))
         assertFalse(function("regionSourceTextFor").contains("StoryTranslationContentPolicy"))
         val complete = function("completeChoiceSceneSourceFor")

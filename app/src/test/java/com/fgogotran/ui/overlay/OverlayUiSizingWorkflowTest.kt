@@ -176,13 +176,14 @@ class OverlayUiSizingWorkflowTest {
         assertTrue(summary.contains("onClick = onTranslationPreferences"))
         assertTrue(summary.contains("showOriginalGameText"))
         assertTrue(summary.contains("settings_translation_context_summary"))
-        assertTrue(summary.contains("translationIncludeRuby"))
+        assertFalse(summary.contains("settings_auto_7"))
         assertTrue(summary.contains("playerProfile?.name"))
         assertTrue(summary.contains("playerProfile?.gender"))
         assertFalse(summary.contains("targetLanguage"))
         val preferences = source("ui/screen/TranslationPreferencesScreen.kt")
         assertFalse(preferences.contains("setTargetLanguage("))
-        assertTrue(preferences.contains("TranslationRubyExample(targetLanguage)"))
+        assertFalse(preferences.contains("settings_auto_7"))
+        assertFalse(source("data/SettingsRepository.kt").contains("translation_include_ruby"))
     }
 
     private fun source(relativePath: String): String = listOf(

@@ -4,7 +4,6 @@ import com.fgogotran.data.SettingsRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -219,7 +218,7 @@ class GeneralSceneContextTest {
     }
 
     @Test
-    fun `ruby off then on preserves the prior base-only source translation pair`() {
+    fun `legacy base-only context remains paired with its original translation`() {
         SessionTranslationHistory.add(SessionTranslationEntry(
             dialogueText = "Mother, okay?",
             originalDialogueText = "おかあさん〈マスター〉、いい？",
@@ -229,27 +228,17 @@ class GeneralSceneContextTest {
             sourceKey = "ruby-off-scene",
             generalPreparedSourceDialogue = "おかあさん、いい？"
         ))
-        val offRequest = TranslationRubyPolicy.prepare(
-            SceneTranslateInput(null, "次の台詞。", emptyList(),
-                previousDialogueContexts = SessionTranslationHistory.lastSceneDialogueContexts()),
-            includeRuby = false
-        )
-        assertEquals("おかあさん、いい？", select(offRequest.previousDialogueContexts, english).single().sourceDialogue)
-
-        // Switching back on takes a fresh raw history snapshot, not the prior filtered request copy.
         val previous = SessionTranslationHistory.lastSceneDialogueContexts().single()
         val next = SceneTranslateInput(null, "次の台詞。", emptyList(), previousDialogueContexts = listOf(previous))
-        val request = TranslationRubyPolicy.prepare(next, includeRuby = true)
-        val selected = select(request.previousDialogueContexts, english)
+        val selected = select(next.previousDialogueContexts, english)
 
-        assertSame(next, request)
         assertEquals("おかあさん、いい？", selected.single().sourceDialogue)
         assertEquals("Mother, okay?", selected.single().translatedDialogue)
         assertEquals("おかあさん〈マスター〉、いい？", previous.sourceDialogue)
     }
 
     @Test
-    fun `ruby on then off strips request sidecar and target while preserving raw history`() {
+    fun `annotated context keeps its ruby readings in the paired text`() {
         val previous = context(
             source = "農人〈ファーマー〉……",
             translation = "Farmer〈Farmer〉……",
@@ -257,12 +246,11 @@ class GeneralSceneContextTest {
             preparedSource = "農人〈ファーマー〉……"
         )
         val next = SceneTranslateInput(null, "次の台詞。", emptyList(), previousDialogueContexts = listOf(previous))
-        val request = TranslationRubyPolicy.prepare(next, includeRuby = false)
-        val selected = select(request.previousDialogueContexts, english).single()
+        val selected = select(next.previousDialogueContexts, english).single()
 
-        assertEquals("農人……", selected.sourceDialogue)
-        assertEquals("Farmer……", selected.translatedDialogue)
-        assertEquals("農人……", selected.generalPreparedSourceDialogue)
+        assertEquals("農人〈ファーマー〉……", selected.sourceDialogue)
+        assertEquals("Farmer〈Farmer〉……", selected.translatedDialogue)
+        assertEquals("農人〈ファーマー〉……", selected.generalPreparedSourceDialogue)
         assertEquals("農人〈ファーマー〉……", previous.sourceDialogue)
         assertEquals("農人〈ファーマー〉……", previous.generalPreparedSourceDialogue)
         assertEquals("Farmer〈Farmer〉……", previous.translatedDialogue)

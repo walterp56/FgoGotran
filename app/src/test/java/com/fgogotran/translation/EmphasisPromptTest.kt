@@ -40,14 +40,12 @@ class EmphasisPromptTest {
         assertEquals(translated,EmphasisCachePayload.decode(marked,stored))
         assertNull(EmphasisCachePayload.decode(marked,"普通舊快取"))
     }
-    @Test fun `ruby setting filters readings but preserves emphasis on other words`() {
-        val raw="異聞帶〈ロストベルト〉、現実だ。"
-        val input=SceneTranslateInput(null,raw,emptyList(),dialogueEmphasisRanges=listOf(
-            EmphasisRange(raw.indexOf("現"),raw.indexOf("現")+2)))
-        val prepared=TranslationRubyPolicy.prepare(input,false)
-        assertEquals("異聞帶、現実だ。",prepared.dialogue)
-        val range=prepared.dialogueEmphasisRanges.single()
-        assertEquals("現実",prepared.dialogue!!.substring(range.start,range.endExclusive))
+    @Test fun `readings and emphasis reach the same translation request`() {
+        val raw = "異聞帶〈ロストベルト〉、現実だ。"
+        val start = raw.indexOf("現")
+        val annotated = EmphasisText.encode(raw, listOf(EmphasisRange(start, start + 2)))
+        val request = buildGeneralSingleUserPrompt(builder, annotated, emptyList())
+        assertTrue(EmphasisText.wire(request).contains("異聞帶〈ロストベルト〉、⟦現実⟧だ。"))
     }
     @Test fun `punctuation policy sees full body and returns original decoration`() {
         val value=EmphasisText.fromResponse(marked,"⟦真正的理由⟧!")

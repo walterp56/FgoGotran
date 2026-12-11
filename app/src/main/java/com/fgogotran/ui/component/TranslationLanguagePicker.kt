@@ -93,11 +93,12 @@ internal fun TranslationLanguagePicker(selectedLocale: String, onSelect: (String
                 .coerceAtLeast(48.dp)
                 .coerceAtMost(maxWidth)
             // Use spare width around the arrow while keeping the compact spacing for long labels.
-            val languageGap = with(density) {
+            val (languageGap, stacked) = with(density) {
                 val sourceWidth = textMeasurer.measure(sourceLabel, sourceStyle).size.width
                 val arrowWidth = textMeasurer.measure(direction, directionStyle).size.width
                 val spareWidth = maxWidth.roundToPx() - sourceWidth - arrowWidth - targetWidth.roundToPx()
-                ((spareWidth / 2).toDp() - 8.dp).coerceIn(6.dp, 28.dp)
+                val gap = ((spareWidth / 2).toDp() - 8.dp).coerceIn(6.dp, 28.dp)
+                gap to (gap.roundToPx() * 2 > spareWidth)
             }
             val labelWidth = with(density) { (targetWidth.roundToPx() - buttonInsets).coerceAtLeast(1) }
             val targetTextHeight = with(density) {
@@ -108,9 +109,16 @@ internal fun TranslationLanguagePicker(selectedLocale: String, onSelect: (String
             }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(languageGap, Alignment.CenterHorizontally)
+                horizontalArrangement = Arrangement.spacedBy(languageGap, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                maxItemsInEachRow = if (stacked) 1 else 2
             ) {
-                Column(Modifier.align(Alignment.CenterVertically)) {
+                val sourceModifier = if (stacked) {
+                    Modifier.width(targetWidth).padding(start = horizontalPadding)
+                } else {
+                    Modifier
+                }
+                Column(sourceModifier.align(Alignment.CenterVertically)) {
                     Text(
                         stringResource(R.string.home_translation_from),
                         style = captionStyle,

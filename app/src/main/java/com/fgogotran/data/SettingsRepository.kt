@@ -79,7 +79,6 @@ class SettingsRepository @Inject constructor(
         val KEY_SHOW_ORIGINAL_GAME_TEXT = booleanPreferencesKey("show_original_game_text")
         private val KEY_DIALOGUE_TEXT_SPEED = stringPreferencesKey("dialogue_text_speed")
         private val KEY_DIALOGUE_PUNCTUATION_PAUSE = intPreferencesKey("dialogue_punctuation_pause")
-        val KEY_TRANSLATION_INCLUDE_RUBY = booleanPreferencesKey("translation_include_ruby")
         val KEY_AI_VOICE_ENABLED = booleanPreferencesKey("ai_voice_enabled")
         val KEY_AI_VOICE_LANGUAGE = stringPreferencesKey("ai_voice_language")
         val KEY_AI_VOICE_API_HINTS_ENABLED = booleanPreferencesKey("ai_voice_api_hints_enabled")
@@ -145,8 +144,6 @@ class SettingsRepository @Inject constructor(
         const val DEFAULT_TRANSLATION_MODE = "MANUAL"
         const val DEFAULT_FOREGROUND_TEST_OVERRIDE_ENABLED = true
         const val DEFAULT_TRANSLATION_CONTEXT_ENABLED = true
-        /** Ruby readings are removed before translation unless the user opts in. */
-        const val DEFAULT_TRANSLATION_INCLUDE_RUBY = true
 
         const val MIN_TRANSLATION_CONTEXT_SCENE_COUNT = 1
 
@@ -724,14 +721,6 @@ class SettingsRepository @Inject constructor(
         )
     }
 
-    /**
-     * Whether detected 〈…〉 ruby annotations are included in translation requests. Included by
-     * default; an explicitly saved preference is preserved. OCR detection is always unchanged.
-     */
-    val translationIncludeRuby: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[KEY_TRANSLATION_INCLUDE_RUBY] ?: DEFAULT_TRANSLATION_INCLUDE_RUBY
-    }
-
     /** Default-on external-app override; the hidden ten-tap toggle preserves an explicit choice. */
     val foregroundTestOverrideEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[KEY_FOREGROUND_TEST_OVERRIDE_ENABLED] ?: DEFAULT_FOREGROUND_TEST_OVERRIDE_ENABLED
@@ -1106,11 +1095,6 @@ class SettingsRepository @Inject constructor(
             it.remove(KEY_DIALOGUE_TEXT_SPEED)
             it.remove(KEY_DIALOGUE_PUNCTUATION_PAUSE)
         }
-    }
-
-    suspend fun setTranslationIncludeRuby(enabled: Boolean) {
-        context.dataStore.edit { it[KEY_TRANSLATION_INCLUDE_RUBY] = enabled }
-        FgoLogger.debug(tag, "Setting updated: translation_include_ruby=$enabled")
     }
 
     suspend fun setAiVoiceEnabled(enabled: Boolean) {

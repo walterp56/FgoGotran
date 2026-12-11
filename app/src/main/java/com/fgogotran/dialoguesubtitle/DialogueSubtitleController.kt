@@ -16,12 +16,10 @@ import com.fgogotran.subtitle.ScreenOcrWorkflowState
 import com.fgogotran.translation.BattleHistoryReservation
 import com.fgogotran.translation.DialogueSubtitlePlaybackContext
 import com.fgogotran.translation.DialogueSubtitleReference
-import com.fgogotran.translation.SceneTranslateInput
 import com.fgogotran.translation.SessionTranslationHistory
 import com.fgogotran.translation.TextNormalizer
 import com.fgogotran.translation.TranslateResult
 import com.fgogotran.translation.TranslationPromptProfile
-import com.fgogotran.translation.TranslationRubyPolicy
 import com.fgogotran.translation.TranslationTrigger
 import com.fgogotran.translation.Translator
 import com.fgogotran.util.FgoLogger
@@ -73,15 +71,13 @@ class DialogueSubtitleController @Inject constructor(
     private var paused = true
     private var width = 0
     private var height = 0
-    private var includeRuby = SettingsRepository.DEFAULT_TRANSLATION_INCLUDE_RUBY
     private var currentTargetLocale = SettingsRepository.TARGET_LANGUAGE_SIMPLIFIED
     private var backlogWarned = false
 
     private data class SubtitleSettings(
         val locale: String,
         val apiProfile: TranslationApiProfile,
-        val engine: String,
-        val includeRuby: Boolean
+        val engine: String
     )
 
     fun init(context: Context) {
@@ -90,14 +86,12 @@ class DialogueSubtitleController @Inject constructor(
         scope.launch {
             var initialized = false
             combine(
-                settings.targetLanguage, settings.apiProfile, settings.ocrEngine,
-                settings.translationIncludeRuby
-            ) { locale, profile, engine, ruby ->
-                SubtitleSettings(locale, profile, engine, ruby)
+                settings.targetLanguage, settings.apiProfile, settings.ocrEngine
+            ) { locale, profile, engine ->
+                SubtitleSettings(locale, profile, engine)
             }.distinctUntilChanged().collect { values ->
                 if (initialized && workflow.isDialogue) reset()
                 currentTargetLocale = values.locale
-                includeRuby = values.includeRuby
                 initialized = true
             }
         }
@@ -171,10 +165,7 @@ class DialogueSubtitleController @Inject constructor(
 
     private fun accept(events: List<DialogueSubtitleEvent>) {
         for (event in events) {
-            val preparedRows = event.rows.map { row ->
-                TranslationRubyPolicy.prepare(SceneTranslateInput(null, row.text, emptyList()), includeRuby)
-                    .dialogue.orEmpty()
-            }
+            val preparedRows = event.rows.map { it.text }
             val references = playbackContext.previousEntries()
             val contextEntry = playbackContext.capture(preparedRows.joinToString(""))
             val targetLocale = currentTargetLocale

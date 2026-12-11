@@ -140,7 +140,7 @@ class ManualTranslationRefreshWorkflowTest {
         assertFalse(names.contains("forceFreshTranslation"))
         assertTrue(scene.contains("if (cacheEnabled && nameForLlm != null && nameHash != null && nameResult == null)"))
         val request = function(service, "translateSceneSource")
-        assertTrue(request.contains("TranslationRubyPolicy.prepare(fullInput, includeRuby)"))
+        assertTrue(request.contains("val input = sceneSource.translationContent.prepare(sceneSource.input).copy("))
         assertTrue(request.contains("excludeDialogueSourceKey = sceneSource.historyDialogueSourceKey()"))
         for (method in listOf("buildSingleUserPrompt", "buildBatchUserPrompt", "buildSceneUserPrompt")) {
             assertFalse(function(translator, method).contains("forceFreshTranslation"), method)

@@ -171,9 +171,6 @@ fun SettingsScreen(
     val translationContextSceneCount by settingsRepository.translationContextSceneCount.collectAsState(
         initial = SettingsRepository.DEFAULT_TRANSLATION_CONTEXT_SCENE_COUNT
     )
-    val translationIncludeRuby by settingsRepository.translationIncludeRuby.collectAsState(
-        initial = SettingsRepository.DEFAULT_TRANSLATION_INCLUDE_RUBY
-    )
     var debugLoggingEnabled by remember { mutableStateOf(false) }
     var debugLogTapCount by remember { mutableStateOf(0) }
     var debugLogTapWindowStartedAt by remember { mutableStateOf(0L) }
@@ -440,11 +437,6 @@ fun SettingsScreen(
                     label = stringResource(R.string.settings_auto_29),
                     value = stringResource(if (showOriginalGameText) R.string.settings_auto_44 else R.string.settings_auto_45),
                     valueColor = if (showOriginalGameText) FgoUiColors.success else FgoUiColors.warning
-                )
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_7),
-                    value = stringResource(if (translationIncludeRuby) R.string.settings_auto_44 else R.string.settings_auto_45),
-                    valueColor = if (translationIncludeRuby) FgoUiColors.success else FgoUiColors.warning
                 )
                 SettingsInfoRow(
                     label = stringResource(R.string.settings_auto_11),

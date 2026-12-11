@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun DialoguePlaybackPreferences(
-    settings: DialoguePlaybackSettings, targetLocale: String, bilingual: Boolean, includeRuby: Boolean,
+    settings: DialoguePlaybackSettings, targetLocale: String, bilingual: Boolean,
     onSpeed: (DialogueTextSpeed) -> Unit, onPause: (Int) -> Unit
 ) {
     var replay by remember { mutableIntStateOf(0) }
@@ -74,7 +74,7 @@ internal fun DialoguePlaybackPreferences(
                     Text(stringResource(R.string.dialogue_playback_replay))
                 }
             }
-            DialoguePlaybackPreview(previewSettings, targetLocale, bilingual, includeRuby, replay)
+            DialoguePlaybackPreview(previewSettings, targetLocale, bilingual, includeRuby = true, replay = replay)
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(R.string.dialogue_playback_hint), style = MaterialTheme.typography.bodySmall,

@@ -43,7 +43,7 @@ class DialogueSubtitleWorkflowTest {
         assertFalse(controller.contains("aiVoiceService"))
         assertTrue(controller.contains("presentation.markDrawn"))
         assertTrue(controller.contains("reportTranslationDisplayed"))
-        assertTrue(controller.contains("TranslationRubyPolicy.prepare"))
+        assertTrue(controller.contains("event.rows.map { it.text }"))
         assertTrue(controller.contains("recordFailure(input)"))
         assertTrue(controller.contains("countsAsUsage = false"))
         assertTrue(controller.contains("event.source, targetLocale)"))

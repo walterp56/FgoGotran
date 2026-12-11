@@ -45,7 +45,6 @@ class TranslationPreferencesUiTest {
         val profile = runBlocking { repo.playerProfile.first() }
         val target = runBlocking { repo.targetLanguage.first() }
         val original = runBlocking { repo.showOriginalGameText.first() }
-        val ruby = runBlocking { repo.translationIncludeRuby.first() }
         val storyContext = runBlocking { repo.translationContextEnabled.first() }
         val scenes = runBlocking { repo.translationContextSceneCount.first() }
         val playback = runBlocking { repo.dialoguePlaybackSettings.first() }
@@ -70,32 +69,16 @@ class TranslationPreferencesUiTest {
         try {
             runBlocking {
                 repo.setPlayerProfile("Initial Master", SettingsRepository.PLAYER_GENDER_MALE)
-                repo.setTargetLanguage("en")
+                repo.setTargetLanguage("zh-Hant")
                 repo.setShowOriginalGameText(false)
-                repo.setTranslationIncludeRuby(true)
                 repo.setTranslationContextEnabled(false)
             }
             mount()
-            compose.onAllNodesWithText("Observatory").assertCountEquals(2)
-            text("English").performClick()
-            compose.onNodeWithText("Simplified Chinese").performClick()
-            eventually { runBlocking { repo.targetLanguage.first() } == "zh-Hans" }
-            compose.onAllNodesWithText("观星台").assertCountEquals(2)
-            text("Simplified Chinese").performClick()
-            compose.onNodeWithText("English").performClick()
-            eventually { runBlocking { repo.targetLanguage.first() } == "en" }
-            compose.onAllNodesWithText("Observatory").assertCountEquals(2)
-            text("English").performClick()
-            compose.onNodeWithText("Traditional Chinese").performClick()
-            eventually { runBlocking { repo.targetLanguage.first() } == "zh-Hant" }
-            compose.onAllNodesWithText("觀星臺").assertCountEquals(2)
-            compose.onAllNodesWithText("觀星臺")[0].performScrollTo().assertIsDisplayed()
-            screenshot("language-and-ruby")
+            compose.onNodeWithContentDescription("Ruby and emphasis dots").assertDoesNotExist()
             described("Bilingual display").performClick()
             eventually { runBlocking { repo.showOriginalGameText.first() } }
-            described("Include small text above words").performClick()
-            eventually { !runBlocking { repo.translationIncludeRuby.first() } }
-            reveal(hasContentDescription("靈基外骨骼啟動。\n出擊！\n霊基外骨骼〈オルテナウス〉起動。\n行きます！"))
+            val example = DialoguePlaybackExample.forTarget("zh-Hant")
+            reveal(hasContentDescription(example.annotatedText + "\n" + example.originalText))
                 .assertIsDisplayed()
             screenshot("dialogue-playback")
 
@@ -150,7 +133,6 @@ class TranslationPreferencesUiTest {
                 repo.setPlayerProfile(profile.name, profile.gender)
                 repo.setTargetLanguage(target)
                 repo.setShowOriginalGameText(original)
-                repo.setTranslationIncludeRuby(ruby)
                 repo.setTranslationContextEnabled(storyContext)
                 repo.setTranslationContextSceneCount(scenes)
                 repo.setDialogueTextSpeed(playback.speed)

@@ -98,7 +98,6 @@ import com.fgogotran.translation.FgoDialogueSymbols
 import com.fgogotran.translation.TextNormalizer
 import com.fgogotran.translation.TranslationMode
 import com.fgogotran.translation.TranslationTrigger
-import com.fgogotran.translation.TranslationRubyPolicy
 import com.fgogotran.translation.TranslateResult
 import com.fgogotran.translation.Translator
 import com.fgogotran.translation.VoiceHintContext
@@ -282,8 +281,6 @@ class FgoAccessibilityService : AccessibilityService() {
     private var showOriginalGameText = false
     private var dialoguePlaybackSettings = DialoguePlaybackSettings()
 
-    @Volatile
-    private var translationIncludeRuby = SettingsRepository.DEFAULT_TRANSLATION_INCLUDE_RUBY
     private var gameServer = SettingsRepository.DEFAULT_GAME_SERVER
     private var translationContextEnabled = SettingsRepository.DEFAULT_TRANSLATION_CONTEXT_ENABLED
     private var translationContextSceneCount = SettingsRepository.DEFAULT_TRANSLATION_CONTEXT_SCENE_COUNT
@@ -604,7 +601,6 @@ class FgoAccessibilityService : AccessibilityService() {
         serviceScope.launch {
             settingsRepository.dialoguePlaybackSettings.collect { dialoguePlaybackSettings = it }
         }
-        watchTranslationIncludeRuby()
         watchTranslationContext()
         watchVoiceReadScope()
         serviceScope.launch {
@@ -651,14 +647,6 @@ class FgoAccessibilityService : AccessibilityService() {
         serviceScope.launch {
             settingsRepository.showOriginalGameText.collect { enabled ->
                 showOriginalGameText = enabled
-            }
-        }
-    }
-
-    private fun watchTranslationIncludeRuby() {
-        serviceScope.launch {
-            settingsRepository.translationIncludeRuby.collect { enabled ->
-                translationIncludeRuby = enabled
             }
         }
     }
@@ -3645,8 +3633,6 @@ class FgoAccessibilityService : AccessibilityService() {
         storyFrame: Boolean,
         forceFreshTranslation: Boolean
     ): SceneTranslateResult {
-        // Snapshot once: a setting change must not alter an in-flight request or its retries.
-        val includeRuby = translationIncludeRuby
         val previousDialogueContexts = if (isJapaneseServer() && translationContextEnabled) {
             SessionTranslationHistory.lastSceneDialogueContexts(
                 limit = translationContextSceneCount,
@@ -3655,12 +3641,10 @@ class FgoAccessibilityService : AccessibilityService() {
         } else {
             emptyList()
         }
-        val fullInput = sceneSource.translationContent.prepare(sceneSource.input).copy(
+        val input = sceneSource.translationContent.prepare(sceneSource.input).copy(
             requestVoiceHint = voiceTarget != null && sceneSource.translationContent.translateDialogue,
             previousDialogueContexts = previousDialogueContexts
         )
-        val input = TranslationRubyPolicy.prepare(fullInput, includeRuby)
-        FgoLogger.debug(tag, "Scene ruby policy: include=$includeRuby, filtered=${input != fullInput}")
         val fallbackEnabled = storyFrame &&
             settingsRepository.storyChapterApiFallback.first() &&
             settingsRepository.translationApiReady.first()
@@ -3896,7 +3880,6 @@ class FgoAccessibilityService : AccessibilityService() {
                 targetLocale = translatedResult.targetLocale,
                 showOriginalText = showOriginalForRegion,
                 emphasisRanges = EmphasisText.remap(translatedResult.translatedText, translatedText, translatedResult.emphasisRanges),
-                showAnnotations = regionAndText.region.region == TextRegion.NAME_LABEL || translationIncludeRuby,
                 // Only the dialogue box follows the pack's line size; the name
                 // plate, choices, and every other region keep their own size.
                 dialogueSize = if (regionAndText.region.region == TextRegion.DIALOGUE_BOX) {

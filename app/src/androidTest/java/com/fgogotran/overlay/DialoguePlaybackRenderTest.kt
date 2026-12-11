@@ -130,7 +130,7 @@ class DialoguePlaybackRenderTest {
                 dialogueText = "先等等。", originalDialogueText = original,
                 choices = listOf("明白了，所長"), originalChoices = listOf(choice), targetLocale = "zh-Hant")
             val container = LinearLayout(context)
-            addHistoryEntryViews(container, entry, targetTypeface, sizing, showAnnotations = true)
+            addHistoryEntryViews(container, entry, targetTypeface, sizing)
             val texts = textViews(container).associateBy { it.text.toString() }
             for (sourceText in listOf("マシュ", original, choice)) {
                 val view = texts.getValue(sourceText)
@@ -144,7 +144,7 @@ class DialoguePlaybackRenderTest {
 
             container.removeAllViews()
             addHistoryEntryViews(container, entry.copy(speakerName = null, speakerNameIsOriginal = false,
-                dialogueSubtitleOccurrence = true), targetTypeface, sizing, showAnnotations = true)
+                dialogueSubtitleOccurrence = true), targetTypeface, sizing)
             assertSame(japaneseTypeface, textViews(container).single { it.text.toString() == original }.typeface)
         }
     }

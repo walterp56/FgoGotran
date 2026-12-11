@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.annotation.StringRes
 import androidx.annotation.StyleRes
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
@@ -28,14 +29,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,9 +51,7 @@ import com.fgogotran.accessibility.FgoAccessibilityService
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.runner.FgoRunnerService
-import com.fgogotran.storylibrary.StoryCatalogChapter
 import com.fgogotran.storylibrary.StoryCatalogRules
-import com.fgogotran.storylibrary.StoryChapterCategory
 import com.fgogotran.storylibrary.StoryChapterRepository
 import com.fgogotran.ui.component.TranslationLanguagePicker
 import com.fgogotran.ui.component.storyCategoryColors
@@ -64,7 +67,7 @@ import kotlinx.coroutines.launch
  * Home screen with service status, "Start Service" flow, and navigation.
  *
  * ## Startup flow
- * 1. Tap "启动服务" FAB
+ * 1. Tap the bottom service action
  * 2. Check overlay permission → show dialog if not granted
  * 3. Check accessibility service → show dialog if not running
  * 4. Start FgoRunnerService → floating button appears on FGO
@@ -139,6 +142,8 @@ fun HomeScreen(
         val pm = context.getSystemService(PowerManager::class.java)
         mutableStateOf(pm.isIgnoringBatteryOptimizations(context.packageName))
     }
+    val serviceAction = homeServiceAction(serviceRunning, canDrawOverlays, accessibilityState)
+    var showPermissionDetails by rememberSaveable { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -235,88 +240,73 @@ fun HomeScreen(
     }
 
     Scaffold(
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                shape = FgoUiStyle.fabShape,
-                elevation = FgoUiStyle.fabElevation(),
-                onClick = { toggleService() },
-                icon = {
-                    Text(
-                        if (serviceRunning) "⏹" else "▶",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                },
-                text = {
-                    Text(
-                        if (serviceRunning) stringResource(R.string.home_stop_service) else stringResource(R.string.home_start_service)
-                    )
-                },
-                containerColor = if (serviceRunning)
-                    MaterialTheme.colorScheme.error
-                else
-                    MaterialTheme.colorScheme.primary,
-                contentColor = if (serviceRunning)
-                    MaterialTheme.colorScheme.onError
-                else
-                    MaterialTheme.colorScheme.onPrimary
-            )
+        bottomBar = {
+            Surface(tonalElevation = 3.dp) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                        )
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (serviceAction == HomeServiceAction.STOP) {
+                        Text(
+                            stringResource(R.string.home_service_running),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Button(
+                        onClick = { toggleService() },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = FgoUiStyle.buttonShape,
+                        colors = if (serviceAction == HomeServiceAction.STOP) {
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError
+                            )
+                        } else {
+                            ButtonDefaults.buttonColors()
+                        }
+                    ) {
+                        Text(stringResource(serviceAction.labelRes))
+                    }
+                }
+            }
         }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .consumeWindowInsets(padding)
                 .verticalScroll(scrollState)
-                .padding(horizontal = 20.dp, vertical = 18.dp)
-                .padding(bottom = 76.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = "FgoGotran",
-                    style = MaterialTheme.typography.headlineLarge,
+                    style = MaterialTheme.typography.headlineSmall,
                     color = FgoUiColors.blueText,
                     modifier = Modifier.weight(1f)
                 )
+                TextButton(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.home_settings))
+                }
             }
 
             ServerPreference(
                 selectedServer = gameServer,
                 onClick = { showServerDialog = true }
             )
-
-//            Text(
-//                text = "FGO 日文故事 → 中文即时翻译",
-//                style = MaterialTheme.typography.bodyLarge,
-//                textAlign = TextAlign.Center
-//            )
-
-            // Service running notice bar
-//            if (serviceRunning) {
-//                Surface(
-//                    modifier = Modifier.fillMaxWidth(),
-//                    color = Color(0xFF4CAF50).copy(alpha = 0.15f),
-//                    shape = MaterialTheme.shapes.small
-//                ) {
-//                    Row(
-//                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-//                        verticalAlignment = Alignment.CenterVertically,
-//                        horizontalArrangement = Arrangement.Center
-//                    ) {
-//                        Text("●", color = Color(0xFF4CAF50), style = MaterialTheme.typography.bodySmall)
-//                        Spacer(modifier = Modifier.width(8.dp))
-//                        Text(
-//                            "FgoGotran 服务中",
-//                            color = Color(0xFF4CAF50),
-//                            style = MaterialTheme.typography.bodyMedium
-//                        )
-//                    }
-//                }
-//            }
 
             if (gameServer == SettingsRepository.GAME_SERVER_JP) {
                 TranslationLanguagePicker(selectedLocale = targetLocale) { locale ->
@@ -332,39 +322,18 @@ fun HomeScreen(
             val catalogStoryVersion = activeStoryChapter?.contentVersion
             val storyUpdateAvailable = !catalogStoryVersion.isNullOrBlank() &&
                 catalogStoryVersion != storyChapterVersion.orEmpty()
-            val storyCardTitle = if (storyChapterId.isBlank()) {
+            val storyChapterLabel = if (storyChapterId.isBlank()) {
                 stringResource(R.string.home_story_library_choose)
             } else {
                 activeStoryTitle
             }
-            val storyCardSubtitle = when {
-                storyChapterId.isBlank() -> stringResource(R.string.home_story_library_summary)
-                !storyChapterEnabled -> stringResource(R.string.home_story_library_disabled_short)
-                else -> stringResource(R.string.home_story_library_applied)
-            }
-            val storyCategory = storyChapterCategory(activeStoryChapter, storyChapterId)
-            val storyEmblem = storyCategoryEmblemLabel(storyCategory)
-            val storyEmblemColor = storyCategoryColors(storyCategory).first()
+            val storyStatus = if (storyChapterId.isBlank()) null else stringResource(
+                if (storyChapterEnabled) R.string.home_story_library_applied
+                else R.string.home_story_library_disabled_short
+            )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.home_story_library_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                if (storyUpdateAvailable) {
-                    Text(
-                        text = stringResource(R.string.home_story_library_update_badge),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FgoUiColors.blueText
-                    )
-                }
-            }
+            val storyCategory = activeStoryChapter?.let(StoryCatalogRules::category)
+                ?: StoryCatalogRules.categoryForId(storyChapterId)
 
             Card(
                 onClick = onStoryLibrary,
@@ -372,113 +341,113 @@ fun HomeScreen(
                 border = FgoUiStyle.cardBorder,
                 colors = FgoUiColors.cardColors()
             ) {
-                Column {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = storyCategoryColors(storyCategory).first(),
+                        modifier = Modifier.size(40.dp)
                     ) {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = storyEmblemColor,
-                            modifier = Modifier.size(46.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = storyEmblem,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Color(0xFFEAF2FB)
-                                )
-                            }
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = storyCardTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                text = storyCategoryEmblemLabel(storyCategory),
+                                color = Color(0xFFEAF2FB),
+                                style = MaterialTheme.typography.titleMedium
                             )
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            stringResource(R.string.home_story_library_title),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            storyChapterLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (storyStatus != null) {
+                            val status = if (storyUpdateAvailable) {
+                                "$storyStatus · " + stringResource(R.string.home_story_library_update_badge)
+                            } else {
+                                storyStatus
+                            }
                             Text(
-                                text = storyCardSubtitle,
-                                style = MaterialTheme.typography.bodySmall,
+                                status,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Icon(
-                            painter = painterResource(R.drawable.ic_settings_chevron_right),
-                            contentDescription = null,
-                            tint = FgoUiColors.blueText,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
+                    HomeChevron()
                 }
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            serviceAction.noticeRes?.let { noticeRes ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ) {
+                    Text(
+                        stringResource(noticeRes),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
 
-            StatusActionCard(
-                label = stringResource(R.string.home_accessibility_label),
-                statusText = accessibilityRunningStatusText,
-                statusColor = accessibilityRunningStatusColor,
-                enabled = accessibilityState == AccessibilityConnectionState.CONNECTED,
-                actionText = stringResource(R.string.home_action_settings),
-                onClick = {
-                    when (accessibilityState) {
-                        AccessibilityConnectionState.DISABLED,
-                        AccessibilityConnectionState.CONNECTED -> showAccessibilityDisclosure(context, dialogTheme)
-                        AccessibilityConnectionState.ENABLED_NOT_CONNECTED,
-                        AccessibilityConnectionState.UNKNOWN -> showAccessibilityNotConnectedDialog(context, dialogTheme)
+            HomeNavigationRow(stringResource(R.string.home_guide), onClick = onGuide)
+            HomeNavigationRow(
+                stringResource(R.string.home_permissions_and_battery),
+                expanded = showPermissionDetails,
+                onClick = { showPermissionDetails = !showPermissionDetails }
+            )
+            if (showPermissionDetails) {
+                StatusActionCard(
+                    label = stringResource(R.string.home_accessibility_label),
+                    statusText = accessibilityRunningStatusText,
+                    statusColor = accessibilityRunningStatusColor,
+                    enabled = accessibilityState == AccessibilityConnectionState.CONNECTED,
+                    actionText = stringResource(R.string.home_action_settings),
+                    onClick = {
+                        when (accessibilityState) {
+                            AccessibilityConnectionState.DISABLED,
+                            AccessibilityConnectionState.CONNECTED -> showAccessibilityDisclosure(context, dialogTheme)
+                            AccessibilityConnectionState.ENABLED_NOT_CONNECTED,
+                            AccessibilityConnectionState.UNKNOWN -> showAccessibilityNotConnectedDialog(context, dialogTheme)
+                        }
                     }
-                }
-            )
+                )
 
-            StatusActionCard(
-                label = stringResource(R.string.home_overlay_label),
-                statusText = if (canDrawOverlays) stringResource(R.string.home_granted) else stringResource(R.string.home_not_granted),
-                statusColor = if (canDrawOverlays) FgoUiColors.success else FgoUiColors.warning,
-                enabled = canDrawOverlays,
-                actionText = stringResource(
-                    if (canDrawOverlays) R.string.home_action_manage else R.string.home_action_grant
-                ),
-                onClick = { showOverlayPermissionDisclosure(context, dialogTheme) }
-            )
+                StatusActionCard(
+                    label = stringResource(R.string.home_overlay_label),
+                    statusText = if (canDrawOverlays) stringResource(R.string.home_granted) else stringResource(R.string.home_not_granted),
+                    statusColor = if (canDrawOverlays) FgoUiColors.success else FgoUiColors.warning,
+                    enabled = canDrawOverlays,
+                    actionText = stringResource(
+                        if (canDrawOverlays) R.string.home_action_manage else R.string.home_action_grant
+                    ),
+                    onClick = { showOverlayPermissionDisclosure(context, dialogTheme) }
+                )
 
-            val batteryColor = if (isIgnoringBatteryOptimizations) FgoUiColors.success else FgoUiColors.warning
-            val batteryText = if (isIgnoringBatteryOptimizations) stringResource(R.string.home_battery_optimization_off) else stringResource(R.string.home_battery_optimization_on)
-            StatusActionCard(
-                label = stringResource(R.string.home_battery_optimization),
-                statusText = batteryText,
-                secondary = stringResource(R.string.home_optional_stability),
-                statusColor = batteryColor,
-                enabled = isIgnoringBatteryOptimizations,
-                actionText = stringResource(R.string.home_action_settings),
-                onClick = { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedButton(
-                    colors = FgoUiColors.outlinedButtonColors(),
-                    shape = FgoUiStyle.buttonShape,
-                    onClick = onSettings,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(stringResource(R.string.home_settings))
-                }
-
-                OutlinedButton(
-                    colors = FgoUiColors.outlinedButtonColors(),
-                    shape = FgoUiStyle.buttonShape,
-                    onClick = onGuide,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(stringResource(R.string.home_guide))
-                }
+                val batteryColor = if (isIgnoringBatteryOptimizations) FgoUiColors.success else FgoUiColors.warning
+                val batteryText = if (isIgnoringBatteryOptimizations) stringResource(R.string.home_battery_optimization_off) else stringResource(R.string.home_battery_optimization_on)
+                StatusActionCard(
+                    label = stringResource(R.string.home_battery_optimization),
+                    statusText = batteryText,
+                    secondary = stringResource(R.string.home_optional_stability),
+                    statusColor = batteryColor,
+                    enabled = isIgnoringBatteryOptimizations,
+                    actionText = stringResource(R.string.home_action_settings),
+                    onClick = { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                )
             }
         }
 
@@ -498,74 +467,78 @@ fun HomeScreen(
 }
 
 @Composable
-private fun ServerPreference(
-    selectedServer: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val selectedLabel = gameServerLabel(context, selectedServer)
+private fun ServerPreference(selectedServer: String, onClick: () -> Unit) {
+    val context = LocalContext.current
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(
-                onClickLabel = stringResource(R.string.home_change_server),
-                onClick = onClick
-            ),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
         border = FgoUiStyle.cardBorder,
         colors = FgoUiColors.cardColors()
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     stringResource(R.string.home_server_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Icon(
-                    painter = painterResource(R.drawable.ic_settings_chevron_right),
-                    contentDescription = null,
-                    tint = FgoUiColors.blueText,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                LanguageDirectionChip(
-                    label = stringResource(R.string.home_current),
-                    value = selectedLabel,
-                    highlighted = false,
-                    modifier = Modifier.weight(1f)
+                    style = MaterialTheme.typography.titleMedium
                 )
                 Text(
-                    "→",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = FgoUiColors.blueText
-                )
-                LanguageDirectionChip(
-                    label = stringResource(R.string.home_supported_features),
-                    value = serverFeatureLabel(context, selectedServer),
-                    highlighted = true,
-                    modifier = Modifier.weight(1f)
+                    serverFeatureLabel(context, selectedServer),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            Text(
+                gameServerLabel(context, selectedServer),
+                style = MaterialTheme.typography.bodyMedium,
+                color = FgoUiColors.blueText
+            )
+            HomeChevron()
         }
     }
 }
 
-private fun storyChapterCategory(chapter: StoryCatalogChapter?, chapterId: String): StoryChapterCategory? =
-    chapter?.let { StoryCatalogRules.category(it) } ?: StoryCatalogRules.categoryForId(chapterId)
+@Composable
+private fun HomeNavigationRow(label: String, expanded: Boolean? = null, onClick: () -> Unit) {
+    val expansionState = expanded?.let {
+        stringResource(if (it) R.string.home_details_expanded else R.string.home_details_collapsed)
+    }
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().semantics {
+            if (expansionState != null) stateDescription = expansionState
+        },
+        border = FgoUiStyle.cardBorder,
+        colors = FgoUiColors.cardColors()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            HomeChevron(when (expanded) {
+                true -> -90f
+                false -> 90f
+                null -> 0f
+            })
+        }
+    }
+}
+
+@Composable
+private fun HomeChevron(rotation: Float = 0f) {
+    Icon(
+        painter = painterResource(R.drawable.ic_settings_chevron_right),
+        contentDescription = null,
+        tint = FgoUiColors.blueText,
+        modifier = Modifier.size(20.dp).rotate(rotation)
+    )
+}
 
 private fun serverFeatureLabel(context: Context, server: String): String =
     if (SettingsRepository.normalizeGameServer(server) == SettingsRepository.GAME_SERVER_JP) {
@@ -632,51 +605,6 @@ private fun ServerChoiceDialog(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun LanguageDirectionChip(
-    label: String,
-    value: String,
-    highlighted: Boolean,
-    modifier: Modifier = Modifier
-) {
-    // Keep the feature highlight distinct from neutral light information boxes.
-    val lightHighlight = highlighted && !LocalFgoDarkTheme.current
-    val backgroundColor = if (highlighted) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    val valueColor = if (highlighted) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.small,
-        color = if (lightHighlight) Color(0xFFE6DAEF) else FgoUiColors.informationContainer(backgroundColor)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (lightHighlight) valueColor else {
-                    FgoUiColors.text(valueColor.copy(alpha = 0.72f), secondary = true)
-                }
-            )
-            Text(
-                value,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (lightHighlight) valueColor else FgoUiColors.text(valueColor)
-            )
         }
     }
 }
@@ -804,6 +732,26 @@ private fun LanguageDialogOption(
             }
         }
     }
+}
+
+internal enum class HomeServiceAction(@StringRes val labelRes: Int, @StringRes val noticeRes: Int? = null) {
+    ALLOW_OVERLAYS(R.string.home_setup_allow_overlays, R.string.home_setup_overlay_needed),
+    SET_UP_ACCESSIBILITY(R.string.home_setup_accessibility, R.string.home_setup_accessibility_needed),
+    CHECK_ACCESSIBILITY(R.string.home_check_accessibility, R.string.home_setup_accessibility_check_needed),
+    START(R.string.home_start_service),
+    STOP(R.string.home_stop_service)
+}
+
+internal fun homeServiceAction(
+    serviceRunning: Boolean,
+    canDrawOverlays: Boolean,
+    accessibilityState: AccessibilityConnectionState
+): HomeServiceAction = when {
+    serviceRunning -> HomeServiceAction.STOP
+    !canDrawOverlays -> HomeServiceAction.ALLOW_OVERLAYS
+    accessibilityState == AccessibilityConnectionState.DISABLED -> HomeServiceAction.SET_UP_ACCESSIBILITY
+    accessibilityState == AccessibilityConnectionState.CONNECTED -> HomeServiceAction.START
+    else -> HomeServiceAction.CHECK_ACCESSIBILITY
 }
 
 /** Both start paths must check the live binding immediately before launching the runner. */

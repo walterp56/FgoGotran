@@ -111,6 +111,16 @@
     <string name="api_backend_zhipu">智谱 GLM</string>
     <string name="api_backend_qwen">阿里云百炼 Qwen</string>
     <string name="api_backend_custom">自定义 / 本地 AI</string>
+    <string name="home_setup_allow_overlays">允许悬浮窗</string>
+    <string name="home_setup_overlay_needed">需开启悬浮窗权限</string>
+    <string name="home_setup_accessibility">设置无障碍</string>
+    <string name="home_setup_accessibility_needed">需启用无障碍服务</string>
+    <string name="home_check_accessibility">检查无障碍</string>
+    <string name="home_setup_accessibility_check_needed">无障碍服务尚未连接</string>
+    <string name="home_service_running">服务运行中</string>
+    <string name="home_permissions_and_battery">权限与电池</string>
+    <string name="home_details_expanded">已展开</string>
+    <string name="home_details_collapsed">已折叠</string>
     <string name="home_start_service">启动服务</string>
     <string name="home_stop_service">停止服务</string>
     <string name="home_accessibility_connected">已连接</string>
@@ -240,20 +250,10 @@
     <string name="guide_auto_43">全</string>
     <string name="guide_auto_44">战</string>
     <string name="settings_auto_1">提供最近场景的日文与译文对照；模型误译前文时可关闭；会增加Token消耗(云端API)</string>
-    <string name="settings_auto_2">显示游戏中已有的读音、别名与强调注点。</string>
     <string name="settings_auto_3">启动快，耗电低。由 Google ML Kit 在本机识别。</string>
     <string name="settings_auto_4">相同原文可直接使用上次翻译，速度更快；\n遇到旧译文时可以清除缓存。</string>
     <string name="settings_auto_5">默认引擎。准确度高，识别范围广。依赖 CPU 算力。</string>
     <string name="settings_auto_6">选择适合的 OCR（光学字元识别）引擎</string>
-    <string name="settings_auto_7">小字与注点</string>
-    <string name="settings_ruby_example_label">效果预览</string>
-    <string name="settings_ruby_example_annotation" translatable="false">カルデア</string>
-    <string name="settings_ruby_example_base" translatable="false">星見台</string>
-    <string name="settings_ruby_example_translated_base">观星台</string>
-    <string name="settings_ruby_example_translated_annotation">迦勒底</string>
-    <string name="settings_ruby_example_on">开启</string>
-    <string name="settings_ruby_example_off">关闭</string>
-    <string name="settings_ruby_example_meaning">开启时显示小字与注点；关闭后只显示正文。</string>
     <string name="settings_auto_8">Sakura：本机规则</string>
     <string name="settings_auto_9">用于调试和排查问题。</string>
     <string name="settings_auto_10">前台检测已恢复正常</string>
