@@ -168,11 +168,14 @@
     <string name="menu_semi">Semi</string>
     <string name="menu_auto">Auto</string>
     <string name="menu_close">Close</string>
+    <string name="menu_page">Page %1$d of %2$d, next page</string>
     <string name="mode_glyph_manual">GO</string>
     <string name="mode_glyph_semi">S</string>
     <string name="mode_glyph_auto">A</string>
     <string name="mode_glyph_battle">B</string>
     <string name="history_empty">No log yet.</string>
+    <string name="history_latest">Latest</string>
+    <string name="history_retention">History clears when the service stops</string>
     <string name="notification_running">Translation overlay is running</string>
     <string name="update_title">Update available</string>
     <string name="update_not_now">Not now</string>
@@ -222,9 +225,9 @@
     <string name="guide_auto_19">Semi-auto reading. Tap the button to translate choices.</string>
     <string name="guide_auto_20">Open FgoGotran website</string>
     <string name="guide_auto_21">ページ送り / Page turn</string>
-    <string name="guide_auto_22">View this session\'s OCR and translation history.</string>
+    <string name="guide_auto_22">Review this session’s OCR and translations. Closing the log keeps them. Stopping the service clears them.</string>
     <string name="guide_auto_23">FgoGotran website</string>
-    <string name="guide_auto_24">Set FGO text speed first</string>
+    <string name="guide_auto_24">FGO text speed</string>
     <string name="guide_auto_25">文字送り / Text speed</string>
     <string name="guide_auto_26">Tap the button to translate the current screen.</string>
     <string name="guide_auto_27">Choose a reading mode</string>
@@ -283,7 +286,7 @@
     <string name="settings_master_profile_saving">Saving…</string>
     <string name="settings_master_profile_save_failed">Could not save. Please try again.</string>
     <string name="settings_master_profile_unsaved_title">Unsaved Master details</string>
-    <string name="settings_master_profile_unsaved_message">Changes to the name or gender have not been saved. Discard them and go back?</string>
+    <string name="settings_master_profile_unsaved_message">Save your changes to the name and gender before going back?</string>
     <string name="settings_master_profile_discard">Discard and go back</string>
     <string name="settings_master_profile_keep_editing">Keep editing</string>
     <string name="settings_master_name_not_set">Not set</string>
@@ -327,7 +330,7 @@
     <string name="voice_auto_4">The current Sakura model does not support AI expression. Local expression rules will be used; switching models restores your saved choice.</string>
     <string name="voice_auto_5">https://resource-name.cognitiveservices.azure.cn</string>
     <string name="voice_auto_6">Test sentence: Mash Kyrielight, reporting. Master... combat preparation complete. Awaiting your orders.</string>
-    <string name="voice_auto_7">Translates Japanese game audio into live subtitles via Azure.</string>
+    <string name="voice_auto_7">Translate Japanese game audio with Azure.</string>
     <string name="voice_auto_8">Stored only on this device for AI voice playback and live voice translation when enabled.</string>
     <string name="voice_auto_9">Mash Kyrielight, reporting. Master... combat preparation complete. Awaiting your orders.</string>
     <string name="voice_auto_10">Mash Kyrielight, reporting. Master... combat preparation complete. Awaiting your orders.</string>
@@ -336,7 +339,7 @@
     <string name="voice_auto_13">China Azure Speech resource endpoint</string>
     <string name="voice_auto_14">Azure Speech key is empty</string>
     <string name="voice_auto_15">Mash voice profile not found. Update voice data first.</string>
-    <string name="voice_auto_16">Determined by Settings → Master gender</string>
+    <string name="voice_auto_16">Edit Master details</string>
     <string name="voice_auto_17">Use the voice matching the Master\'s gender.</string>
     <string name="voice_auto_18">; AI expression API failed</string>
     <string name="voice_auto_19">Generating test voice...</string>
@@ -344,7 +347,6 @@
     <string name="voice_auto_21">Read story dialogue by character.</string>
     <string name="voice_auto_22">Use the matching character voice.</string>
     <string name="voice_auto_23">(AI expression on)</string>
-    <string name="voice_auto_24">Enable live voice subtitles</string>
     <string name="voice_auto_25">Azure region</string>
     <string name="voice_auto_26">Global Azure</string>
     <string name="voice_auto_27">China Azure</string>
@@ -353,14 +355,13 @@
     <string name="voice_auto_30">Narration / unnamed dialogue</string>
     <string name="voice_auto_31">Use the narrator voice.</string>
     <string name="voice_auto_32">AI expression</string>
-    <string name="voice_auto_33">Live voice translation</string>
+    <string name="voice_auto_33">Live subtitles</string>
     <string name="voice_auto_34">Reset subtitle position</string>
     <string name="voice_auto_35">Named dialogue</string>
     <string name="voice_auto_36">Testing...</string>
     <string name="voice_auto_37">Live subtitle preview</string>
     <string name="voice_auto_38">Current Master gender</string>
     <string name="voice_auto_39">Voice settings</string>
-    <string name="voice_auto_40">Enable voice</string>
     <string name="voice_auto_41">Playback scope</string>
     <string name="voice_auto_42">Master choices</string>
     <string name="voice_auto_43">Read text</string>
@@ -407,6 +408,11 @@
     <string name="mode_desc_crop">Crop translation</string>
     <string name="guide_mode_battle_label">Battle</string>
     <string name="guide_mode_battle_text">For players who don\'t want to miss in-battle dialogue. Locks onto the battle subtitle area.</string>
+    <string name="guide_quick_start">Quick start</string>
+    <string name="guide_start_server">Choose your FGO server on the home screen. For JP, select a translation language. Other servers support read-aloud only.</string>
+    <string name="guide_start_source">For JP, download and apply a chapter in Story Library or configure a translation API in Settings. Read-aloud uses Azure Speech.</string>
+    <string name="guide_start_service">Check Permissions &amp; battery, then tap Start service. In FGO, hold the floating button to choose a mode.</string>
+    <string name="guide_faq">Troubleshooting</string>
     <string name="crop_status_screenshot_failed">Screenshot failed</string>
     <string name="crop_status_area_too_small">Selected area is too small</string>
     <string name="crop_status_no_text">No text recognized</string>
@@ -430,7 +436,6 @@
     <string name="azure_endpoint_host_required">China Azure resource endpoint must be *.cognitiveservices.azure.cn</string>
     <string name="azure_endpoint_components_forbidden">China Azure resource endpoint cannot contain credentials, port, query, or fragment</string>
     <string name="azure_endpoint_root_hint">Enter the resource root endpoint shown in the Azure portal</string>
-    <string name="voice_ai_expression_requires_playback">Takes effect only while AI voice playback is on.</string>
     <string name="voice_ai_expression_inactive">Inactive</string>
     <string name="app_appearance_title">Appearance</string>
     <string name="settings_floating_button_size">Floating button size</string>
@@ -457,6 +462,7 @@
     <string name="dialogue_playback_pause_medium">Medium</string>
     <string name="dialogue_playback_pause_long">Longer</string>
     <string name="dialogue_playback_pause_value">%1$d · %2$s</string>
+    <string name="dialogue_preview_instant">The full text appears instantly.</string>
     <string name="home_story_library_title">Story Library</string>
     <string name="home_story_library_summary">Download a chapter translation, or switch between the chapter database and API translation.</string>
     <string name="home_story_library_choose">Choose a chapter</string>
@@ -481,7 +487,6 @@
     <string name="story_library_status_progressing">In progress</string>
     <string name="story_library_coverage">%1$d%% translated · %2$d lines</string>
     <string name="story_library_switch_title">Use library</string>
-    <string name="story_library_switch_summary">Uses only the downloaded chapter; shows a hint when a line is missing.</string>
     <string name="story_library_active_chapter">Active chapter: %1$s (%2$s)</string>
     <string name="story_library_download_apply">Download &amp; apply</string>
     <string name="story_library_redownload_apply">Redownload &amp; apply</string>
@@ -502,7 +507,7 @@
     <string name="story_library_enabled_badge">Enabled</string>
     <string name="story_library_disabled_badge">Disabled</string>
     <string name="story_library_applied_badge">Applied</string>
-    <string name="story_library_search_hint">Search chapters or events</string>
+    <string name="story_library_search_hint">Search all chapters</string>
     <string name="story_library_filter_downloaded">Downloaded</string>
     <string name="story_library_no_chapter">No chapter selected</string>
     <string name="story_library_no_chapter_body">Download and apply a chapter below.</string>
@@ -516,14 +521,13 @@
     <string name="story_library_status_applied">Downloaded and applied</string>
     <string name="story_library_status_downloaded">Downloaded, not applied</string>
     <string name="story_library_status_not_downloaded">Not downloaded</string>
-    <string name="story_library_download">Download</string>
     <string name="story_library_cancel">Cancel</string>
     <string name="story_library_retry">Retry</string>
     <string name="story_library_delete_title">Delete chapter?</string>
     <string name="story_library_delete_message">This removes the local database for \"%1$s\".</string>
     <string name="story_library_updated_badge">Update available</string>
     <string name="story_library_downloaded_badge">Downloaded</string>
-    <string name="story_library_search_results">Search results</string>
+    <string name="story_library_search_results">Results across all chapters</string>
     <string name="story_library_settings_button">Settings</string>
     <string name="story_library_refresh_short">Refresh</string>
     <string name="story_chapter_text_not_found">This line was not found in the selected chapter (%1$s). Check that FGO is on that chapter; for a newly released sub-chapter, tap Update in Story Library.</string>
@@ -534,12 +538,29 @@
     <string name="story_api_fallback_no_backup_warning">The story library has no text for this chapter. Retry, or turn on the API backup and add an API key.</string>
     <string name="story_api_fallback_auth_warning">The API key is invalid or out of quota, so the fallback is paused. Check the API settings.</string>
     <string name="story_api_fallback_unreadable_warning">Three lines in a row had no readable text. Check whether something covers the box or the screenshot is working.</string>
+    <string name="story_library_no_matches">No matching chapters</string>
+    <string name="story_library_clear_search">Clear search</string>
     <string name="home_status_ready_label">Ready to start</string>
     <string name="home_status_running_label">Running</string>
     <string name="home_missing_source">No translation source yet</string>
     <string name="home_source_options">Set up an API or apply a chapter from the Story Library.</string>
     <string name="home_configure_api">Set up API</string>
     <string name="home_open_library">Open Story Library</string>
+    <string name="settings_discard_title">Discard unsaved changes?</string>
+    <string name="settings_discard_changes">Discard changes</string>
+    <string name="settings_master_save_return">Save and go back</string>
+    <string name="api_draft_notice">Not applied. Currently using %1$s.</string>
+    <string name="api_draft_leave">Apply your API settings first to keep these changes.</string>
+    <string name="api_key_show">Show</string>
+    <string name="api_key_hide">Hide</string>
+    <string name="api_request_collapse">Hide request details</string>
+    <string name="voice_draft_leave">Your Azure settings are unsaved. Testing a voice does not save changes.</string>
+    <string name="voice_test_draft_note">Testing uses the key and region above and may incur Azure charges. Save separately to apply changes.</string>
+    <string name="voice_key_saved">Key saved</string>
+    <string name="voice_manage_service">Manage voice service</string>
+    <string name="voice_endpoint_required">Resource endpoint required</string>
+    <string name="diagnostic_clear_confirm">Clear all entries (%1$d)?</string>
+    <string name="diagnostic_clear_warning">This cannot be undone. Export a TXT file first to keep a copy.</string>
 </resources>
 
 

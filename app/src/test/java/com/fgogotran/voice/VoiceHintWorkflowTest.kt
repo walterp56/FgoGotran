@@ -215,6 +215,24 @@ class VoiceHintWorkflowTest {
     }
 
     @Test
+    fun `voice test uses the draft and cannot replay a cached success or replace saved credentials`() {
+        val ui = source("ui/screen/VoiceSettingsScreen.kt")
+        val preview = ui.substringAfter("fun testAzureVoice()").substringBefore("    Scaffold(")
+        assertTrue(preview.contains("AzureSpeechConfig(azureSpeechKey.trim()"))
+        assertTrue(preview.contains("normalizeAzureSpeechRegion(azureSpeechRegion)"))
+        assertTrue(preview.contains("config = config"))
+        assertFalse(preview.contains("saveAzureSpeechSettings("))
+        assertFalse(ui.contains("settingsRepository.setAzureSpeechRegion("))
+        assertTrue(ui.substringBefore("fun testAzureVoice()").contains("settingsRepository.saveAzureSpeechSettings(key, region, endpoint)"))
+        val service = source("voice/AiVoiceService.kt")
+        val test = function(service, "playAzureVoiceTest")
+        assertTrue(test.contains("config = config"))
+        assertFalse(test.contains("settingsRepository.azureSpeech"))
+        assertFalse(test.contains("cachedFile("))
+        assertTrue(service.substringAfter(test).contains("audioCache.cachedFile("))
+    }
+
+    @Test
     fun `playback and voice test read the saved switch and discard earlier hints when OFF`() {
         val service = source("voice/AiVoiceService.kt")
         val playback = function(service, "speakDialogue")
@@ -279,18 +297,18 @@ class VoiceHintWorkflowTest {
         assertTrue(color.indexOf("!aiVoiceActive -> FgoSettingsColors.value") >= 0)
         assertTrue(color.indexOf("apiVoiceHintsSupported && aiVoiceApiHintsEnabled -> FgoUiColors.success") >
             color.indexOf("!aiVoiceActive ->"))
-        assertTrue(color.contains("else -> FgoUiColors.warning"))
+        assertTrue(color.contains("else -> FgoSettingsColors.supporting"))
         assertFalse(row.contains("setAiVoiceApiHintsEnabled"))
     }
 
     @Test
-    fun `voice settings explains inactive playback before Sakura fallback without resetting preference`() {
+    fun `voice settings collapses inactive playback without resetting expression preference`() {
         val voice = source("ui/screen/VoiceSettingsScreen.kt")
         val row = voice.substringAfter("title = stringResource(R.string.voice_auto_32),")
             .substringBefore("VoiceSettingsCard(")
-        val inactive = row.indexOf("!aiVoiceActive -> stringResource(R.string.voice_ai_expression_requires_playback)")
-        val unsupported = row.indexOf("!apiVoiceHintsSupported && aiVoiceApiHintsEnabled ->")
-        assertTrue(inactive >= 0 && unsupported > inactive)
+        val group = voice.substringAfter("if (aiVoiceActive) {").substringBefore("VoiceMasterGenderIndicator(")
+        assertTrue(group.contains("title = stringResource(R.string.voice_auto_32)"))
+        assertTrue(row.contains("!apiVoiceHintsSupported && aiVoiceApiHintsEnabled ->"))
         assertTrue(row.contains("checked = effectiveApiVoiceHintsEnabled"))
         assertTrue(row.contains("enabled = apiVoiceHintsSupported && aiVoiceActive"))
         val beforeUserChange = row.substringBefore("onCheckedChange =")

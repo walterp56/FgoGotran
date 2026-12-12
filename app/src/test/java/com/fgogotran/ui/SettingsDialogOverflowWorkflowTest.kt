@@ -119,7 +119,8 @@ class SettingsDialogOverflowWorkflowTest {
         assertFalse(actions.contains("maxLines ="))
         assertOrdered(actions, "azureSpeechSaveMessage", "onClick = { testAzureVoice() }",
             "onClick = { saveAzureSpeechSettings() }")
-        assertTrue(actions.contains("enabled = !azureSpeechTesting"))
+        assertEquals(2, Regex("enabled = azureEditable").findAll(actions).count())
+        assertTrue(source("ui/screen/VoiceSettingsScreen.kt").contains("savedAzure != null && !azureSpeechTesting && !azureSaving"))
     }
 
     @Test

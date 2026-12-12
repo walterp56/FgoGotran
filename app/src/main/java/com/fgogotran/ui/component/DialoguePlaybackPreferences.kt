@@ -68,11 +68,17 @@ internal fun DialoguePlaybackPreferences(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.dialogue_playback_preview), modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge)
-                TextButton(onClick = { previewSettings = DialoguePlaybackSettings(speed, pause); replay++ }) {
-                    Text("↻", modifier = Modifier.clearAndSetSemantics { }, fontSize = 20.sp)
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.dialogue_playback_replay))
+                if (previewSettings.requiresPlayback) {
+                    TextButton(onClick = { replay++ }) {
+                        Text("↻", modifier = Modifier.clearAndSetSemantics { }, fontSize = 20.sp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.dialogue_playback_replay))
+                    }
                 }
+            }
+            if (!previewSettings.requiresPlayback) {
+                Text(stringResource(R.string.dialogue_preview_instant),
+                    style = MaterialTheme.typography.bodySmall, color = FgoSettingsColors.supporting)
             }
             DialoguePlaybackPreview(previewSettings, targetLocale, bilingual, includeRuby = true, replay = replay)
         }

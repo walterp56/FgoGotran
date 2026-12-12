@@ -453,7 +453,7 @@ fun StoryChapterCard(
                         Button(
                             onClick = onDownload,
                             shape = FgoUiStyle.buttonShape
-                        ) { Text(stringResource(R.string.story_library_download)) }
+                        ) { Text(stringResource(R.string.story_library_download_apply)) }
                     }
                     else -> {
                         Text(

@@ -23,6 +23,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -39,6 +40,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -236,6 +239,7 @@ fun StoryLibraryScreen(
             }
 
             item(key = "search") {
+                val clearSearch = stringResource(R.string.story_library_clear_search)
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -247,6 +251,14 @@ fun StoryLibraryScreen(
                         )
                     },
                     leadingIcon = { SearchLens() },
+                    trailingIcon = if (query.isEmpty()) null else {
+                        {
+                            IconButton(onClick = { query = "" }) {
+                                Text("×", modifier = Modifier.semantics { contentDescription = clearSearch },
+                                    style = MaterialTheme.typography.titleLarge)
+                            }
+                        }
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     textStyle = MaterialTheme.typography.bodyMedium
@@ -316,15 +328,17 @@ fun StoryLibraryScreen(
             } else if (visibleChapters.isEmpty()) {
                 item(key = "empty") {
                     StatusCard(
-                        text = stringResource(R.string.story_library_empty),
-                        action = if (queryText.isNotBlank() || filter != StoryFilter.NEWEST) {
-                            stringResource(R.string.story_library_browse_chapters)
-                        } else {
-                            null
+                        text = stringResource(
+                            if (queryText.isNotBlank()) R.string.story_library_no_matches else R.string.story_library_empty
+                        ),
+                        action = when {
+                            queryText.isNotBlank() -> stringResource(R.string.story_library_clear_search)
+                            filter != StoryFilter.NEWEST -> stringResource(R.string.story_library_browse_chapters)
+                            else -> null
                         },
                         onAction = {
+                            if (queryText.isBlank()) filter = StoryFilter.NEWEST
                             query = ""
-                            filter = StoryFilter.NEWEST
                         }
                     )
                 }
@@ -366,11 +380,9 @@ fun StoryLibraryScreen(
 
     if (showSettings) {
         StorySettingsSheet(
-            enabled = enabled,
             apiFallback = apiFallback,
             apiReady = apiReady,
             hasChapter = hasChapter,
-            onEnabledChange = { checked -> scope.launch { repository.setEnabled(checked) } },
             onApiFallbackChange = { checked -> scope.launch { settingsRepository.setStoryChapterApiFallback(checked) } },
             onDismiss = { showSettings = false }
         )

@@ -8,6 +8,17 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ArcMenuGeometryTest {
+    @Test fun `non JP skips only pages with no usable actions`() {
+        val pageCounts = listOf(5, 3, 3, 2, 2)
+        for (capacity in 1..5) {
+            val pages = ArcMenuGeometry.pageIndices(capacity, listOf(5, 4)) { it >= 4 }
+            assertEquals(pageCounts[capacity - 1], pages.size)
+            assertEquals((4..8).toList(), pages.flatten().filter { it >= 4 })
+            assertTrue(pages.all { page -> page.any { it >= 4 } })
+            assertEquals(ArcMenuGeometry.pageIndices(capacity, listOf(5, 4)).first { 4 in it }, pages.first())
+        }
+    }
+
     @Test fun `new dialogue action is included for every capacity without mixing action groups`() {
         for (capacity in 1..5) {
             val pages = ArcMenuGeometry.pageIndices(capacity, listOf(5, 4))

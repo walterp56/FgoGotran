@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -42,11 +41,9 @@ import com.fgogotran.ui.theme.FgoUiColors
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StorySettingsSheet(
-    enabled: Boolean,
     apiFallback: Boolean,
     apiReady: Boolean,
     hasChapter: Boolean,
-    onEnabledChange: (Boolean) -> Unit,
     onApiFallbackChange: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -68,15 +65,6 @@ fun StorySettingsSheet(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
-            SettingRow(
-                symbol = "◉",
-                title = stringResource(R.string.story_library_switch_title),
-                summary = stringResource(R.string.story_library_switch_summary),
-                checked = enabled,
-                switchEnabled = hasChapter,
-                onChange = onEnabledChange
-            )
-            HorizontalDivider()
             SettingRow(
                 symbol = "↺",
                 title = stringResource(R.string.story_library_api_fallback_title),

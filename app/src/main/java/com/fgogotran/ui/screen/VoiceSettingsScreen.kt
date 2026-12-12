@@ -1,11 +1,16 @@
 package com.fgogotran.ui.screen
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -58,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fgogotran.R
+import com.fgogotran.ui.component.DiscardChangesDialog
 import com.fgogotran.ui.component.FgoSettingsSlider
 import com.fgogotran.ui.theme.FgoUiColors
 import com.fgogotran.ui.theme.FgoSettingsColors
@@ -68,7 +74,9 @@ import com.fgogotran.localization.AppLanguageManager
 import com.fgogotran.translation.Translator
 import com.fgogotran.translation.VoiceLineHint
 import com.fgogotran.voice.AiVoiceService
+import com.fgogotran.voice.AzureSpeechConfig
 import com.fgogotran.voice.AzureVoiceTestResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -128,6 +136,29 @@ fun VoiceSettingsScreen(
     var azureSpeechTestMessage by remember { mutableStateOf("") }
     var azureSpeechTestIsError by remember { mutableStateOf(false) }
     var azureSpeechTesting by remember { mutableStateOf(false) }
+    var azureSaving by remember { mutableStateOf(false) }
+    var savedAzure by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    val azureDraft = Triple(azureSpeechKey, azureSpeechRegion, azureSpeechEndpoint)
+    val azureDirty = savedAzure != null && azureDraft != savedAzure
+    val azureEditable = savedAzure != null && !azureSpeechTesting && !azureSaving
+
+    fun requestBack() {
+        if (azureSaving) return
+        if (azureDirty) confirmDiscard = true else onBack()
+    }
+
+    var editingMaster by rememberSaveable { mutableStateOf(false) }
+    var serviceExpanded by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = !editingMaster) { requestBack() }
+    if (confirmDiscard) {
+        DiscardChangesDialog(
+            message = R.string.voice_draft_leave,
+            onKeepEditing = { confirmDiscard = false },
+            onDiscard = { confirmDiscard = false; onBack() }
+        )
+    }
+
     // 简中/繁中 subtitles read the Chinese translation; English subtitles read the English
     // translation. Both use the same Azure voice profiles; AI-expression hints still require
     // the AI voice playback to be on, so no API tokens are spent while it is off.
@@ -147,6 +178,7 @@ fun VoiceSettingsScreen(
         azureSpeechKey = settingsRepository.azureSpeechKey.first()
         azureSpeechRegion = settingsRepository.azureSpeechRegion.first()
         azureSpeechEndpoint = settingsRepository.azureSpeechEndpoint.first()
+        savedAzure = Triple(azureSpeechKey, azureSpeechRegion, azureSpeechEndpoint)
         liveVoiceSubtitleFontSizeSp = settingsRepository.liveVoiceSubtitleFontSizeSp.first()
         targetLanguage = settingsRepository.targetLanguage.first()
         launch {
@@ -158,40 +190,43 @@ fun VoiceSettingsScreen(
     }
 
     fun saveAzureSpeechSettings() {
+        if (!azureEditable) return
+        val (key, region, endpoint) = azureDraft
+        azureSaving = true
+        azureSpeechTestMessage = ""
         scope.launch {
-            settingsRepository.saveAzureSpeechSettings(
-                azureSpeechKey,
-                azureSpeechRegion,
-                azureSpeechEndpoint
-            )
-            azureSpeechSaveMessage = if (
-                liveVoiceTranslationEnabled &&
-                azureSpeechRegion == SettingsRepository.AZURE_SPEECH_REGION_CHINA_NORTH3 &&
-                azureSpeechEndpoint.isBlank()
-            ) {
-                AppLanguageManager.localizedString(context, R.string.voice_auto_11)
-            } else {
-                AppLanguageManager.localizedString(context, R.string.voice_auto_47)
+            try {
+                settingsRepository.saveAzureSpeechSettings(key, region, endpoint)
+                savedAzure = azureDraft
+                val missingEndpoint = liveVoiceTranslationEnabled &&
+                    region == SettingsRepository.AZURE_SPEECH_REGION_CHINA_NORTH3 && endpoint.isBlank()
+                azureSpeechSaveMessage = context.getString(
+                    if (missingEndpoint) R.string.voice_auto_11 else R.string.voice_auto_47
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                azureSpeechTestIsError = true
+                azureSpeechTestMessage = context.getString(R.string.api_save_failed)
+            } finally {
+                azureSaving = false
             }
         }
     }
 
     fun testAzureVoice() {
-        if (azureSpeechTesting) return
+        if (!azureEditable) return
+        // TTS uses the regional host. The resource endpoint is for live subtitles only.
+        val config = AzureSpeechConfig(azureSpeechKey.trim(), SettingsRepository.normalizeAzureSpeechRegion(azureSpeechRegion))
+        azureSpeechTesting = true
         scope.launch {
-            azureSpeechTesting = true
             azureSpeechSaveMessage = ""
             azureSpeechTestIsError = false
             azureSpeechTestMessage = AppLanguageManager.localizedString(context, R.string.voice_auto_19)
             try {
-                if (azureSpeechKey.trim().isBlank()) {
+                if (config.key.isBlank()) {
                     throw IllegalArgumentException("Azure Speech key is blank")
                 }
-                settingsRepository.saveAzureSpeechSettings(
-                    azureSpeechKey,
-                    azureSpeechRegion,
-                    azureSpeechEndpoint
-                )
                 val sample = azureVoiceTestSample(context, settingsRepository.targetLanguage.first())
                 val voiceTarget = aiVoiceService.prepareAzureVoiceTest(sample.speakerName)
                 var voiceHint: VoiceLineHint? = null
@@ -206,6 +241,7 @@ fun VoiceSettingsScreen(
                     }
                 }
                 val result = aiVoiceService.playAzureVoiceTest(
+                    config = config,
                     speakerName = sample.speakerName,
                     dialogue = sample.dialogue,
                     voiceHint = voiceHint,
@@ -217,6 +253,8 @@ fun VoiceSettingsScreen(
                     apiHintsEnabled = effectiveApiVoiceHintsEnabled,
                     apiHintError = voiceHintError
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Throwable) {
                 azureSpeechTestIsError = true
                 azureSpeechTestMessage = voiceTestErrorMessage(context, e)
@@ -226,13 +264,19 @@ fun VoiceSettingsScreen(
         }
     }
 
+    // Leave the in-memory Azure draft and the Voice page scroll state in place.
+    if (editingMaster) {
+        TranslationPreferencesScreen(settingsRepository, masterOnly = true, onBack = { editingMaster = false })
+        return
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 colors = FgoUiColors.topAppBarColors(),
                 title = { Text(stringResource(R.string.voice_auto_39)) },
                 navigationIcon = {
-                    TextButton(colors = FgoUiColors.textButtonColors(), onClick = onBack) {
+                    TextButton(colors = FgoUiColors.textButtonColors(), enabled = !azureSaving, onClick = ::requestBack) {
                         Text(stringResource(R.string.voice_auto_48), color = FgoUiColors.blueText)
                     }
                 }
@@ -247,13 +291,10 @@ fun VoiceSettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            VoiceSettingsCard(
-                title = stringResource(R.string.voice_auto_33),
-                body = stringResource(R.string.voice_auto_7)
-            ) {
+            VoiceSettingsCard {
                 VoiceSwitchRow(
-                    title = stringResource(R.string.voice_auto_24),
-                    body = "",
+                    title = stringResource(R.string.voice_auto_33),
+                    body = stringResource(R.string.voice_auto_7),
                     checked = liveVoiceTranslationEnabled,
                     onCheckedChange = {
                         liveVoiceTranslationEnabled = it
@@ -261,56 +302,55 @@ fun VoiceSettingsScreen(
                         scope.launch { settingsRepository.setLiveVoiceTranslationEnabled(it) }
                     }
                 )
-                LiveVoiceSubtitleSizeSlider(
-                    fontSizeSp = liveVoiceSubtitleFontSizeSp,
-                    onFontSizeChange = { fontSizeSp ->
-                        val normalizedSize =
-                            SettingsRepository.normalizeLiveVoiceSubtitleFontSizeSp(fontSizeSp)
-                        if (normalizedSize != liveVoiceSubtitleFontSizeSp) {
-                            liveVoiceSubtitleFontSizeSp = normalizedSize
-                            scope.launch {
-                                settingsRepository.setLiveVoiceSubtitleFontSizeSp(normalizedSize)
+                if (liveVoiceTranslationEnabled) {
+                    LiveVoiceSubtitleSizeSlider(
+                        fontSizeSp = liveVoiceSubtitleFontSizeSp,
+                        onFontSizeChange = { fontSizeSp ->
+                            val normalizedSize =
+                                SettingsRepository.normalizeLiveVoiceSubtitleFontSizeSp(fontSizeSp)
+                            if (normalizedSize != liveVoiceSubtitleFontSizeSp) {
+                                liveVoiceSubtitleFontSizeSp = normalizedSize
+                                scope.launch {
+                                    settingsRepository.setLiveVoiceSubtitleFontSizeSp(normalizedSize)
+                                }
                             }
                         }
-                    }
-                )
-                LiveVoiceSubtitlePreview(fontSizeSp = liveVoiceSubtitleFontSizeSp)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (subtitlePositionResetMessage.isNotBlank()) {
-                        Text(
-                            subtitlePositionResetMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FgoSettingsColors.value
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                    }
-                    OutlinedButton(
-                        colors = FgoUiColors.outlinedButtonColors(),
-                        shape = FgoUiStyle.buttonShape,
-                        onClick = {
-                            subtitlePositionResetMessage = ""
-                            scope.launch {
-                                settingsRepository.resetLiveVoiceSubtitlePosition()
-                                subtitlePositionResetMessage = AppLanguageManager.localizedString(context, R.string.voice_auto_28)
-                            }
-                        }
+                    )
+                    LiveVoiceSubtitlePreview(fontSizeSp = liveVoiceSubtitleFontSizeSp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(stringResource(R.string.voice_auto_34))
+                        if (subtitlePositionResetMessage.isNotBlank()) {
+                            Text(
+                                subtitlePositionResetMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FgoSettingsColors.value
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                        }
+                        OutlinedButton(
+                            colors = FgoUiColors.outlinedButtonColors(),
+                            shape = FgoUiStyle.buttonShape,
+                            onClick = {
+                                subtitlePositionResetMessage = ""
+                                scope.launch {
+                                    settingsRepository.resetLiveVoiceSubtitlePosition()
+                                    subtitlePositionResetMessage = AppLanguageManager.localizedString(context, R.string.voice_auto_28)
+                                }
+                            }
+                        ) {
+                            Text(stringResource(R.string.voice_auto_34))
+                        }
                     }
                 }
             }
 
-            VoiceSettingsCard(
-                title = stringResource(R.string.voice_auto_29),
-                body = stringResource(R.string.voice_auto_21)
-            ) {
+            VoiceSettingsCard {
                 VoiceSwitchRow(
-                    title = stringResource(R.string.voice_auto_40),
-                    body = "",
+                    title = stringResource(R.string.voice_auto_29),
+                    body = stringResource(R.string.voice_auto_21),
                     checked = aiVoiceActive,
                     enabled = aiVoiceReadTextAvailable,
                     onCheckedChange = {
@@ -318,96 +358,116 @@ fun VoiceSettingsScreen(
                         scope.launch { settingsRepository.setAiVoiceEnabled(it) }
                     }
                 )
-            }
-
-            VoiceSettingsCard(
-                title = stringResource(R.string.voice_auto_41),
-                body = ""
-            ) {
-                VoiceCheckboxRow(
-                    title = stringResource(R.string.voice_auto_35),
-                    body = stringResource(R.string.voice_auto_22),
-                    checked = aiVoiceNamedDialogueEnabled,
-                    enabled = aiVoiceActive,
-                    onCheckedChange = {
-                        aiVoiceNamedDialogueEnabled = it
-                        scope.launch { settingsRepository.setAiVoiceNamedDialogueEnabled(it) }
-                    }
-                )
-                VoiceCheckboxRow(
-                    title = stringResource(R.string.voice_auto_30),
-                    body = stringResource(R.string.voice_auto_31),
-                    checked = aiVoiceNoSpeakerDialogueEnabled,
-                    enabled = aiVoiceActive,
-                    onCheckedChange = {
-                        aiVoiceNoSpeakerDialogueEnabled = it
-                        scope.launch { settingsRepository.setAiVoiceNoSpeakerDialogueEnabled(it) }
-                    }
-                )
-                VoiceCheckboxRow(
-                    title = stringResource(R.string.voice_auto_42),
-                    body = stringResource(R.string.voice_auto_17),
-                    checked = aiVoiceChoiceTextEnabled,
-                    enabled = aiVoiceActive,
-                    onCheckedChange = {
-                        aiVoiceChoiceTextEnabled = it
-                        scope.launch { settingsRepository.setAiVoiceChoiceTextEnabled(it) }
-                    }
-                )
+                if (aiVoiceActive) {
+                    VoiceReadTextIndicator(targetLanguage = targetLanguage)
+                    Text(stringResource(R.string.voice_auto_41), style = MaterialTheme.typography.titleSmall)
+                    VoiceCheckboxRow(
+                        title = stringResource(R.string.voice_auto_35),
+                        body = stringResource(R.string.voice_auto_22),
+                        checked = aiVoiceNamedDialogueEnabled,
+                        enabled = aiVoiceActive,
+                        onCheckedChange = {
+                            aiVoiceNamedDialogueEnabled = it
+                            scope.launch { settingsRepository.setAiVoiceNamedDialogueEnabled(it) }
+                        }
+                    )
+                    VoiceCheckboxRow(
+                        title = stringResource(R.string.voice_auto_30),
+                        body = stringResource(R.string.voice_auto_31),
+                        checked = aiVoiceNoSpeakerDialogueEnabled,
+                        enabled = aiVoiceActive,
+                        onCheckedChange = {
+                            aiVoiceNoSpeakerDialogueEnabled = it
+                            scope.launch { settingsRepository.setAiVoiceNoSpeakerDialogueEnabled(it) }
+                        }
+                    )
+                    VoiceCheckboxRow(
+                        title = stringResource(R.string.voice_auto_42),
+                        body = stringResource(R.string.voice_auto_17),
+                        checked = aiVoiceChoiceTextEnabled,
+                        enabled = aiVoiceActive,
+                        onCheckedChange = {
+                            aiVoiceChoiceTextEnabled = it
+                            scope.launch { settingsRepository.setAiVoiceChoiceTextEnabled(it) }
+                        }
+                    )
+                    Text(stringResource(R.string.voice_auto_44), style = MaterialTheme.typography.titleSmall)
+                    VoiceSpeedSlider(
+                        speedPercent = aiVoiceSpeedPercent,
+                        onSpeedChange = { speedPercent ->
+                            val normalizedSpeed = SettingsRepository.normalizeAiVoiceSpeedPercent(speedPercent)
+                            if (normalizedSpeed != aiVoiceSpeedPercent) {
+                                aiVoiceSpeedPercent = normalizedSpeed
+                                scope.launch { settingsRepository.setAiVoiceSpeedPercent(normalizedSpeed) }
+                            }
+                        }
+                    )
+                    VoiceVolumeSlider(
+                        volumePercent = aiVoiceVolumePercent,
+                        enabled = aiVoiceActive,
+                        onVolumeChange = { volumePercent ->
+                            val normalizedVolume = SettingsRepository.normalizeAiVoiceVolumePercent(volumePercent)
+                            if (normalizedVolume != aiVoiceVolumePercent) {
+                                aiVoiceVolumePercent = normalizedVolume
+                                scope.launch { settingsRepository.setAiVoiceVolumePercent(normalizedVolume) }
+                            }
+                        }
+                    )
+                    VoiceSwitchRow(
+                        title = stringResource(R.string.voice_auto_32),
+                        body = when {
+                            !apiVoiceHintsSupported && aiVoiceApiHintsEnabled -> stringResource(R.string.voice_auto_4)
+                            else -> stringResource(R.string.voice_auto_1)
+                        },
+                        checked = effectiveApiVoiceHintsEnabled,
+                        enabled = apiVoiceHintsSupported && aiVoiceActive,
+                        onCheckedChange = {
+                            aiVoiceApiHintsEnabled = it
+                            scope.launch { settingsRepository.setAiVoiceApiHintsEnabled(it) }
+                        }
+                    )
+                }
                 VoiceMasterGenderIndicator(
                     playerGender = playerGender,
-                    enabled = aiVoiceEnabled && aiVoiceChoiceTextEnabled
+                    enabled = azureEditable,
+                    onClick = { editingMaster = true }
                 )
             }
 
-            VoiceReadTextIndicator(targetLanguage = targetLanguage)
-
-            VoiceSettingsCard(
-                title = stringResource(R.string.voice_auto_44),
-                body = ""
-            ) {
-                VoiceSpeedSlider(
-                    speedPercent = aiVoiceSpeedPercent,
-                    onSpeedChange = { speedPercent ->
-                        val normalizedSpeed = SettingsRepository.normalizeAiVoiceSpeedPercent(speedPercent)
-                        if (normalizedSpeed != aiVoiceSpeedPercent) {
-                            aiVoiceSpeedPercent = normalizedSpeed
-                            scope.launch { settingsRepository.setAiVoiceSpeedPercent(normalizedSpeed) }
-                        }
+            VoiceSettingsCard {
+                val saved = savedAzure
+                val missingEndpoint = liveVoiceTranslationEnabled &&
+                    saved?.second == SettingsRepository.AZURE_SPEECH_REGION_CHINA_NORTH3 && saved.third.isBlank()
+                val serviceStatus = when {
+                    azureDirty -> R.string.settings_master_profile_unsaved
+                    saved == null || saved.first.isBlank() -> R.string.settings_master_name_not_set
+                    missingEndpoint -> R.string.voice_endpoint_required
+                    else -> R.string.voice_key_saved
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.voice_manage_service)) {
+                            serviceExpanded = !serviceExpanded
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VoiceSettingsIconBadge(R.drawable.ic_speech_services)
+                    Column(Modifier.weight(1f)) {
+                        Text("Azure Speech", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            stringResource(serviceStatus),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when (serviceStatus) {
+                                R.string.voice_key_saved -> FgoUiColors.success
+                                R.string.settings_master_profile_unsaved, R.string.voice_endpoint_required -> FgoUiColors.warning
+                                else -> FgoSettingsColors.supporting
+                            }
+                        )
                     }
-                )
-                VoiceVolumeSlider(
-                    volumePercent = aiVoiceVolumePercent,
-                    enabled = aiVoiceActive,
-                    onVolumeChange = { volumePercent ->
-                        val normalizedVolume = SettingsRepository.normalizeAiVoiceVolumePercent(volumePercent)
-                        if (normalizedVolume != aiVoiceVolumePercent) {
-                            aiVoiceVolumePercent = normalizedVolume
-                            scope.launch { settingsRepository.setAiVoiceVolumePercent(normalizedVolume) }
-                        }
-                    }
-                )
-                VoiceSwitchRow(
-                    title = stringResource(R.string.voice_auto_32),
-                    body = when {
-                        !aiVoiceActive -> stringResource(R.string.voice_ai_expression_requires_playback)
-                        !apiVoiceHintsSupported && aiVoiceApiHintsEnabled -> stringResource(R.string.voice_auto_4)
-                        else -> stringResource(R.string.voice_auto_1)
-                    },
-                    checked = effectiveApiVoiceHintsEnabled,
-                    enabled = apiVoiceHintsSupported && aiVoiceActive,
-                    onCheckedChange = {
-                        aiVoiceApiHintsEnabled = it
-                        scope.launch { settingsRepository.setAiVoiceApiHintsEnabled(it) }
-                    }
-                )
-            }
-
-            VoiceSettingsCard(
-                title = "Azure Speech",
-                body = "",
-                iconRes = R.drawable.ic_speech_services
-            ) {
+                    Text(if (serviceExpanded) "▴" else "▾")
+                }
+                if (!serviceExpanded) return@VoiceSettingsCard
                 Text(
                     stringResource(R.string.voice_auto_25),
                     style = MaterialTheme.typography.bodyMedium,
@@ -422,14 +482,13 @@ fun VoiceSettingsScreen(
                         AzureSpeechRegionOptionRow(
                             option = option,
                             selected = option.region == azureSpeechRegion,
-                            enabled = !azureSpeechTesting,
+                            enabled = azureEditable,
                             onClick = {
                                 val normalizedRegion = SettingsRepository.normalizeAzureSpeechRegion(option.region)
                                 azureSpeechRegion = normalizedRegion
                                 azureSpeechSaveMessage = ""
                                 azureSpeechTestMessage = ""
                                 azureSpeechTestIsError = false
-                                scope.launch { settingsRepository.setAzureSpeechRegion(normalizedRegion) }
                             },
                             modifier = Modifier.weight(1f)
                         )
@@ -444,6 +503,7 @@ fun VoiceSettingsScreen(
                     OutlinedTextField(
                         colors = FgoUiColors.outlinedTextFieldColors(),
                         value = azureSpeechEndpoint,
+                        enabled = azureEditable,
                         onValueChange = {
                             azureSpeechEndpoint = it
                             azureSpeechSaveMessage = ""
@@ -463,6 +523,7 @@ fun VoiceSettingsScreen(
                 OutlinedTextField(
                     colors = FgoUiColors.outlinedTextFieldColors(),
                     value = azureSpeechKey,
+                    enabled = azureEditable,
                     onValueChange = {
                         azureSpeechKey = it
                         azureSpeechSaveMessage = ""
@@ -482,6 +543,11 @@ fun VoiceSettingsScreen(
                     stringResource(R.string.voice_auto_6),
                     style = MaterialTheme.typography.bodySmall,
                     color = FgoUiColors.text(darkAlpha = 0.58f, secondary = true)
+                )
+                Text(
+                    stringResource(R.string.voice_test_draft_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FgoSettingsColors.supporting
                 )
                 if (azureSpeechTestMessage.isNotBlank()) {
                     Text(
@@ -512,14 +578,15 @@ fun VoiceSettingsScreen(
                         colors = FgoUiColors.outlinedButtonColors(),
                         shape = FgoUiStyle.buttonShape,
                         onClick = { testAzureVoice() },
-                        enabled = !azureSpeechTesting
+                        enabled = azureEditable
                     ) {
                         Text(if (azureSpeechTesting) stringResource(R.string.voice_auto_36) else stringResource(R.string.voice_auto_45))
                     }
                     Button(
                         modifier = Modifier.align(Alignment.CenterVertically),
                         shape = FgoUiStyle.buttonShape,
-                        onClick = { saveAzureSpeechSettings() }
+                        onClick = { saveAzureSpeechSettings() },
+                        enabled = azureEditable
                     ) {
                         Text(stringResource(R.string.voice_auto_20))
                     }
@@ -907,7 +974,8 @@ private fun VoiceCheckboxRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -932,7 +1000,7 @@ private fun VoiceCheckboxRow(
         Spacer(modifier = Modifier.width(12.dp))
         Checkbox(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             enabled = enabled
         )
     }
@@ -941,14 +1009,16 @@ private fun VoiceCheckboxRow(
 @Composable
 private fun VoiceMasterGenderIndicator(
     playerGender: String,
-    enabled: Boolean
+    enabled: Boolean,
+    onClick: () -> Unit
 ) {
     val genderLabel = when (SettingsRepository.normalizePlayerGender(playerGender)) {
         SettingsRepository.PLAYER_GENDER_FEMALE -> stringResource(R.string.voice_auto_57)
         else -> stringResource(R.string.voice_auto_58)
     }
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         shape = MaterialTheme.shapes.small,
         color = FgoUiColors.optionContainer(
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (enabled) 0.32f else 0.16f),
@@ -983,6 +1053,7 @@ private fun VoiceMasterGenderIndicator(
                 fontWeight = FontWeight.Medium,
                 color = FgoSettingsColors.value
             )
+            Text("  ›", color = FgoSettingsColors.supporting)
         }
     }
 }
@@ -1031,9 +1102,6 @@ private fun VoiceReadTextIndicator(targetLanguage: String) {
 
 @Composable
 private fun VoiceSettingsCard(
-    title: String,
-    body: String,
-    @DrawableRes iconRes: Int? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
@@ -1045,22 +1113,6 @@ private fun VoiceSettingsCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (iconRes != null) {
-                    VoiceSettingsIconBadge(iconRes)
-                }
-                Text(title, style = MaterialTheme.typography.titleMedium)
-            }
-            if (body.isNotBlank()) {
-                Text(
-                    body,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FgoUiColors.text(darkAlpha = 0.65f, secondary = true)
-                )
-            }
             content()
         }
     }
@@ -1095,14 +1147,15 @@ private fun VoiceSwitchRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.titleMedium,
                 color = FgoUiColors.text(darkAlpha = 0.82f, enabled = enabled)
             )
             Text(
@@ -1114,7 +1167,7 @@ private fun VoiceSwitchRow(
         Spacer(modifier = Modifier.width(12.dp))
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             enabled = enabled
         )
     }

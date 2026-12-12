@@ -9,6 +9,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -24,7 +26,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -114,7 +115,7 @@ private val ocrEngineOptions = listOf(
  * The page keeps frequent choices near the top and groups rare maintenance
  * actions together so the screen stays scannable.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settingsRepository: SettingsRepository,
@@ -373,171 +374,150 @@ fun SettingsScreen(
                 .padding(padding)
                 .verticalScroll(scrollState)
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            SettingsCard(
-                iconRes = R.drawable.ic_translate,
-                title = stringResource(R.string.settings_auto_24),
-                body = ""
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                border = FgoUiStyle.cardBorder,
+                colors = FgoUiColors.cardColors()
             ) {
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_43),
-                    valueContent = {
+                SettingsDestination(
+                    iconRes = R.drawable.ic_translate,
+                    title = stringResource(R.string.settings_auto_24),
+                    onClick = onApiSettings
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         BackendProviderLabel(
                             backend = translationBackend,
                             label = SettingsRepository.backendDisplayName(translationBackend),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = FgoSettingsColors.value,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            horizontalArrangement = Arrangement.End
+                            textStyle = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            apiModel.ifBlank { SettingsRepository.defaultApiModel(translationBackend) },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = FgoSettingsColors.supporting
                         )
                     }
-                )
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_50),
-                    value = apiModel.ifBlank { SettingsRepository.defaultApiModel(translationBackend) }
-                )
-                Button(
-                    shape = FgoUiStyle.buttonShape,
-                    onClick = onApiSettings,
-                    modifier = Modifier.align(Alignment.End)
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                val engine = ocrEngineOptions.first {
+                    it.engine == SettingsRepository.normalizeOcrEngine(ocrEngine)
+                }
+                SettingsDestination(
+                    iconRes = R.drawable.ic_settings_document_scanner,
+                    title = stringResource(R.string.settings_auto_18),
+                    onClick = { showOcrPicker = true }
                 ) {
-                    Text(stringResource(R.string.settings_auto_26))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Image(painterResource(engine.iconRes), contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text(engine.title, style = MaterialTheme.typography.bodyMedium, color = FgoSettingsColors.supporting)
+                    }
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                SettingsDestination(
+                    iconRes = R.drawable.ic_settings_tune,
+                    title = stringResource(R.string.settings_auto_27),
+                    onClick = onTranslationPreferences
+                ) {
+                    SettingsInfoRow(
+                        label = stringResource(R.string.settings_auto_29),
+                        value = stringResource(if (showOriginalGameText) R.string.settings_auto_44 else R.string.settings_auto_45),
+                        valueColor = if (showOriginalGameText) FgoUiColors.success else FgoSettingsColors.supporting
+                    )
+                    SettingsInfoRow(
+                        label = stringResource(R.string.settings_auto_11),
+                        value = if (translationContextEnabled) {
+                            stringResource(R.string.settings_translation_context_summary, translationContextSceneCount)
+                        } else {
+                            stringResource(R.string.settings_auto_45)
+                        },
+                        valueColor = if (translationContextEnabled) FgoUiColors.success else FgoSettingsColors.supporting
+                    )
+                    SettingsInfoRow(
+                        label = stringResource(R.string.settings_auto_28),
+                        valueContent = {
+                            val savedName = playerProfile?.name
+                            // Preserve the saved name's script instead of applying UI-language conversion.
+                            androidx.compose.material3.Text(
+                                text = when {
+                                    savedName == null -> "—"
+                                    savedName.isBlank() -> stringResource(R.string.settings_master_name_not_set)
+                                    else -> savedName
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = FgoSettingsColors.value,
+                                textAlign = TextAlign.End
+                            )
+                        }
+                    )
+                    SettingsInfoRow(
+                        label = stringResource(R.string.settings_auto_41),
+                        value = when (playerProfile?.gender) {
+                            null -> "—"
+                            SettingsRepository.PLAYER_GENDER_FEMALE -> stringResource(R.string.settings_gender_female)
+                            else -> stringResource(R.string.settings_gender_male)
+                        }
+                    )
                 }
             }
 
-            SettingsCard(
-                iconRes = R.drawable.ic_settings_document_scanner,
-                title = stringResource(R.string.settings_auto_18),
-                body = stringResource(R.string.settings_auto_6)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                border = FgoUiStyle.cardBorder,
+                colors = FgoUiColors.cardColors()
             ) {
-                val selectedOption = ocrEngineOptions.first {
-                    it.engine == SettingsRepository.normalizeOcrEngine(ocrEngine)
-                }
-                OcrEngineRow(
-                    option = selectedOption,
-                    modifier = Modifier.clickable(role = Role.Button) { showOcrPicker = true }
+                SettingsDestination(
+                    iconRes = R.drawable.ic_settings_voice,
+                    title = stringResource(R.string.settings_auto_30),
+                    onClick = onVoiceSettings
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_settings_chevron_right),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = FgoUiColors.text(darkAlpha = 0.7f, secondary = true)
+                    SettingsInfoRow(
+                        label = stringResource(R.string.settings_auto_20),
+                        value = if (liveVoiceTranslationEnabled) stringResource(R.string.settings_auto_44) else stringResource(R.string.settings_auto_45),
+                        valueColor = if (liveVoiceTranslationEnabled) FgoUiColors.success else FgoSettingsColors.supporting
+                    )
+                    SettingsInfoRow(
+                        label = stringResource(R.string.settings_auto_31),
+                        value = if (aiVoiceEnabled) stringResource(R.string.settings_auto_44) else stringResource(R.string.settings_auto_45),
+                        valueColor = if (aiVoiceEnabled) FgoUiColors.success else FgoSettingsColors.supporting
+                    )
+                    SettingsInfoRow(
+                        label = stringResource(R.string.settings_auto_32),
+                        value = when (
+                            SettingsRepository.resolveReadTextLanguage(
+                                targetLanguage,
+                                aiVoiceLanguage
+                            )
+                        ) {
+                            SettingsRepository.AI_VOICE_LANGUAGE_EN_TRANSLATION ->
+                                stringResource(R.string.voice_read_english)
+                            else -> stringResource(R.string.voice_read_chinese)
+                        }
+                    )
+                    SettingsInfoRow(
+                        label = stringResource(R.string.settings_auto_33),
+                        value = when {
+                            !aiVoiceActive -> stringResource(R.string.voice_ai_expression_inactive)
+                            !aiVoiceApiHintsEnabled -> stringResource(R.string.settings_auto_54)
+                            !apiVoiceHintsSupported -> stringResource(R.string.settings_auto_8)
+                            else -> stringResource(R.string.settings_auto_53)
+                        },
+                        valueColor = when {
+                            !aiVoiceActive -> FgoSettingsColors.value
+                            apiVoiceHintsSupported && aiVoiceApiHintsEnabled -> FgoUiColors.success
+                            else -> FgoSettingsColors.supporting
+                        }
                     )
                 }
             }
 
             SettingsCard(
-                iconRes = R.drawable.ic_settings_tune,
-                title = stringResource(R.string.settings_auto_27),
-                body = ""
-            ) {
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_29),
-                    value = stringResource(if (showOriginalGameText) R.string.settings_auto_44 else R.string.settings_auto_45),
-                    valueColor = if (showOriginalGameText) FgoUiColors.success else FgoUiColors.warning
-                )
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_11),
-                    value = if (translationContextEnabled) {
-                        stringResource(R.string.settings_translation_context_summary, translationContextSceneCount)
-                    } else {
-                        stringResource(R.string.settings_auto_45)
-                    },
-                    valueColor = if (translationContextEnabled) FgoUiColors.success else FgoUiColors.warning
-                )
-                HorizontalDivider()
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_28),
-                    valueContent = {
-                        val savedName = playerProfile?.name
-                        // Preserve the saved name's script instead of applying UI-language conversion.
-                        androidx.compose.material3.Text(
-                            text = when {
-                                savedName == null -> "—"
-                                savedName.isBlank() -> stringResource(R.string.settings_master_name_not_set)
-                                else -> savedName
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = FgoSettingsColors.value,
-                            textAlign = TextAlign.End
-                        )
-                    }
-                )
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_41),
-                    value = when (playerProfile?.gender) {
-                        null -> "—"
-                        SettingsRepository.PLAYER_GENDER_FEMALE -> stringResource(R.string.settings_gender_female)
-                        else -> stringResource(R.string.settings_gender_male)
-                    }
-                )
-                Button(
-                    shape = FgoUiStyle.buttonShape,
-                    onClick = onTranslationPreferences,
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text(stringResource(R.string.settings_open_translation_preferences))
-                }
-            }
-
-            SettingsCard(
-                iconRes = R.drawable.ic_settings_voice,
-                title = stringResource(R.string.settings_auto_30),
-                body = ""
-            ) {
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_20),
-                    value = if (liveVoiceTranslationEnabled) stringResource(R.string.settings_auto_44) else stringResource(R.string.settings_auto_45),
-                    valueColor = if (liveVoiceTranslationEnabled) FgoUiColors.success else FgoUiColors.warning
-                )
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_31),
-                    value = if (aiVoiceEnabled) stringResource(R.string.settings_auto_44) else stringResource(R.string.settings_auto_45),
-                    valueColor = if (aiVoiceEnabled) FgoUiColors.success else FgoUiColors.warning
-                )
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_32),
-                    value = when (
-                        SettingsRepository.resolveReadTextLanguage(
-                            targetLanguage,
-                            aiVoiceLanguage
-                        )
-                    ) {
-                        SettingsRepository.AI_VOICE_LANGUAGE_EN_TRANSLATION ->
-                            stringResource(R.string.voice_read_english)
-                        else -> stringResource(R.string.voice_read_chinese)
-                    }
-                )
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_33),
-                    value = when {
-                        !aiVoiceActive -> stringResource(R.string.voice_ai_expression_inactive)
-                        !aiVoiceApiHintsEnabled -> stringResource(R.string.settings_auto_54)
-                        !apiVoiceHintsSupported -> stringResource(R.string.settings_auto_8)
-                        else -> stringResource(R.string.settings_auto_53)
-                    },
-                    valueColor = when {
-                        !aiVoiceActive -> FgoSettingsColors.value
-                        apiVoiceHintsSupported && aiVoiceApiHintsEnabled -> FgoUiColors.success
-                        else -> FgoUiColors.warning
-                    }
-                )
-                Button(
-                    shape = FgoUiStyle.buttonShape,
-                    onClick = onVoiceSettings,
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text(stringResource(R.string.settings_auto_21))
-                }
-            }
-
-            SettingsCard(
                 iconRes = R.drawable.ic_settings_palette,
-                title = stringResource(R.string.app_appearance_title),
-                body = ""
+                title = stringResource(R.string.app_appearance_title)
             ) {
                 SettingsInfoRow(
                     label = stringResource(R.string.ui_language_title),
@@ -555,12 +535,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Medium,
                                 textAlign = TextAlign.End
                             )
-                            Icon(
-                                painter = painterResource(R.drawable.ic_settings_chevron_right),
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = FgoUiColors.text(darkAlpha = 0.7f, secondary = true)
-                            )
+                            SettingsChevron()
                         }
                     },
                     modifier = Modifier
@@ -583,12 +558,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Medium,
                                 textAlign = TextAlign.End
                             )
-                            Icon(
-                                painter = painterResource(R.drawable.ic_settings_chevron_right),
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = FgoUiColors.text(darkAlpha = 0.7f, secondary = true)
-                            )
+                            SettingsChevron()
                         }
                     },
                     modifier = Modifier
@@ -645,8 +615,7 @@ fun SettingsScreen(
 
             SettingsCard(
                 iconRes = R.drawable.ic_settings_build,
-                title = stringResource(R.string.settings_auto_56),
-                body = ""
+                title = stringResource(R.string.settings_auto_56)
             ) {
                 SettingsInfoRow(
                     label = stringResource(R.string.settings_auto_39),
@@ -698,6 +667,7 @@ fun SettingsScreen(
                 ) {
                     Text(
                         stringResource(R.string.settings_auto_36),
+                        modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium,
                         color = FgoUiColors.text(darkAlpha = 0.82f)
                     )
@@ -710,10 +680,10 @@ fun SettingsScreen(
                         }
                     )
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (cacheClearMessage.isNotBlank()) {
                         Text(
@@ -721,7 +691,6 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = FgoUiColors.text(darkAlpha = 0.6f, secondary = true)
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
                     }
                     OutlinedButton(
                         colors = FgoUiColors.outlinedButtonColors(),
@@ -740,24 +709,16 @@ fun SettingsScreen(
                     }
                 }
                 HorizontalDivider()
-                Text(
-                    text = stringResource(R.string.settings_auto_38),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = stringResource(R.string.settings_auto_9),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FgoUiColors.text(darkAlpha = 0.65f, secondary = true)
-                )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(role = Role.Button, onClick = onDiagnosticLog),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(shape = FgoUiStyle.buttonShape, onClick = onDiagnosticLog) {
-                        Text(stringResource(R.string.settings_auto_22))
-                    }
+                    Text(
+                        stringResource(R.string.settings_auto_38),
+                        style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f)
+                    )
+                    SettingsChevron()
                 }
             }
         }
@@ -839,10 +800,44 @@ private fun floatingButtonSizeLabel(sizeDp: Int): String {
 }
 
 @Composable
+private fun SettingsDestination(
+    @DrawableRes iconRes: Int,
+    title: String,
+    onClick: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SettingsIconBadge(iconRes)
+            Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            SettingsChevron()
+        }
+        content()
+    }
+}
+
+@Composable
+private fun SettingsChevron() {
+    Icon(
+        painter = painterResource(R.drawable.ic_settings_chevron_right),
+        contentDescription = null,
+        modifier = Modifier.size(20.dp),
+        tint = FgoUiColors.blueText
+    )
+}
+
+@Composable
 private fun SettingsCard(
     @DrawableRes iconRes: Int,
     title: String,
-    body: String,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
@@ -852,7 +847,7 @@ private fun SettingsCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -860,13 +855,6 @@ private fun SettingsCard(
             ) {
                 SettingsIconBadge(iconRes)
                 Text(title, style = MaterialTheme.typography.titleMedium)
-            }
-            if (body.isNotBlank()) {
-                Text(
-                    body,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FgoUiColors.text(darkAlpha = 0.65f, secondary = true)
-                )
             }
             content()
         }
@@ -922,7 +910,7 @@ private fun SettingsInfoRow(
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             label,

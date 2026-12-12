@@ -6,6 +6,8 @@ import com.fgogotran.R
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import androidx.core.view.doOnNextLayout
 import android.os.Build
 import android.text.SpannableString
 import android.text.Spanned
@@ -139,16 +141,48 @@ private fun HistoryScrollView(
                     }
                 }
                 addView(list, FrameLayout.LayoutParams(-1, -1))
-                addView(historyTextView(context, context.getString(R.string.history_empty), historyTypeface(context), contentSizing).apply {
+                addView(historyTextView(context, context.getString(R.string.history_empty) + "\n" +
+                    context.getString(R.string.history_retention), historyTypeface(context), contentSizing).apply {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, HISTORY_EMPTY_TEXT_SIZE_SP)
                     gravity = Gravity.CENTER
                     setOnClickListener { onTap() }
                 }, FrameLayout.LayoutParams(-1, -1))
                 val state = HistoryListState()
                 tag = state
+                val latest = TextView(context).apply {
+                    text = "↓ " + context.getString(R.string.history_latest)
+                    setTextColor(AndroidColor.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    gravity = Gravity.CENTER
+                    minHeight = dp(context, 48)
+                    setPadding(dp(context, 16), 0, dp(context, 16), 0)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(context, 24).toFloat()
+                        setColor(AndroidColor.rgb(72, 51, 108))
+                    }
+                    visibility = View.GONE
+                    setOnClickListener {
+                        list.stopScroll()
+                        state.userScrollVersion++
+                        state.jumpRequested = true
+                        list.jumpToLatest(state)
+                    }
+                }
+                addView(latest, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+                    marginEnd = dp(context, HISTORY_SCROLLBAR_TOUCH_SLOP_DP)
+                    bottomMargin = dp(context, 8)
+                })
+                fun updateJumpButton() {
+                    latest.visibility = if (list.canScrollVertically(1)) View.VISIBLE else View.GONE
+                }
+                list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateJumpButton() }
                 list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                    override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) = updateJumpButton()
                     override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
-                        if (newState == RecyclerView.SCROLL_STATE_DRAGGING) state.userScrollVersion++
+                        if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                            state.userScrollVersion++
+                            state.jumpRequested = false
+                        }
                     }
                 })
             }
@@ -181,7 +215,10 @@ private fun HistoryScrollView(
                 adapter.submitList(entries.map { HistoryRow(it, configuration, contentSizing) }) {
                     if (updateVersion == state.updateVersion) {
                         state.initialized = true
-                        if (followTail && scrollVersion == state.userScrollVersion && entries.isNotEmpty()) {
+                        state.committedVersion = updateVersion
+                        if (state.jumpRequested) {
+                            list.jumpToLatest(state)
+                        } else if (followTail && scrollVersion == state.userScrollVersion && entries.isNotEmpty()) {
                             list.post {
                                 if (updateVersion == state.updateVersion && scrollVersion == state.userScrollVersion &&
                                     list.scrollState == RecyclerView.SCROLL_STATE_IDLE) list.scrollToPosition(entries.lastIndex)
@@ -200,13 +237,35 @@ private fun HistoryScrollView(
     )
 }
 
+// A late insertion may still be diffing when the user taps. Follow the committed list,
+// but let a new drag cancel the jump. A single long entry can exceed the viewport.
+private fun RecyclerView.jumpToLatest(state: HistoryListState) {
+    val rows = adapter as HistoryRowsAdapter
+    if (state.committedVersion != state.updateVersion) return
+    state.jumpRequested = false
+    val last = rows.itemCount - 1
+    if (last < 0) return
+    val version = state.userScrollVersion
+    val manager = layoutManager as LinearLayoutManager
+    manager.scrollToPositionWithOffset(last, 0)
+    doOnNextLayout {
+        if (version == state.userScrollVersion) {
+            val bottom = manager.findViewByPosition(last)?.bottom ?: return@doOnNextLayout
+            val overflow = bottom - (height - paddingBottom)
+            if (overflow > 0) scrollBy(0, overflow)
+        }
+    }
+}
+
 private class HistoryListState {
+    var jumpRequested = false
     var entries: List<SessionTranslationEntry>? = null
     var configuration: HistoryUiConfiguration? = null
     var contentSizing: HistoryContentSizing? = null
     var initialized = false
     var userScrollVersion = 0L
     var updateVersion = 0L
+    var committedVersion = 0L
 }
 
 private data class HistoryUiConfiguration(val densityDpi: Int, val fontScale: Float, val locales: String)

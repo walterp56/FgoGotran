@@ -3,6 +3,8 @@ package com.fgogotran.ui.screen
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -28,6 +30,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,12 +71,23 @@ fun GuideScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            GuideWebsiteCard(onOpenWebsite = { openFgoGotranWebsite(context) })
-
-            GuideScopeCard()
-
             GuideSectionCard(
                 number = "1",
+                title = stringResource(R.string.guide_quick_start),
+                body = stringResource(R.string.guide_start_server)
+            ) {
+                Text(stringResource(R.string.guide_start_source), style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.guide_start_service), style = MaterialTheme.typography.bodyMedium)
+                HorizontalDivider()
+                Text(
+                    stringResource(R.string.guide_auto_7),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FgoUiColors.text(darkAlpha = 0.65f, secondary = true)
+                )
+            }
+
+            GuideSectionCard(
+                number = "2",
                 title = stringResource(R.string.guide_auto_24),
                 body = stringResource(R.string.guide_auto_12)
             ) {
@@ -87,7 +105,7 @@ fun GuideScreen(
             }
 
             GuideSectionCard(
-                number = "2",
+                number = "3",
                 title = stringResource(R.string.guide_auto_27),
                 body = stringResource(R.string.guide_auto_15)
             ) {
@@ -122,7 +140,7 @@ fun GuideScreen(
             }
 
             GuideSectionCard(
-                number = "3",
+                number = "4",
                 title = stringResource(R.string.guide_auto_28),
                 body = stringResource(R.string.guide_auto_14)
             ) {
@@ -136,7 +154,7 @@ fun GuideScreen(
             }
 
             GuideSectionCard(
-                number = "4",
+                number = "5",
                 title = stringResource(R.string.home_story_library_title),
                 body = stringResource(R.string.guide_story_library_usage)
             ) {
@@ -147,8 +165,11 @@ fun GuideScreen(
                 )
             }
 
+            GuideTroubleshootingCard()
+            GuideWebsiteCard(onOpenWebsite = { openFgoGotranWebsite(context) })
+
             GuideSectionCard(
-                number = "5",
+                number = null,
                 title = stringResource(R.string.guide_auto_29),
                 body = stringResource(R.string.guide_auto_2)
             ) {
@@ -162,7 +183,8 @@ fun GuideScreen(
 }
 
 @Composable
-private fun GuideScopeCard() {
+private fun GuideTroubleshootingCard() {
+    var expanded by rememberSaveable { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         border = FgoUiStyle.cardBorder,
@@ -172,19 +194,25 @@ private fun GuideScopeCard() {
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(stringResource(R.string.guide_auto_34), style = MaterialTheme.typography.titleMedium)
-            Text(
-                stringResource(R.string.guide_auto_7),
-                style = MaterialTheme.typography.bodySmall,
-                color = FgoUiColors.text(darkAlpha = 0.65f, secondary = true)
-            )
-            GuideInfoRow(label = stringResource(R.string.guide_auto_41), text = stringResource(R.string.guide_auto_5))
-            GuideInfoRow(label = stringResource(R.string.guide_auto_37), text = stringResource(R.string.guide_auto_8))
-            Text(
-                stringResource(R.string.guide_capture_recovery),
-                style = MaterialTheme.typography.bodySmall,
-                color = FgoUiColors.text(darkAlpha = 0.65f, secondary = true)
-            )
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clickable(role = Role.Button) { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(stringResource(R.string.guide_faq), modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium)
+                Text(if (expanded) "▴" else "▾")
+            }
+            if (expanded) {
+                Text(stringResource(R.string.guide_auto_34), style = MaterialTheme.typography.titleMedium)
+                GuideInfoRow(label = stringResource(R.string.guide_auto_41), text = stringResource(R.string.guide_auto_5))
+                GuideInfoRow(label = stringResource(R.string.guide_auto_37), text = stringResource(R.string.guide_auto_8))
+                Text(
+                    stringResource(R.string.guide_capture_recovery),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FgoUiColors.text(darkAlpha = 0.65f, secondary = true)
+                )
+            }
         }
     }
 }
@@ -223,7 +251,7 @@ private fun GuideWebsiteCard(onOpenWebsite: () -> Unit) {
 
 @Composable
 private fun GuideSectionCard(
-    number: String,
+    number: String?,
     title: String,
     body: String,
     content: @Composable ColumnScope.() -> Unit
@@ -241,12 +269,12 @@ private fun GuideSectionCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                StepBadge(number)
+                if (number != null) StepBadge(number)
                 Text(title, style = MaterialTheme.typography.titleMedium)
             }
             Text(
                 body,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = FgoUiColors.text(darkAlpha = 0.65f, secondary = true)
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -273,15 +301,13 @@ private fun StepBadge(number: String) {
 
 @Composable
 private fun GuideModeRow(mode: String, text: String) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.Top
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         ModeChip(mode)
         Text(
             text,
-            modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
             color = FgoUiColors.text(darkAlpha = 0.82f)
         )
@@ -339,6 +365,7 @@ private fun GuideSettingRow(label: String, value: String) {
     ) {
         Text(
             text = label,
+            modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
             color = FgoUiColors.text(darkAlpha = 0.75f, secondary = true)
         )
@@ -353,19 +380,17 @@ private fun GuideSettingRow(label: String, value: String) {
 
 @Composable
 private fun GuideInfoRow(label: String, text: String) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.Top
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
-            "$label：",
-            style = MaterialTheme.typography.bodyMedium,
+            label,
+            style = MaterialTheme.typography.labelMedium,
             color = FgoUiColors.text(darkAlpha = 0.75f, secondary = true)
         )
         Text(
             text,
-            modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
             color = FgoUiColors.blueText
         )

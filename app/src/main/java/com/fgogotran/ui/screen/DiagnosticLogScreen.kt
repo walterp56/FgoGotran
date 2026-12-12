@@ -4,17 +4,18 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import com.fgogotran.localization.LocalizedText as Text
@@ -89,54 +90,36 @@ fun DiagnosticLogScreen(
                 color = FgoUiColors.text(darkAlpha = 0.66f, secondary = true)
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    colors = FgoUiColors.outlinedButtonColors(),
-                    shape = FgoUiStyle.buttonShape,
-                    onClick = {
-                        scope.launch {
-                            runCatching {
-                                val file = diagnosticEventStore.exportTextReport(visibleEvents)
-                                val uri = FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    file
-                                )
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.diagnostic_subject))
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, context.getString(R.string.diagnostic_share_title)))
-                            }.onSuccess {
-                                exportMessage = context.getString(R.string.diagnostic_txt_generated)
-                            }.onFailure {
-                                exportMessage = context.getString(R.string.diagnostic_export_failed)
+            DiagnosticActions(
+                count = visibleEvents.size,
+                onExport = {
+                    scope.launch {
+                        runCatching {
+                            val file = diagnosticEventStore.exportTextReport(visibleEvents)
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                file
+                            )
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.diagnostic_subject))
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
+                            context.startActivity(Intent.createChooser(shareIntent, context.getString(R.string.diagnostic_share_title)))
+                        }.onSuccess {
+                            exportMessage = context.getString(R.string.diagnostic_txt_generated)
+                        }.onFailure {
+                            exportMessage = context.getString(R.string.diagnostic_export_failed)
                         }
-                    },
-                    enabled = visibleEvents.isNotEmpty()
-                ) {
-                    Text(stringResource(R.string.diagnostic_export_txt))
+                    }
+                },
+                onClear = {
+                    diagnosticEventStore.clear()
+                    exportMessage = context.getString(R.string.diagnostic_cleared)
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                OutlinedButton(
-                    colors = FgoUiColors.outlinedButtonColors(),
-                    shape = FgoUiStyle.buttonShape,
-                    onClick = {
-                        diagnosticEventStore.clear()
-                        exportMessage = context.getString(R.string.diagnostic_cleared)
-                    },
-                    enabled = events.isNotEmpty()
-                ) {
-                    Text(stringResource(R.string.diagnostic_clear))
-                }
-            }
+            )
 
             if (exportMessage.isNotBlank()) {
                 Text(
@@ -154,6 +137,47 @@ fun DiagnosticLogScreen(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DiagnosticActions(count: Int, onExport: () -> Unit, onClear: () -> Unit) {
+    var confirmClear by remember { mutableStateOf(false) }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        TextButton(onClick = { confirmClear = true }, enabled = count > 0) {
+            Text(
+                stringResource(R.string.diagnostic_clear),
+                color = if (count > 0) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified
+            )
+        }
+        Button(onClick = onExport, enabled = count > 0, shape = FgoUiStyle.buttonShape) {
+            Text(stringResource(R.string.diagnostic_export_txt))
+        }
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text(stringResource(R.string.diagnostic_clear_confirm, count)) },
+            text = { Text(stringResource(R.string.diagnostic_clear_warning)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    onClear()
+                }, enabled = count > 0) {
+                    Text(stringResource(R.string.diagnostic_clear), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
+        )
     }
 }
 

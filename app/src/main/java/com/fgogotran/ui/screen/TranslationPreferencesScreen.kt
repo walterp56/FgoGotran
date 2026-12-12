@@ -73,6 +73,8 @@ private enum class MasterProfileSaveState { IDLE, SAVING, SAVED, FAILED }
 @Composable
 fun TranslationPreferencesScreen(
     settingsRepository: SettingsRepository,
+    masterOnly: Boolean = false,
+    saveProfile: suspend (String, String) -> Unit = settingsRepository::setPlayerProfile,
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -114,18 +116,19 @@ fun TranslationPreferencesScreen(
         }
     }
 
-    fun savePlayerProfile() {
+    fun savePlayerProfile(returnAfterSave: Boolean = false) {
         if (!playerProfileLoaded || profileSaveState == MasterProfileSaveState.SAVING) return
         val nameToSave = playerName.trim()
         val genderToSave = playerGender
         profileSaveState = MasterProfileSaveState.SAVING
         scope.launch {
             try {
-                settingsRepository.setPlayerProfile(nameToSave, genderToSave)
+                saveProfile(nameToSave, genderToSave)
                 savedPlayerName = nameToSave
                 savedPlayerGender = genderToSave
                 playerName = nameToSave
                 profileSaveState = MasterProfileSaveState.SAVED
+                if (returnAfterSave) onBack()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -147,13 +150,19 @@ fun TranslationPreferencesScreen(
             title = { Text(stringResource(R.string.settings_master_profile_unsaved_title)) },
             text = { Text(stringResource(R.string.settings_master_profile_unsaved_message)) },
             confirmButton = {
-                TextButton(onClick = { showDiscardConfirmation = false; onBack() }) {
-                    Text(stringResource(R.string.settings_master_profile_discard))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDiscardConfirmation = false }) {
-                    Text(stringResource(R.string.settings_master_profile_keep_editing))
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = { showDiscardConfirmation = false }) {
+                        Text(stringResource(R.string.settings_master_profile_keep_editing))
+                    }
+                    TextButton(onClick = { showDiscardConfirmation = false; onBack() }) {
+                        Text(stringResource(R.string.settings_master_profile_discard), color = MaterialTheme.colorScheme.error)
+                    }
+                    Button(onClick = {
+                        showDiscardConfirmation = false
+                        savePlayerProfile(returnAfterSave = true)
+                    }) {
+                        Text(stringResource(R.string.settings_master_save_return))
+                    }
                 }
             }
         )
@@ -163,7 +172,9 @@ fun TranslationPreferencesScreen(
         topBar = {
             TopAppBar(
                 colors = FgoUiColors.topAppBarColors(),
-                title = { Text(stringResource(R.string.settings_auto_27)) },
+                title = {
+                    Text(stringResource(if (masterOnly) R.string.settings_master_profile_title else R.string.settings_auto_27))
+                },
                 navigationIcon = {
                     TextButton(colors = FgoUiColors.textButtonColors(), enabled = !profileSaving, onClick = ::requestBack) {
                         Text(stringResource(R.string.settings_auto_49), color = FgoUiColors.blueText)
@@ -180,57 +191,61 @@ fun TranslationPreferencesScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            TranslationPreferenceCard(title = stringResource(R.string.settings_translation_language_display)) {
-                PreferenceSwitchRow(
-                    title = stringResource(R.string.settings_auto_29),
-                    subtitle = stringResource(R.string.settings_auto_12),
-                    checked = showOriginalGameText,
-                    onCheckedChange = { enabled ->
-                        scope.launch { settingsRepository.setShowOriginalGameText(enabled) }
-                    }
-                )
-            }
-
-            TranslationPreferenceCard(title = stringResource(R.string.dialogue_playback_title), headerAction = {
-                TextButton(onClick = { scope.launch { settingsRepository.resetDialoguePlayback() } }) {
-                    Text(stringResource(R.string.dialogue_playback_reset))
-                }
-            }) {
-                DialoguePlaybackPreferences(dialoguePlayback, targetLanguage, showOriginalGameText,
-                    onSpeed = { scope.launch { settingsRepository.setDialogueTextSpeed(it) } },
-                    onPause = { scope.launch { settingsRepository.setDialoguePunctuationPause(it) } })
-            }
-
-            TranslationPreferenceCard(title = contextTitle, headerAction = {
-                Switch(
-                    modifier = Modifier.semantics { contentDescription = contextTitle },
-                    checked = translationContextEnabled,
-                    onCheckedChange = { enabled ->
-                        scope.launch { settingsRepository.setTranslationContextEnabled(enabled) }
-                    }
-                )
-            }) {
-                Text(stringResource(R.string.settings_auto_1), style = MaterialTheme.typography.bodySmall,
-                    color = FgoSettingsColors.supporting)
-                TranslationContextSceneCountSelector(
-                    sceneCount = translationContextSceneCount,
-                    enabled = translationContextEnabled,
-                    onSceneCountChange = { count ->
-                        scope.launch { settingsRepository.setTranslationContextSceneCount(count) }
-                    }
-                )
-                if (!translationContextEnabled) {
-                    Text(
-                        stringResource(R.string.settings_translation_context_disabled_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FgoUiColors.text(darkAlpha = 0.6f, secondary = true)
+            if (!masterOnly) {
+                TranslationPreferenceCard(title = stringResource(R.string.settings_translation_language_display)) {
+                    PreferenceSwitchRow(
+                        title = stringResource(R.string.settings_auto_29),
+                        subtitle = stringResource(R.string.settings_auto_12),
+                        checked = showOriginalGameText,
+                        onCheckedChange = { enabled ->
+                            scope.launch { settingsRepository.setShowOriginalGameText(enabled) }
+                        }
                     )
                 }
+
+                TranslationPreferenceCard(title = stringResource(R.string.dialogue_playback_title), headerAction = {
+                    TextButton(onClick = { scope.launch { settingsRepository.resetDialoguePlayback() } }) {
+                        Text(stringResource(R.string.dialogue_playback_reset))
+                    }
+                }) {
+                    DialoguePlaybackPreferences(dialoguePlayback, targetLanguage, showOriginalGameText,
+                        onSpeed = { scope.launch { settingsRepository.setDialogueTextSpeed(it) } },
+                        onPause = { scope.launch { settingsRepository.setDialoguePunctuationPause(it) } })
+                }
+
+                TranslationPreferenceCard(title = contextTitle, headerAction = {
+                    Switch(
+                        modifier = Modifier.semantics { contentDescription = contextTitle },
+                        checked = translationContextEnabled,
+                        onCheckedChange = { enabled ->
+                            scope.launch { settingsRepository.setTranslationContextEnabled(enabled) }
+                        }
+                    )
+                }) {
+                    Text(stringResource(R.string.settings_auto_1), style = MaterialTheme.typography.bodySmall,
+                        color = FgoSettingsColors.supporting)
+                    TranslationContextSceneCountSelector(
+                        sceneCount = translationContextSceneCount,
+                        enabled = translationContextEnabled,
+                        onSceneCountChange = { count ->
+                            scope.launch { settingsRepository.setTranslationContextSceneCount(count) }
+                        }
+                    )
+                    if (!translationContextEnabled) {
+                        Text(
+                            stringResource(R.string.settings_translation_context_disabled_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FgoUiColors.text(darkAlpha = 0.6f, secondary = true)
+                        )
+                    }
+                }
             }
 
-            TranslationPreferenceCard(title = stringResource(R.string.settings_master_profile_title)) {
-                Text(stringResource(R.string.settings_master_profile_save_hint),
-                    style = MaterialTheme.typography.bodySmall, color = FgoSettingsColors.supporting)
+            TranslationPreferenceCard(title = if (masterOnly) null else stringResource(R.string.settings_master_profile_title)) {
+                if (!masterOnly) {
+                    Text(stringResource(R.string.settings_master_profile_save_hint),
+                        style = MaterialTheme.typography.bodySmall, color = FgoSettingsColors.supporting)
+                }
                 OutlinedTextField(
                     colors = FgoUiColors.outlinedTextFieldColors(),
                     value = playerName,
@@ -288,7 +303,7 @@ fun TranslationPreferencesScreen(
 
 @Composable
 private fun TranslationPreferenceCard(
-    title: String, headerAction: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit
+    title: String?, headerAction: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -299,11 +314,13 @@ private fun TranslationPreferenceCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (headerAction == null) Text(title, style = MaterialTheme.typography.titleMedium)
-            else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                headerAction()
+            if (title != null) {
+                if (headerAction == null) Text(title, style = MaterialTheme.typography.titleMedium)
+                else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    headerAction()
+                }
             }
             content()
         }

@@ -259,13 +259,13 @@ class AiVoiceService @Inject constructor(
     }
 
     suspend fun playAzureVoiceTest(
+        config: AzureSpeechConfig,
         speakerName: String,
         dialogue: String,
         voiceHint: VoiceLineHint? = null,
         preparedTarget: PreparedVoiceTarget? = null
     ): AzureVoiceTestResult {
-        val speechKey = settingsRepository.azureSpeechKey.first().trim()
-        if (speechKey.isBlank()) {
+        if (config.key.isBlank()) {
             throw IllegalArgumentException("Azure Speech key is blank")
         }
 
@@ -295,28 +295,13 @@ class AiVoiceService @Inject constructor(
             expression = expression,
             emotionEnhancementEnabled = emotionEnhancementEnabled
         )
-        val speechRegion = SettingsRepository.normalizeAzureSpeechRegion(
-            settingsRepository.azureSpeechRegion.first()
-        )
-        val request = VoiceSynthesisRequest(
-            speakerName = cleanSpeaker,
-            spokenText = cleanDialogue,
-            profile = profile,
-            styleOverride = expression?.styleOverride,
-            rateOverride = expression?.rateOverride,
-            pitchOverride = expression?.pitchOverride,
-            styleDegree = expression?.styleDegree,
-            pauseScale = expression?.pauseScale,
-            ssmlModeVersion = expression?.ssmlModeVersion,
-            azureSpeechRegion = speechRegion,
-            aiVoiceSpeedPercent = voiceSpeedPercent
-        )
         val voiceVolumePercent = settingsRepository.aiVoiceVolumePercent.first()
         val audioFile = withContext(Dispatchers.IO) {
-            audioCache.cachedFile(request.cacheMaterial()) ?: audioCache.write(
-                cacheMaterial = request.cacheMaterial(),
+            // A cache hit would let an invalid draft pass the explicit credential test.
+            audioCache.write(
+                cacheMaterial = "settings-voice-test",
                 audio = azureTtsClient.synthesize(
-                    config = AzureSpeechConfig(key = speechKey, region = speechRegion),
+                    config = config,
                     profile = profile,
                     text = cleanDialogue,
                     styleOverride = expression?.styleOverride,

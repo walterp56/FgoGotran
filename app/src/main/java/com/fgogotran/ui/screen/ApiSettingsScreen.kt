@@ -2,6 +2,12 @@ package com.fgogotran.ui.screen
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -19,6 +25,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.fgogotran.R
 import com.fgogotran.ui.theme.FgoUiColors
@@ -37,6 +44,7 @@ import com.fgogotran.translation.ApiOutputLimitException
 import com.fgogotran.network.ApiEndpointPolicy
 import com.fgogotran.translation.Translator
 import com.fgogotran.ui.component.BackendProviderLabel
+import com.fgogotran.ui.component.DiscardChangesDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -180,6 +188,9 @@ fun ApiSettingsScreen(
     var apiBaseUrl by remember { mutableStateOf("") }
     var apiModel by remember { mutableStateOf(SettingsRepository.DEFAULT_DEEPSEEK_MODEL) }
     var apiKey by remember { mutableStateOf("") }
+    var choosingProvider by remember { mutableStateOf(false) }
+    var revealKey by remember(selectedBackend) { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { revealKey = false }
     var advancedSamplingExpanded by remember { mutableStateOf(false) }
     var requestMode by remember { mutableStateOf(TranslationRequestMode.AUTO) }
     var samplingMode by remember { mutableStateOf(SettingsRepository.API_SAMPLING_MODE_AUTO) }
@@ -290,6 +301,16 @@ fun ApiSettingsScreen(
         )
     }
 
+    fun draftSignature() = listOf(
+        selectedBackend, qwenSite, apiBaseUrl, apiModel, apiKey, requestOptions, outputBudgetText,
+        samplingMode, temperatureEnabled, temperatureText, topPEnabled, topPText, requestMode
+    )
+
+    // The raw fields include the key. Keep the comparison in memory, never in saved state.
+    var cleanSignature by remember { mutableStateOf<List<Any>?>(null) }
+    var activeBackend by remember { mutableStateOf("") }
+    var pendingExit by remember { mutableStateOf<(() -> Unit)?>(null) }
+
     fun loadDraft(profile: TranslationApiProfile) {
         selectedBackend = profile.backend
         qwenSite = profile.qwenSite
@@ -301,16 +322,18 @@ fun ApiSettingsScreen(
         advancedSamplingExpanded = false
         outputBudgetText = profile.requestOptions.outputBudget?.toString().orEmpty()
         applySamplingSettings(profile.sampling)
+        cleanSignature = draftSignature()
     }
 
     LaunchedEffect(Unit) {
         val profile = settingsRepository.apiProfile.first()
         loadDraft(profile)
+        activeBackend = profile.backend
         savedProfile = profile
         initialized = true
     }
 
-    fun selectBackend(backend: String) {
+    fun loadBackend(backend: String) {
         if (savingApi || selectedBackend == backend) return
         savedProfile = null
         selectedBackend = backend
@@ -353,12 +376,33 @@ fun ApiSettingsScreen(
     val canUseAuto = isCustomBackend ||
         profileDraft(SettingsRepository.defaultApiSamplingSettings(selectedBackend), requestOptions).usesProviderEndpoint()
 
-    fun draftSignature() = listOf(
-        selectedBackend, qwenSite, apiBaseUrl, apiModel, apiKey, requestOptions, outputBudgetText,
-        samplingMode, temperatureEnabled, temperatureText, topPEnabled, topPText, requestMode
-    )
-
     val signature = draftSignature()
+    val edited = savedProfile != null && signature != cleanSignature
+    val unapplied = savedProfile != null && (edited || selectedBackend != activeBackend)
+
+    fun requestBack() {
+        if (savingApi) return
+        if (unapplied) pendingExit = onBack else onBack()
+    }
+
+    fun selectBackend(backend: String) {
+        if (savingApi || backend == selectedBackend) return
+        // Browsing other saved providers is safe until a field is edited.
+        if (edited) pendingExit = { loadBackend(backend) } else loadBackend(backend)
+    }
+
+    BackHandler { requestBack() }
+    pendingExit?.let { leave ->
+        DiscardChangesDialog(
+            message = R.string.api_draft_leave,
+            onKeepEditing = { pendingExit = null },
+            onDiscard = {
+                pendingExit = null
+                leave()
+            }
+        )
+    }
+
     LaunchedEffect(signature) {
         saveMessage = ""
         saveMessageIsError = false
@@ -401,6 +445,8 @@ fun ApiSettingsScreen(
         scope.launch {
             try {
                 settingsRepository.saveApiSettings(profile, confirmedOrigin)
+                activeBackend = profile.backend
+                cleanSignature = submitted
                 savedProfile = profile
                 if (draftSignature() == submitted) {
                     saveMessage = context.getString(R.string.api_saved)
@@ -477,45 +523,29 @@ fun ApiSettingsScreen(
         )
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                colors = FgoUiColors.topAppBarColors(),
-                title = { Text(stringResource(R.string.api_title)) },
-                navigationIcon = {
-                    TextButton(colors = FgoUiColors.textButtonColors(), onClick = onBack) {
-                        Text(stringResource(R.string.api_back), color = FgoUiColors.blueText)
-                    }
-                }
-            )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(scrollState)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                border = FgoUiStyle.cardBorder,
-                colors = FgoUiColors.cardColors()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(stringResource(R.string.api_provider), style = MaterialTheme.typography.titleMedium)
+    if (choosingProvider) {
+        AlertDialog(
+            onDismissRequest = { choosingProvider = false },
+            title = { Text(stringResource(R.string.api_provider)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
                     backendOptions.forEach { option ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .selectable(
+                                    selected = selectedBackend == option.value,
+                                    enabled = initialized && !savingApi,
+                                    role = Role.RadioButton,
+                                    onClick = { choosingProvider = false; selectBackend(option.value) }
+                                )
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
                                 selected = selectedBackend == option.value,
-                                onClick = { selectBackend(option.value) },
+                                onClick = null,
                                 enabled = initialized && !savingApi
                             )
                             Column(modifier = Modifier.weight(1f)) {
@@ -535,7 +565,34 @@ fun ApiSettingsScreen(
                         }
                     }
                 }
+            },
+            confirmButton = {
+                TextButton(onClick = { choosingProvider = false }) { Text(stringResource(android.R.string.cancel)) }
             }
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                colors = FgoUiColors.topAppBarColors(),
+                title = { Text(stringResource(R.string.api_title)) },
+                navigationIcon = {
+                    TextButton(colors = FgoUiColors.textButtonColors(), enabled = !savingApi, onClick = ::requestBack) {
+                        Text(stringResource(R.string.api_back), color = FgoUiColors.blueText)
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(scrollState)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
 
             if (savedProfile == null) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
@@ -551,7 +608,29 @@ fun ApiSettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(stringResource(R.string.api_request_settings), style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton(
+                        onClick = { revealKey = false; choosingProvider = true },
+                        enabled = initialized && !savingApi,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = FgoUiStyle.buttonShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(stringResource(R.string.api_provider), style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.width(12.dp))
+                        BackendProviderLabel(
+                            backend = selectedBackend,
+                            label = apiBackendDisplayName(context, selectedBackend),
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.End
+                        )
+                        Text("  ▾")
+                    }
+                    if (unapplied) {
+                        Text(
+                            stringResource(R.string.api_draft_notice, apiBackendDisplayName(context, activeBackend)),
+                            style = MaterialTheme.typography.bodySmall, color = FgoUiColors.warning
+                        )
+                    }
                     if (isQwenBackend) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(stringResource(R.string.api_site), style = MaterialTheme.typography.bodyMedium)
@@ -581,23 +660,24 @@ fun ApiSettingsScreen(
                             )
                         }
                     }
-                    OutlinedTextField(
-                        colors = FgoUiColors.outlinedTextFieldColors(),
-                        value = apiBaseUrl,
-                        onValueChange = {
-                            apiBaseUrl = it
-                            saveMessage = ""
-                            saveMessageIsError = false
-                        },
-                        label = { Text(stringResource(R.string.api_address)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        readOnly = !isCustomBackend && !isManual,
-                        supportingText = {
-                            if (isCustomBackend || isManual) Text(stringResource(R.string.api_address_profile_help))
-                        },
-                        singleLine = isCustomBackend || isManual
-                    )
+                    if (isCustomBackend || isManual || !canUseAuto) {
+                        OutlinedTextField(
+                            colors = FgoUiColors.outlinedTextFieldColors(),
+                            value = apiBaseUrl,
+                            onValueChange = {
+                                apiBaseUrl = it
+                                saveMessage = ""
+                                saveMessageIsError = false
+                            },
+                            label = { Text(stringResource(R.string.api_address)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            supportingText = {
+                                Text(stringResource(R.string.api_address_profile_help))
+                            },
+                            singleLine = true
+                        )
+                    }
                     if (apiBaseUrl.trim().startsWith("http://", ignoreCase = true)) {
                         val format = if (isManual) requestOptions.format else TranslationApiFormat.CHAT_COMPLETIONS
                         val localEndpointValid = remember(apiBaseUrl, selectedBackend, format) {
@@ -644,14 +724,27 @@ fun ApiSettingsScreen(
                         },
                         label = { Text("API Key") },
                         modifier = Modifier.fillMaxWidth(),
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            TextButton(onClick = { revealKey = !revealKey }) {
+                                Text(stringResource(if (revealKey) R.string.api_key_hide else R.string.api_key_show))
+                            }
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         supportingText = {
                             Text(stringResource(R.string.api_api_key_required))
                         },
                         singleLine = true
                     )
-                    HorizontalDivider()
+                }
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                border = FgoUiStyle.cardBorder,
+                colors = FgoUiColors.cardColors()
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.api_request_settings), style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = !isManual,
@@ -678,7 +771,8 @@ fun ApiSettingsScreen(
                         modifier = Modifier.align(Alignment.Start)
                     ) {
                         Text(stringResource(
-                            if (advancedSamplingExpanded) R.string.api_advanced_hide
+                            if (advancedSamplingExpanded && !isManual) R.string.api_request_collapse
+                            else if (advancedSamplingExpanded) R.string.api_advanced_hide
                             else if (isManual) R.string.api_advanced_custom
                             else R.string.api_view_request
                         ))
@@ -689,6 +783,7 @@ fun ApiSettingsScreen(
                                 .resolved()
                         }.getOrNull()
                         preview?.let { profile ->
+                            if (!isCustomBackend) ApiFieldHelp(profile.endpoint)
                             val options = profile.requestOptions
                             val format = if (options.format == TranslationApiFormat.CHAT_COMPLETIONS) {
                                 "Chat Completions"
@@ -927,10 +1022,17 @@ fun ApiSettingsScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    Row(
+                    TextButton(
+                        colors = FgoUiColors.textButtonColors(),
+                        onClick = { restoreBackendDefaults() },
+                        enabled = !savingApi && savedProfile != null
+                    ) {
+                        Text(stringResource(R.string.api_restore_defaults))
+                    }
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         OutlinedButton(
                             colors = FgoUiColors.outlinedButtonColors(),
@@ -947,21 +1049,6 @@ fun ApiSettingsScreen(
                             }
                             Text(if (testingApi) stringResource(R.string.api_testing) else stringResource(R.string.api_test))
                         }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            colors = FgoUiColors.outlinedButtonColors(),
-                            shape = FgoUiStyle.buttonShape,
-                            onClick = { restoreBackendDefaults() },
-                            enabled = !savingApi && savedProfile != null
-                        ) {
-                            Text(stringResource(R.string.api_restore_defaults))
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
                         Button(
                             shape = FgoUiStyle.buttonShape,
                             onClick = { saveSettings() },

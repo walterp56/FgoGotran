@@ -1,6 +1,11 @@
 ﻿package com.fgogotran.ui.overlay
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -82,7 +87,7 @@ fun FloatingArcMenu(
         fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center
     )
-    val navigationStyle = TextStyle(fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold)
+    val navigationStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)
     val features = featureSlots(
         logLabel, areaLabel, battleLabel, liveLabel, battleModeActive, isJapaneseServer,
         liveVoiceTranslationEnabled, onHistoryClick, onCropTranslateClick, onBattleModeSelect,
@@ -138,7 +143,8 @@ fun FloatingArcMenu(
             val labelHeight = with(density) { measured.maxOf { it.size.height }.toDp().value }
             width to labelHeight
         }
-        val navMeasurement = textMeasurer.measure("›", navigationStyle)
+        // At most nine action pages. Keep the arrow hit target stable as the page changes.
+        val navMeasurement = textMeasurer.measure("8/8 ›", navigationStyle)
         val navSize = maxOf(48f, with(density) { maxOf(navMeasurement.size.width, navMeasurement.size.height).toDp().value } + 12f)
         val anchorX = with(density) { buttonCenterX.toDp().value }
         val anchorY = with(density) { buttonCenterY.toDp().value }
@@ -153,8 +159,8 @@ fun FloatingArcMenu(
         )
         if (layout == null) return@BoxWithConstraints // Even one action plus navigation cannot fit.
         val groupSizes = listOf(features.size, modes.size)
-        val pages = ArcMenuGeometry.pageIndices(layout.capacity, groupSizes)
-        var page by remember(layout.capacity, groupSizes) { mutableStateOf(0) }
+        val pages = ArcMenuGeometry.pageIndices(layout.capacity, groupSizes) { allSlots[it].enabled }
+        var page by remember(pages) { mutableStateOf(0) }
         val contentSlots = pages[page].map { allSlots[it] }
 
         contentSlots.forEachIndexed { index, slot ->
@@ -171,7 +177,8 @@ fun FloatingArcMenu(
 
         val nav = layout.navigation
         NavButton(
-            label = if (page == pages.lastIndex) "‹" else "›",
+            label = "${page + 1}/${pages.size} ›",
+            description = stringResource(R.string.menu_page, page + 1, pages.size),
             textStyle = navigationStyle,
             onClick = { page = (page + 1) % pages.size },
             modifier = Modifier
@@ -292,7 +299,10 @@ private fun ArcSector(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .background(background)
-            .clickable(enabled = slot.enabled, onClick = slot.onClick)
+            .then(
+                if (slot.toggle) Modifier.toggleable(value = slot.toggleOn, role = Role.Switch) { slot.onClick() }
+                else Modifier.clickable(enabled = slot.enabled, onClick = slot.onClick)
+            )
             .padding(
                 horizontal = 4.dp,
                 vertical = itemStyle.verticalPaddingDp.dp
@@ -327,15 +337,20 @@ private fun ArcSector(
 private fun ToggleDot(on: Boolean) {
     Box(
         modifier = Modifier
-            .size(18.dp)
+            .size(width = 32.dp, height = 18.dp)
             .clip(CircleShape)
-            .background(if (on) MENU_ACCENT_COLOR else Color(0xFFC9CBCE))
-    )
+            .background(if (on) MENU_ACCENT_COLOR else Color(0xFF737781))
+            .padding(2.dp),
+        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart
+    ) {
+        Box(Modifier.size(14.dp).background(Color.White, CircleShape))
+    }
 }
 
 @Composable
 private fun NavButton(
     label: String,
+    description: String,
     textStyle: TextStyle,
     onClick: () -> Unit,
     modifier: Modifier
@@ -344,11 +359,14 @@ private fun NavButton(
         modifier = modifier
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.96f))
-            .clickable(onClick = onClick),
+            .semantics { contentDescription = description }
+            .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
+            modifier = Modifier.clearAndSetSemantics { },
+            maxLines = 1,
             color = Color(0xFF333333),
             style = textStyle,
             fontWeight = FontWeight.Bold

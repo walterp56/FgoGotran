@@ -140,7 +140,11 @@ internal object ArcMenuGeometry {
     }
 
     /** Preserve group/action order while balancing overflow (five at capacity four becomes 3 + 2). */
-    fun pageIndices(capacity: Int, groupSizes: List<Int> = listOf(4, 4)): List<List<Int>> {
+    fun pageIndices(
+        capacity: Int,
+        groupSizes: List<Int> = listOf(4, 4),
+        enabled: (Int) -> Boolean = { true }
+    ): List<List<Int>> {
         require(capacity in 1..MAX_CAPACITY)
         require(groupSizes.isNotEmpty() && groupSizes.all { it > 0 })
         var offset = 0
@@ -152,6 +156,6 @@ internal object ArcMenuGeometry {
                 val pageSize = smallerPageSize + if (page < largerPages) 1 else 0
                 List(pageSize) { offset++ }
             }
-        }
+        }.filter { page -> page.any(enabled) }
     }
 }
