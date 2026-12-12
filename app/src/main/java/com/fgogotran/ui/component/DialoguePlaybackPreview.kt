@@ -32,8 +32,11 @@ internal fun DialoguePlaybackPreview(
     }
     DisposableEffect(scene) { onDispose { scene.close() } }
     val timeline = remember(scene, settings) { scene.timeline(settings) }
-    val visibleEnd = remember(scene, timeline, includeRuby, replay) { mutableIntStateOf(0) }
+    val visibleEnd = remember(scene, timeline, includeRuby, replay) {
+        mutableIntStateOf(timeline.visibleEndAt(0L))
+    }
     LaunchedEffect(scene, timeline, includeRuby, replay) {
+        if (timeline.durationNanos == 0L) return@LaunchedEffect
         val controller = DialoguePlaybackController()
         var time = withFrameNanos { it }
         controller.start(timeline, time)

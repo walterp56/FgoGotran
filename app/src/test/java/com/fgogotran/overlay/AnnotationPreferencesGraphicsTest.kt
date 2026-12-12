@@ -30,6 +30,10 @@ class AnnotationPreferencesGraphicsTest {
                 val on = scene.frame(true)
                 val off = scene.frame(false)
                 val panel = on.panels.single()
+                val bounds = Rect(panel.bounds).apply { union(off.panels.single().bounds) }
+                assertTrue(scene.crop.contains(bounds), "No clipping: $locale/$bilingual")
+                assertEquals(maxOf(800, bounds.width()), scene.crop.width(), "Close-up: $locale/$bilingual")
+                assertEquals(bounds.height(), scene.crop.height())
                 assertEquals(2, panel.rows.size, "$locale/$bilingual")
                 assertEquals(sample.text, on.timeline.text)
                 assertEquals(on.timeline.text, off.timeline.text)

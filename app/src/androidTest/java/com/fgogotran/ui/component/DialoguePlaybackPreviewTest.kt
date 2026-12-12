@@ -3,9 +3,16 @@ package com.fgogotran.ui.component
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import androidx.test.platform.app.InstrumentationRegistry
+import com.fgogotran.ocr.OcrEngineId
+import com.fgogotran.overlay.ClassifiedRegion
 import com.fgogotran.overlay.DialoguePlaybackSettings
 import com.fgogotran.overlay.DialogueTextSpeed
+import com.fgogotran.overlay.FgoViewportLayout
+import com.fgogotran.overlay.OverlayRenderer
+import com.fgogotran.overlay.RenderInstruction
+import com.fgogotran.overlay.TextRegion
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -14,6 +21,59 @@ import kotlin.math.abs
 /** Actual font/bitmap checks of the settings preview; no OCR, service or API requests. */
 class DialoguePlaybackPreviewTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test fun sameSampleMatchesGamePixelsAtRestAndDuringPlayback() {
+        val source = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+        val renderer = OverlayRenderer(context)
+        val settings = DialoguePlaybackSettings(DialogueTextSpeed.NORMAL, 2)
+        try {
+            for (locale in listOf("zh-Hans", "zh-Hant", "en")) for (bilingual in listOf(false, true)) {
+                val example = DialoguePlaybackExample.forTarget(locale)
+                val region = FgoViewportLayout.regionsForScreen(source.width, source.height).dialogueRender
+                val input = RenderInstruction(
+                    ClassifiedRegion(TextRegion.DIALOGUE_BOX, emptyList(), region, OcrEngineId.PADDLE_OCR),
+                    example.annotatedText, example.originalText, targetLocale = locale,
+                    showOriginalText = bilingual, emphasisRanges = example.emphasisRanges
+                )
+                val label = "$locale/$bilingual"
+                DialoguePlaybackPreviewScene.create(context, example, locale, bilingual).use { scene ->
+                    assertTrue("Crop excludes unused panel space: $label", scene.crop.width() < region.width())
+                    val expected = Bitmap.createBitmap(scene.crop.width(), scene.crop.height(), Bitmap.Config.ARGB_8888)
+                    val actual = Bitmap.createBitmap(expected.width, expected.height, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(expected).apply { translate(-scene.crop.left.toFloat(), -scene.crop.top.toFloat()) }
+                    fun checkPixels(end: Int) {
+                        actual.eraseColor(Color.TRANSPARENT)
+                        scene.draw(Canvas(actual), true, end)
+                        assertTrue("Game vs preview $label at $end", expected.sameAs(actual))
+                    }
+                    try {
+                        // Consume the instant bitmap before prepareDialoguePlayback reuses the buffer.
+                        val instant = renderer.renderWithChoices(source, listOf(input)).bitmap
+                        canvas.drawBitmap(instant, null, Rect(0, 0, 1920, 1080), null)
+                        checkPixels(scene.timeline(DialoguePlaybackSettings()).visibleEndAt(0))
+                        renderer.prepareDialoguePlayback(source, listOf(input), settings).use { game ->
+                            val timeline = scene.timeline(settings)
+                            assertEquals(game.timeline.durationNanos, timeline.durationNanos)
+                            for (time in listOf(0L, 1_200_000_000L, timeline.durationNanos * 3 / 4, timeline.durationNanos)) {
+                                val end = game.timeline.visibleEndAt(time)
+                                assertEquals(end, timeline.visibleEndAt(time))
+                                expected.eraseColor(Color.TRANSPARENT)
+                                canvas.drawBitmap(game.bitmap, null, Rect(0, 0, 1920, 1080), null)
+                                game.drawReveal(canvas, end)
+                                checkPixels(end)
+                            }
+                        }
+                    } finally {
+                        expected.recycle()
+                        actual.recycle()
+                    }
+                }
+            }
+        } finally {
+            source.recycle()
+            renderer.releaseBuffers()
+        }
+    }
 
     @Test fun realRendererKeepsTwoBodyRowsAndRubyToggleDoesNotMoveThem() {
         for (locale in listOf("zh-Hans", "zh-Hant", "en")) for (bilingual in listOf(false, true)) {

@@ -9,6 +9,9 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -48,6 +51,7 @@ import com.fgogotran.ui.screen.DiagnosticActions
 import com.fgogotran.ui.screen.SettingsScreen
 import com.fgogotran.ui.screen.TranslationPreferencesScreen
 import com.fgogotran.ui.component.DialoguePlaybackPreferences
+import com.fgogotran.ui.component.DialoguePlaybackExample
 import com.fgogotran.overlay.DialoguePlaybackSettings
 import com.fgogotran.overlay.DialogueTextSpeed
 import com.fgogotran.ui.theme.FgoGotranTheme
@@ -200,6 +204,25 @@ class SettingsWorkflowUiTest {
                 text(R.string.dialogue_preview_instant).assertDoesNotExist()
                 text(R.string.dialogue_playback_replay).assertHasClickAction()
             }
+        }
+    }
+
+    @Test fun dialoguePreviewReplaysInlineWithoutChangingPreferences() = withActivity { activity ->
+        layouts(activity, { dark ->
+            val locale = LocalConfiguration.current.locales[0].toLanguageTag()
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 32.dp)) {
+                DialoguePlaybackPreferences(DialoguePlaybackSettings(DialogueTextSpeed.QUADRUPLE, 1),
+                    locale, bilingual = dark, onSpeed = {}, onPause = {})
+            }
+        }) { context, _ ->
+            val config = context.resources.configuration
+            val example = DialoguePlaybackExample.forTarget(config.locales[0].toLanguageTag())
+            val sample = hasContentDescription(example.annotatedText, substring = true)
+            val band = compose.onNode(sample).performScrollTo().assertIsDisplayed().assertHasNoClickAction()
+            compose.onNodeWithText(context.getString(R.string.dialogue_playback_replay))
+                .performScrollTo().assertIsDisplayed().performClick()
+            compose.onNode(isDialog()).assertDoesNotExist()
+            band.performScrollTo().assertIsDisplayed()
         }
     }
 
