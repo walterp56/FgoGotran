@@ -140,6 +140,11 @@ fun MainScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var currentScreen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    var settingsDetailParent by rememberSaveable { mutableStateOf(Screen.SETTINGS) }
+    fun openSettingsDetail(screen: Screen) {
+        settingsDetailParent = currentScreen
+        currentScreen = screen
+    }
     val settingsScrollState = rememberScrollState()
     var pendingAutoUpdate by remember { mutableStateOf<AppVersionInfo?>(null) }
     val currentVersionName = remember(appVersionManager) { appVersionManager.currentVersionName() }
@@ -179,8 +184,8 @@ fun MainScreen(
     BackHandler(enabled = currentScreen != Screen.HOME) {
         currentScreen = when (currentScreen) {
             Screen.API_SETTINGS,
+            Screen.VOICE_SETTINGS -> settingsDetailParent
             Screen.TRANSLATION_PREFERENCES,
-            Screen.VOICE_SETTINGS,
             Screen.DIAGNOSTIC_LOG -> Screen.SETTINGS
             else -> Screen.HOME
         }
@@ -193,6 +198,8 @@ fun MainScreen(
             diagnosticEventStore = diagnosticEventStore,
             onGuide = { currentScreen = Screen.GUIDE },
             onSettings = { currentScreen = Screen.SETTINGS },
+            onApiSettings = { openSettingsDetail(Screen.API_SETTINGS) },
+            onVoiceSettings = { openSettingsDetail(Screen.VOICE_SETTINGS) },
             onStoryLibrary = { currentScreen = Screen.STORY_LIBRARY }
         )
 
@@ -208,9 +215,9 @@ fun MainScreen(
                 scope.launch { settingsRepository.setAppThemeMode(mode) }
             },
             onClearTranslationCache = { translator.clearTranslationCache() },
-            onApiSettings = { currentScreen = Screen.API_SETTINGS },
+            onApiSettings = { openSettingsDetail(Screen.API_SETTINGS) },
             onTranslationPreferences = { currentScreen = Screen.TRANSLATION_PREFERENCES },
-            onVoiceSettings = { currentScreen = Screen.VOICE_SETTINGS },
+            onVoiceSettings = { openSettingsDetail(Screen.VOICE_SETTINGS) },
             onDiagnosticLog = { currentScreen = Screen.DIAGNOSTIC_LOG },
             onBack = { currentScreen = Screen.HOME },
             scrollState = settingsScrollState
@@ -219,7 +226,7 @@ fun MainScreen(
         Screen.API_SETTINGS -> ApiSettingsScreen(
             settingsRepository = settingsRepository,
             translator = translator,
-            onBack = { currentScreen = Screen.SETTINGS }
+            onBack = { currentScreen = settingsDetailParent }
         )
 
         Screen.TRANSLATION_PREFERENCES -> TranslationPreferencesScreen(
@@ -231,7 +238,7 @@ fun MainScreen(
             settingsRepository = settingsRepository,
             translator = translator,
             aiVoiceService = aiVoiceService,
-            onBack = { currentScreen = Screen.SETTINGS }
+            onBack = { currentScreen = settingsDetailParent }
         )
 
         Screen.DIAGNOSTIC_LOG -> DiagnosticLogScreen(

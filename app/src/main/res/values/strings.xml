@@ -117,7 +117,6 @@
     <string name="home_setup_accessibility_needed">需启用无障碍服务</string>
     <string name="home_check_accessibility">检查无障碍</string>
     <string name="home_setup_accessibility_check_needed">无障碍服务尚未连接</string>
-    <string name="home_service_running">服务运行中</string>
     <string name="home_permissions_and_battery">权限与电池</string>
     <string name="home_details_expanded">已展开</string>
     <string name="home_details_collapsed">已折叠</string>
@@ -148,8 +147,7 @@
     <string name="home_server_en">美服</string>
     <string name="home_current">当前</string>
     <string name="home_supported_features">支持功能</string>
-    <string name="home_mode_translate_voice">翻译 + 朗读</string>
-    <string name="home_mode_voice">朗读</string>
+    <string name="home_mode_voice">仅支持朗读</string>
     <string name="home_agree_open_settings">我同意并前往设置</string>
     <string name="home_cancel">取消</string>
     <string name="home_go_settings">去设置</string>
@@ -536,9 +534,12 @@
     <string name="story_api_fallback_no_backup_warning">剧情库没有这一章：可以重试，或开启 API 备援（填入 API Key）。</string>
     <string name="story_api_fallback_auth_warning">API Key 无效或额度不足，已暂停回退。请检查 API 设置。</string>
     <string name="story_api_fallback_unreadable_warning">连续 3 行没有识别到文字，请检查画面遮挡或截图是否正常。</string>
-    <string name="home_status_ready_label">就绪</string>
+    <string name="home_status_ready_label">可启动</string>
     <string name="home_status_running_label">运行中</string>
-    <string name="home_status_setup_label">需要设置</string>
+    <string name="home_missing_source">尚未设置翻译来源</string>
+    <string name="home_source_options">请设置翻译 API 或应用剧情库章节。</string>
+    <string name="home_configure_api">设置 API</string>
+    <string name="home_open_library">打开剧情库</string>
 </resources>
 
 

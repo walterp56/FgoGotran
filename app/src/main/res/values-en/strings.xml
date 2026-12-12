@@ -117,7 +117,6 @@
     <string name="home_setup_accessibility_needed">Accessibility service must be enabled</string>
     <string name="home_check_accessibility">Check accessibility</string>
     <string name="home_setup_accessibility_check_needed">Accessibility service is not connected</string>
-    <string name="home_service_running">Service running</string>
     <string name="home_permissions_and_battery">Permissions &amp; battery</string>
     <string name="home_details_expanded">Expanded</string>
     <string name="home_details_collapsed">Collapsed</string>
@@ -148,8 +147,7 @@
     <string name="home_server_en">NA</string>
     <string name="home_current">Current</string>
     <string name="home_supported_features">Supported features</string>
-    <string name="home_mode_translate_voice">Translation + voice</string>
-    <string name="home_mode_voice">Voice</string>
+    <string name="home_mode_voice">Read-aloud only</string>
     <string name="home_agree_open_settings">Agree, open Settings</string>
     <string name="home_cancel">Cancel</string>
     <string name="home_go_settings">Open Settings</string>
@@ -536,9 +534,12 @@
     <string name="story_api_fallback_no_backup_warning">The story library has no text for this chapter. Retry, or turn on the API backup and add an API key.</string>
     <string name="story_api_fallback_auth_warning">The API key is invalid or out of quota, so the fallback is paused. Check the API settings.</string>
     <string name="story_api_fallback_unreadable_warning">Three lines in a row had no readable text. Check whether something covers the box or the screenshot is working.</string>
-    <string name="home_status_ready_label">Ready</string>
+    <string name="home_status_ready_label">Ready to start</string>
     <string name="home_status_running_label">Running</string>
-    <string name="home_status_setup_label">Setup needed</string>
+    <string name="home_missing_source">No translation source yet</string>
+    <string name="home_source_options">Set up an API or apply a chapter from the Story Library.</string>
+    <string name="home_configure_api">Set up API</string>
+    <string name="home_open_library">Open Story Library</string>
 </resources>
 
 

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -34,13 +36,13 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.fgogotran.R
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.ui.theme.FgoUiColors
@@ -67,21 +69,21 @@ internal fun TranslationLanguagePicker(selectedLocale: String, onSelect: (String
         colors = FgoUiColors.cardColors()
     ) {
         BoxWithConstraints(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
         ) {
             val density = LocalDensity.current
-            val captionStyle = MaterialTheme.typography.labelSmall
+            val captionStyle = MaterialTheme.typography.labelMedium
             val captionColor = MaterialTheme.colorScheme.onSurfaceVariant
-            val sourceStyle = MaterialTheme.typography.bodyLarge
+            val sourceStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium)
             val sourceLabel = stringResource(R.string.settings_source_japanese)
-            val directionStyle = MaterialTheme.typography.titleMedium
-            val direction = "→"
-            val targetStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+            val arrowSize = 20.dp
+            val targetStyle = sourceStyle.copy(fontWeight = FontWeight.SemiBold)
             val targetLabels = targetLanguageOptions.map { stringResource(it.labelRes) }
             val textMeasurer = rememberTextMeasurer(cacheSize = targetLanguageOptions.size * 2 + 2)
-            val horizontalPadding = 8.dp
+            val horizontalPadding = 6.dp
             val verticalPadding = 6.dp
-            val iconSize = 16.dp
+            val iconSize = 18.dp
             val iconGap = 4.dp
             val buttonInsets = with(density) {
                 horizontalPadding.roundToPx() * 2 + iconSize.roundToPx() + iconGap.roundToPx()
@@ -95,7 +97,7 @@ internal fun TranslationLanguagePicker(selectedLocale: String, onSelect: (String
             // Use spare width around the arrow while keeping the compact spacing for long labels.
             val (languageGap, stacked) = with(density) {
                 val sourceWidth = textMeasurer.measure(sourceLabel, sourceStyle).size.width
-                val arrowWidth = textMeasurer.measure(direction, directionStyle).size.width
+                val arrowWidth = arrowSize.roundToPx()
                 val spareWidth = maxWidth.roundToPx() - sourceWidth - arrowWidth - targetWidth.roundToPx()
                 val gap = ((spareWidth / 2).toDp() - 8.dp).coerceIn(6.dp, 28.dp)
                 gap to (gap.roundToPx() * 2 > spareWidth)
@@ -132,19 +134,22 @@ internal fun TranslationLanguagePicker(selectedLocale: String, onSelect: (String
                             sourceLabel,
                             style = sourceStyle
                         )
-                        Text(
-                            direction,
-                            modifier = Modifier.clearAndSetSemantics {},
-                            style = directionStyle,
-                            color = captionColor
-                        )
+                        if (!stacked) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(arrowSize),
+                                tint = captionColor
+                            )
+                        }
                     }
                 }
                 Box(Modifier.align(Alignment.CenterVertically)) {
                     TextButton(
                         onClick = { expanded = true },
                         modifier = Modifier.width(targetWidth).heightIn(min = 48.dp),
-                        shape = FgoUiStyle.buttonShape,
+                        // A pill clips the top-left caption when the target wraps to two lines.
+                        shape = MaterialTheme.shapes.small,
                         colors = FgoUiColors.textButtonColors(),
                         contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = verticalPadding)
                     ) {
