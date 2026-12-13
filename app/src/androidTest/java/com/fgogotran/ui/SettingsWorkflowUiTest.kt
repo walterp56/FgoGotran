@@ -1,9 +1,7 @@
 package com.fgogotran.ui
 
 import android.content.Intent
-import android.view.View
 import android.view.ViewGroup
-import android.widget.TextView
 import androidx.core.view.descendants
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -158,7 +156,7 @@ class SettingsWorkflowUiTest {
         check(savedAzure() == azure)
     }
 
-    @Test fun masterExitWaitsForSuccessfulSaveAndInstantModeExplainsReplay() = withActivity { activity ->
+    @Test fun masterExitWaitsForSuccessfulSaveAndInstantModeRespectsPauses() = withActivity { activity ->
         fun text(id: Int) = compose.onNodeWithText(activity.getString(id))
         var saved = ""
         var exits = 0
@@ -197,11 +195,11 @@ class SettingsWorkflowUiTest {
                     }
                 }
             }
+            compose.onNodeWithContentDescription(DialoguePlaybackExample.forTarget("zh-Hant").annotatedText)
+                .assertExists()
             if (pause == 0) {
-                text(R.string.dialogue_preview_instant).assertExists()
                 text(R.string.dialogue_playback_replay).assertDoesNotExist()
             } else {
-                text(R.string.dialogue_preview_instant).assertDoesNotExist()
                 text(R.string.dialogue_playback_replay).assertHasClickAction()
             }
         }
@@ -327,13 +325,15 @@ class SettingsWorkflowUiTest {
         val toggle = compose.onNodeWithText(activity.getString(R.string.menu_live))
         toggle.assertIsDisplayed().assertIsOff().performClick()
         toggle.assertIsOn()
-        for (i in 1..other) nav(i, other).assertIsDisplayed().performClick()
+        for (i in 1..other) {
+            nav(i, other).assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        }
         nav(1, other).assertIsDisplayed()
         toggle.assertIsOn()
         check(dismissals == 0)
     }
 
-    @Test fun logKeepsReadingAnchorAndCanJumpPastTallLines() = withActivity { activity ->
+    @Test fun logKeepsReadingAnchorWithoutCoveringRowsAndScrollsPastTallLines() = withActivity { activity ->
         val history = SessionTranslationHistory
         check(history.entries.value.isEmpty())
         var dismissed = false
@@ -349,9 +349,6 @@ class SettingsWorkflowUiTest {
             val root = activity.window.decorView as ViewGroup
             val list = compose.runOnIdle { root.descendants.filterIsInstance<RecyclerView>().single() }
             val manager = list.layoutManager as LinearLayoutManager
-            val latest = compose.runOnIdle {
-                root.descendants.filterIsInstance<TextView>().single { it.text.endsWith(activity.getString(R.string.history_latest)) }
-            }
             fun awaitUi(message: String, condition: () -> Boolean) {
                 val deadline = android.os.SystemClock.uptimeMillis() + 5000
                 while (!compose.runOnIdle(condition)) {
@@ -359,18 +356,39 @@ class SettingsWorkflowUiTest {
                     android.os.SystemClock.sleep(30)
                 }
             }
-            awaitUi("Initial tail") { list.canScrollVertically(-1) && !list.canScrollVertically(1) && !latest.isShown }
+            awaitUi("Initial tail") { list.canScrollVertically(-1) && !list.canScrollVertically(1) }
             compose.runOnIdle { manager.scrollToPositionWithOffset(9, -6) }
-            awaitUi("Older rows") { latest.isShown && manager.findFirstVisibleItemPosition() == 9 }
+            awaitUi("Older rows") { list.canScrollVertically(1) && manager.findFirstVisibleItemPosition() == 9 }
+            compose.runOnIdle {
+                val panel = list.parent as ViewGroup
+                check((0 until panel.childCount).none { index ->
+                    val view = panel.getChildAt(index)
+                    view !== list && view.isShown && view.isClickable
+                }) { "A floating control covers the log while reading older rows" }
+            }
             val anchor = compose.runOnIdle { list.getChildAt(0).top }
             check(history.completeBattleEntry(late, "Late response", "en"))
             awaitUi("Keep anchor after late insertion") {
                 manager.itemCount == 36 && manager.findFirstVisibleItemPosition() == 10 && list.getChildAt(0).top == anchor
             }
             history.add(SessionTranslationEntry(dialogueText = "Long sentence. ".repeat(360), sourceKey = "tall"))
-            awaitUi("New result while scrolled up") { manager.itemCount == 37 && latest.visibility == View.VISIBLE }
-            compose.runOnIdle { check(latest.performClick()) }
-            awaitUi("Reached bottom of oversized entry") { !list.canScrollVertically(1) && !latest.isShown }
+            awaitUi("New result while scrolled up") {
+                manager.itemCount == 37 && manager.findFirstVisibleItemPosition() == 10 && list.getChildAt(0).top == anchor
+            }
+            compose.runOnIdle { manager.scrollToPositionWithOffset(36, 0) }
+            awaitUi("Top of oversized entry") { manager.findFirstVisibleItemPosition() == 36 && list.canScrollVertically(1) }
+            compose.runOnIdle {
+                val tallRow = checkNotNull(manager.findViewByPosition(36))
+                val remaining = tallRow.bottom - (list.height - list.paddingBottom)
+                check(remaining > 0)
+                list.scrollBy(0, remaining)
+                check(tallRow.bottom <= list.height - list.paddingBottom) {
+                    "Long row ends at ${tallRow.bottom}, viewport ends at ${list.height - list.paddingBottom}"
+                }
+            }
+            awaitUi("Reached bottom of oversized entry") { !list.canScrollVertically(1) }
+            history.add(SessionTranslationEntry(dialogueText = "Next line", sourceKey = "next"))
+            awaitUi("Follow new rows at bottom") { manager.itemCount == 38 && manager.findLastVisibleItemPosition() == 37 }
             check(!dismissed)
         } finally {
             history.clear()

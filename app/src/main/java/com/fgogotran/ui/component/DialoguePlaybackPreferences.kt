@@ -76,10 +76,6 @@ internal fun DialoguePlaybackPreferences(
                     }
                 }
             }
-            if (!previewSettings.requiresPlayback) {
-                Text(stringResource(R.string.dialogue_preview_instant),
-                    style = MaterialTheme.typography.bodySmall, color = FgoSettingsColors.supporting)
-            }
             DialoguePlaybackPreview(previewSettings, targetLocale, bilingual, includeRuby = true, replay = replay)
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

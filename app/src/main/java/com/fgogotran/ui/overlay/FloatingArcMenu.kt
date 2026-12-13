@@ -87,7 +87,7 @@ fun FloatingArcMenu(
         fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center
     )
-    val navigationStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)
+    val navigationStyle = TextStyle(fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold)
     val features = featureSlots(
         logLabel, areaLabel, battleLabel, liveLabel, battleModeActive, isJapaneseServer,
         liveVoiceTranslationEnabled, onHistoryClick, onCropTranslateClick, onBattleModeSelect,
@@ -143,8 +143,7 @@ fun FloatingArcMenu(
             val labelHeight = with(density) { measured.maxOf { it.size.height }.toDp().value }
             width to labelHeight
         }
-        // At most nine action pages. Keep the arrow hit target stable as the page changes.
-        val navMeasurement = textMeasurer.measure("8/8 ›", navigationStyle)
+        val navMeasurement = textMeasurer.measure("›", navigationStyle)
         val navSize = maxOf(48f, with(density) { maxOf(navMeasurement.size.width, navMeasurement.size.height).toDp().value } + 12f)
         val anchorX = with(density) { buttonCenterX.toDp().value }
         val anchorY = with(density) { buttonCenterY.toDp().value }
@@ -177,7 +176,7 @@ fun FloatingArcMenu(
 
         val nav = layout.navigation
         NavButton(
-            label = "${page + 1}/${pages.size} ›",
+            label = if (page == pages.lastIndex) "‹" else "›",
             description = stringResource(R.string.menu_page, page + 1, pages.size),
             textStyle = navigationStyle,
             onClick = { page = (page + 1) % pages.size },

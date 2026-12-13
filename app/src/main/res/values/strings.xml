@@ -174,7 +174,6 @@
     <string name="mode_glyph_auto">全</string>
     <string name="mode_glyph_battle">戰</string>
     <string name="history_empty">暂无翻译LOG。</string>
-    <string name="history_latest">回到最新</string>
     <string name="history_retention">停止服务时清除记录</string>
     <string name="notification_running">翻译悬浮窗正在运行</string>
     <string name="update_title">发现新版本</string>
@@ -462,7 +461,6 @@
     <string name="dialogue_playback_pause_medium">中</string>
     <string name="dialogue_playback_pause_long">较长</string>
     <string name="dialogue_playback_pause_value">%1$d · %2$s</string>
-    <string name="dialogue_preview_instant">当前为即时显示全文。</string>
     <string name="home_story_library_title">剧情库</string>
     <string name="home_story_library_summary">选择章节下载离线剧情翻译，或在剧情库中切换到 API 翻译。</string>
     <string name="home_story_library_choose">选择章节</string>

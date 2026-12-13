@@ -174,7 +174,6 @@
     <string name="mode_glyph_auto">A</string>
     <string name="mode_glyph_battle">B</string>
     <string name="history_empty">No log yet.</string>
-    <string name="history_latest">Latest</string>
     <string name="history_retention">History clears when the service stops</string>
     <string name="notification_running">Translation overlay is running</string>
     <string name="update_title">Update available</string>
@@ -462,7 +461,6 @@
     <string name="dialogue_playback_pause_medium">Medium</string>
     <string name="dialogue_playback_pause_long">Longer</string>
     <string name="dialogue_playback_pause_value">%1$d · %2$s</string>
-    <string name="dialogue_preview_instant">The full text appears instantly.</string>
     <string name="home_story_library_title">Story Library</string>
     <string name="home_story_library_summary">Download a chapter translation, or switch between the chapter database and API translation.</string>
     <string name="home_story_library_choose">Choose a chapter</string>
