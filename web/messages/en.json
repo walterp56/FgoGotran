@@ -1250,6 +1250,16 @@
     "h1": "Changelog",
     "recent": "Recent updates",
     "entries": {
+      "v5_0_1": {
+        "items": [
+          "Redesigned the Home screen to put service status, server selection, and permission checks in one place, added a quick-start guide and FAQ, and updated the app icon.",
+          "Reworked Settings, API, voice, and history screens: leaving now prompts to save unapplied changes, API keys can be shown or hidden, a missing Azure key points to Settings → Voice settings, and history can jump to the latest entry.",
+          "Story Library can now use the API fallback for individual choices and pauses fallback with a notice for unpackaged chapters or repeated recognition failures.",
+          "Chapter packs now download as gzip files first to reduce download size, outdated chapters can be re-downloaded and applied, and Story Library settings keep only the API fallback switch.",
+          "Retuned bilingual typography: the Japanese original uses the story typeface, and English translations and choices fit the available space.",
+          "New installs now set the translation language from the interface or system language, while existing settings stay unchanged."
+        ]
+      },
       "v5_0_0": {
         "items": [
           "Added Story Library. Download and apply a chapter pack to match dialogue, speaker names, and choices locally and display translations offline for supported chapters.",
@@ -1522,7 +1532,7 @@
     "facts": {
       "version": "Current version: {version}",
       "android": "Supports Android 11+",
-      "size": "APK size: 147.19 MB",
+      "size": "APK size: 147.33 MB",
       "apiKey": "You provide your own translation API key"
     },
     "installReminderTitle": "Install note: ",
