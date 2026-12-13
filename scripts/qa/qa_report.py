@@ -1,0 +1,221 @@
+"""Evidence formats. No Gradle, adb, network or repository discovery in this module."""
+from __future__ import annotations
+
+import csv
+import html
+import json
+import math
+import re
+import statistics
+import struct
+from collections import Counter, defaultdict
+from pathlib import Path
+
+STATUSES = ("PASS", "FAIL", "PARTIAL", "BLOCKED", "SKIPPED", "NOT RUN")
+TIMING_FIELDS = ("scenario", "setup", "pair", "stage", "baseline_ms", "candidate_ms")
+CHECK_FIELDS = ("id", "status", "observation", "evidence")
+
+
+def read_cases(folder: Path) -> list[dict]:
+    cases = {}
+    for name in ("TEST_MATRIX.md", "REGRESSION_CASES.md"):
+        before = len(cases)
+        for line in (folder / name).read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if not line.startswith("|") or re.match(r"^\|\s*(ID\s*\||:?-+)", line):
+                continue
+            key, priority, scope, title, steps, expected = map(str.strip, line.strip("| ").split("|"))
+            if (not re.fullmatch(r"[A-Z]+-\d{2,3}", key) or key in cases
+                    or priority not in ("P0", "P1", "P2") or scope not in ("full", "release", "optional")
+                    or not all((title, steps, expected))):
+                raise ValueError(f"Invalid or duplicate case in {name}: {key}")
+            cases[key] = dict(id=key, priority=priority, scope=scope, title=title, steps=steps, expected=expected)
+        if len(cases) == before:
+            raise ValueError(f"No QA cases in {name}")
+    return list(cases.values())
+
+
+def write_json(path, value):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def create_inputs(folder, cases):
+    with (folder / "checks.tsv").open("x", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, delimiter="\t")
+        writer.writerow(CHECK_FIELDS)
+        for case in cases:
+            writer.writerow([case["id"], "NOT RUN", "", ""])
+    with (folder / "timings.csv").open("x", encoding="utf-8", newline="") as stream:
+        csv.writer(stream).writerow(TIMING_FIELDS)
+    (folder / "screenshots").mkdir()
+
+
+def read_checks(folder, cases):
+    checked = {}
+    with (folder / "checks.tsv").open(encoding="utf-8-sig", newline="") as stream:
+        rows = csv.DictReader(stream, delimiter="\t")
+        if rows.fieldnames != list(CHECK_FIELDS):
+            raise ValueError("Unexpected checks.tsv header")
+        for row in rows:
+            key = row["id"]
+            if None in row or None in row.values() or key in checked or row["status"] not in STATUSES:
+                raise ValueError(f"Invalid check or duplicate ID {key}")
+            if row["status"] != "NOT RUN" and not row["observation"].strip():
+                raise ValueError(f"{key} needs an observation or reason")
+            if row["status"] in ("PASS", "FAIL", "PARTIAL") and not row["evidence"].strip():
+                raise ValueError(f"{key} needs evidence")
+            checked[key] = row
+    if set(checked) != {case["id"] for case in cases}:
+        raise ValueError("checks.tsv IDs differ from the original run")
+    return [dict(case, **checked[case["id"]]) for case in cases]
+
+
+def paired_times(path):
+    groups = defaultdict(dict)
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = csv.DictReader(stream)
+        if rows.fieldnames != list(TIMING_FIELDS):
+            raise ValueError("Unexpected timings.csv header")
+        for row in rows:
+            if None in row or not all(v and v.strip() for v in row.values()):
+                raise ValueError(f"Missing or extra timing field at line {rows.line_num}")
+            scenario, setup, pair, stage, old, new = [row[k].strip() for k in TIMING_FIELDS]
+            values = float(old), float(new)
+            group = groups[scenario, setup, stage]
+            if pair in group or any(not math.isfinite(v) or v < 0 for v in values):
+                raise ValueError(f"Invalid or duplicate timing at line {rows.line_num}")
+            group[pair] = values
+    results = []
+    for (scene, setup, stage), pairs in sorted(groups.items()):
+        old, new = zip(*pairs.values())
+        item = dict(scenario=scene, setup=setup, stage=stage, n=len(pairs),
+                    baseline_range=[min(old), max(old)], candidate_range=[min(new), max(new)],
+                    baseline=statistics.median(old), candidate=statistics.median(new),
+                    median_delta=statistics.median(b-a for a, b in pairs.values()))
+        if len(pairs) >= 20:
+            i = math.ceil(len(pairs)*.95) - 1
+            item.update(baseline_p95=sorted(old)[i], candidate_p95=sorted(new)[i])
+        results.append(item)
+    return results
+
+
+def visual_pairs(folder):
+    """Local, side-by-side and blink comparison. Never send screenshots to a server."""
+    files = defaultdict(dict)
+    for path in (folder / "screenshots").glob("*.png"):
+        m = re.fullmatch(r"([A-Za-z0-9_-]+)\.(base|current)\.png", path.name)
+        if m:
+            files[m[1]][m[2]] = path
+    sections = []
+    pairs = {}
+    for key, paths in sorted(files.items()):
+        sizes = set()
+        for path in paths.values():
+            with path.open("rb") as stream:
+                header = stream.read(24)
+            if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+                raise ValueError(f"Invalid PNG header for {key}")
+            sizes.add(struct.unpack(">II", header[16:24]))
+        result = "incomplete" if len(paths) != 2 else "size mismatch" if len(sizes) != 1 else "review"
+        pairs[key] = result
+        sections.append(f"<h2>{html.escape(key)} · {result}</h2>")
+        if result == "review":
+            sections.append('<label><input type="checkbox"> 疊放兩張，游標移入時切換</label>')
+        sections.append("<div>" + "".join(
+            f'<img alt="{which}" src="screenshots/{paths[which].name}">'
+            for which in ("base", "current") if which in paths) + "</div>")
+    page = """<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'">
+<title>FgoGotran QA</title><style>body{background:#161b26;color:#efefef;font:16px system-ui}
+div{display:flex;align-items:flex-start;position:relative}img{width:50%}
+label:has(:checked)+div img{width:100%}label:has(:checked)+div img+img{position:absolute;opacity:0}
+label:has(:checked)+div:hover img+img{opacity:1}</style>
+<h1>左為基準，右為候選版本</h1>請逐張核對文字、位置、遮蓋和裁切。"""
+    (folder / "compare.html").write_text(page + "\n".join(sections), encoding="utf-8")
+    return pairs
+
+
+def verdict(mode, stages, checks):
+    if any(s["status"] == "FAIL" for s in stages) or any(
+            c["status"] == "FAIL" and c["priority"] != "P2" for c in checks):
+        return "NO-GO"
+    expected = {"JVM"}
+    if mode != "quick":
+        expected.update(("Debug build", "Lint", "Android instrumentation"))
+    if mode == "release":
+        expected.update(("Signed APK", "Release baseline"))
+    if any(s["status"] != "PASS" for s in stages) or not expected.issubset(s["name"] for s in stages):
+        return "HOLD"
+    if mode == "quick":
+        return "QUICK PASS"
+    required = [c for c in checks if c["scope"] != "optional"]
+    if mode == "release" and not any(c["scope"] == "release" for c in required):
+        return "HOLD"
+    if not required or any(c["priority"] == "P0" and c["status"] != "PASS" for c in required):
+        return "HOLD"
+    if any(c["status"] != "PASS" for c in required) or any(c["status"] == "FAIL" for c in checks):
+        return "CONDITIONAL"
+    return "GO" if mode == "release" else "FULL PASS"
+
+
+def cell(value):
+    return str(value).replace("|", r"\|").replace("\r", " ").replace("\n", " ")
+
+
+def summary(rows):
+    counts = Counter(r["status"] for r in rows)
+    return " · ".join(f"{s} {counts[s]}" for s in STATUSES if counts[s]) or "—"
+
+
+def render(folder):
+    run = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    checks = read_checks(folder, run["cases"])
+    times = paired_times(folder / "timings.csv")
+    if not times and any(c["id"] == "PERF-01" and c["status"] == "PASS" for c in checks):
+        raise ValueError("PERF-01 cannot pass without paired timings")
+    visual = visual_pairs(folder)
+    stages = run["stages"]
+    decision = verdict(run["mode"], stages, checks) if run["complete"] else "INCOMPLETE"
+    results = dict(run, decision=decision, cases=checks, timings=times, visual=visual)
+    write_json(folder / "results.json", results)
+    lines = [
+        f"# FgoGotran QA · {decision}", "",
+        f"{run['version']} · {run['mode']} {run.get('area') or ''} · {run['started']} · `{run['head']}`", "",
+        f"比較基準 {run['baseline'] or '未指定'} · 工作目錄變更 {len(run['dirty'])} 項。",
+        "只採計本輪證據。選填項目另列，通過不代表完成發佈。", "",
+        "## 自動檢查", "", "| 項目 | 結果 | 證據 |", "|---|---|---|"]
+    for s in stages:
+        lines.append(f"| {s['name']} | {s['status']} | {cell(s['detail'])} |")
+    for apk in run.get("debug", []):
+        lines.append(f"| {apk['variant']} | SHA-256 | {apk['sha256']} |")
+    for s in stages:
+        tests = s.get("tests", [])
+        if tests:
+            lines.extend(["", f"**{s['name']}**　{summary(tests)}", ""])
+            lines.extend(f"- {t['status']}　{cell(t['id'])}" for t in tests if t["status"] != "PASS")
+    if checks:
+        lines.extend(["", "## 場景驗收", "",
+                      "必要　" + summary(c for c in checks if c["scope"] != "optional"), "",
+                      "選填　" + summary(c for c in checks if c["scope"] == "optional"), "",
+                      "| ID | 優先 | 範圍 | 項目 | 結果 | 觀察 | 證據 |", "|---|---|---|---|---|---|---|"])
+        for c in checks:
+            lines.append("| " + " | ".join(cell(c[k]) for k in (
+                "id", "priority", "scope", "title", "status", "observation", "evidence")) + " |")
+        lines.extend(["", "## 畫面及效能", "",
+                      "[本機截圖比較](compare.html)　" + (cell(visual) if visual else "沒有配對截圖"), "",
+                      "以毫秒比較相同條件。Δ 為各對差值的中位數，正值代表變慢。至少 20 對才列 p95。", ""])
+        for t in times:
+            desc = f"{t['scenario']} / {t['setup']} / {t['stage']}"
+            p95 = f" · p95 {t['baseline_p95']} → {t['candidate_p95']}" if "baseline_p95" in t else ""
+            ranges = f" · 範圍 {t['baseline_range']} → {t['candidate_range']}"
+            lines.append(f"- {cell(desc)} · n={t['n']} · p50 {t['baseline']} → {t['candidate']} · Δ {t['median_delta']:+.1f}{p95}{ranges}")
+        if not times:
+            lines.append("沒有配對計時資料。")
+    lines.extend(["", "## 變更範圍", ""])
+    if not run["dirty"] and not run["changed"]:
+        lines.append("未提供差異或沒有路徑變更。")
+    lines.extend(f"- `{cell(p)}`" for p in run["dirty"] + run["changed"])
+    (folder / "REPORT.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return decision
