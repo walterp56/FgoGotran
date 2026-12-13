@@ -420,7 +420,8 @@
     <string name="voice_status_projection_missing">螢幕擷取未就緒：請回到 FGO 橫向畫面後，重新啟動懸浮服務並允許螢幕擷取授權</string>
     <string name="voice_status_audio_permission_missing">未授予播放聲音擷取權限</string>
     <string name="voice_status_abi_unsupported">目前裝置架構不受 Azure Speech SDK 支援</string>
-    <string name="voice_status_azure_key_missing">Azure Speech Key 為空</string>
+    <string name="voice_status_azure_key_missing">尚未設定 Azure Speech 金鑰。\n請到「設定 → 語音設定」填寫。</string>
+    <string name="voice_save_key_first">請在下方的 Azure Speech 填寫並儲存金鑰。</string>
     <string name="voice_status_endpoint_invalid">中國 Azure 資源端點無效</string>
     <string name="voice_status_connecting">即時語音翻譯正在連線…</string>
     <string name="voice_capture_start_failed">Android 無法開始擷取遊戲播放聲音</string>

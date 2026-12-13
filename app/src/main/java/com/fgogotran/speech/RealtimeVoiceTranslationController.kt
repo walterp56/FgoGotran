@@ -53,23 +53,6 @@ class RealtimeVoiceTranslationController @Inject constructor(
     private fun localizedVoiceText(resId: Int, vararg args: Any): String =
         AppLanguageManager.wrap(context).getString(resId, *args)
 
-    /** Endpoint policy messages are Chinese literals; map them to localized resources. */
-    private fun localizedEndpointMessage(message: String?): String = when (message) {
-        "中国 Azure 实时翻译需要填写资源端点" ->
-            localizedVoiceText(R.string.azure_endpoint_required)
-        "中国 Azure 资源端点格式无效" ->
-            localizedVoiceText(R.string.azure_endpoint_invalid_format)
-        "中国 Azure 资源端点必须使用 HTTPS" ->
-            localizedVoiceText(R.string.azure_endpoint_https_required)
-        "中国 Azure 资源端点必须是 *.cognitiveservices.azure.cn" ->
-            localizedVoiceText(R.string.azure_endpoint_host_required)
-        "中国 Azure 资源端点不能包含账号、端口、查询参数或片段" ->
-            localizedVoiceText(R.string.azure_endpoint_components_forbidden)
-        "请填写 Azure 门户显示的资源根端点" ->
-            localizedVoiceText(R.string.azure_endpoint_root_hint)
-        else -> message ?: localizedVoiceText(R.string.voice_status_endpoint_invalid)
-    }
-
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val generation = AtomicLong(0L)
     private val stateLock = Any()
@@ -79,6 +62,38 @@ class RealtimeVoiceTranslationController @Inject constructor(
     val state: StateFlow<RealtimeVoiceTranslationState> = _state.asStateFlow()
 
     @Volatile private var runnerToken: Long? = null
+
+    /** A rejected tap has no capture session. A restored switch must also be turned off. */
+    suspend fun checkSetup(ownerToken: Long, alreadyEnabled: Boolean): Boolean {
+        val error = settingsRepository.readLiveVoiceConfig().setupError()
+        if (!FgoRunnerService.sessionGate.isCurrent(ownerToken)) return false
+        if (error == null) {
+            // Clear any previous warning before requesting capture.
+            if (alreadyEnabled) subtitleOverlay.hide()
+            return true
+        }
+        if (alreadyEnabled) {
+            failConfiguration(localizedVoiceText(error), setupEventId(error), ownerToken)
+        } else {
+            showStoppedError(localizedVoiceText(error), ownerToken)
+        }
+        return false
+    }
+
+    private fun setupEventId(error: Int) =
+        if (error == R.string.voice_status_azure_key_missing) "azure_speech_key_missing"
+        else "azure_china_endpoint_invalid"
+
+    /** Show only after capture cleanup, so stop() cannot immediately hide the warning. */
+    suspend fun showStoppedError(message: String, ownerToken: Long) {
+        val request = generation.get()
+        subtitleOverlay.prepare()
+        fun current() = generation.get() == request && runnerToken == null &&
+            FgoRunnerService.sessionGate.isCurrent(ownerToken)
+        if (!current()) return
+        subtitleOverlay.activate(::current)
+        subtitleOverlay.showStatus(message, isError = true)
+    }
 
     suspend fun start(projection: MediaProjection?, ownerToken: Long) {
         val startRequestId = synchronized(stateLock) {
@@ -119,29 +134,11 @@ class RealtimeVoiceTranslationController @Inject constructor(
             return
         }
 
-        val config = AzureRealtimeTranslationConfig(
-            key = settingsRepository.azureSpeechKey.first(),
-            region = settingsRepository.azureSpeechRegion.first(),
-            chinaEndpoint = settingsRepository.azureSpeechEndpoint.first(),
-            targetLanguage = settingsRepository.targetLanguage.first()
-        )
+        val config = settingsRepository.readLiveVoiceConfig()
         if (!isCurrent(startRequestId)) return
-        if (config.key.isBlank()) {
-            failConfigurationIfCurrent(startRequestId, localizedVoiceText(R.string.voice_status_azure_key_missing), "azure_speech_key_missing")
+        config.setupError()?.let { error ->
+            failConfigurationIfCurrent(startRequestId, localizedVoiceText(error), setupEventId(error))
             return
-        }
-        if (config.region == SettingsRepository.AZURE_SPEECH_REGION_CHINA_NORTH3) {
-            val endpointError = runCatching {
-                AzureSpeechEndpointPolicy.normalizeChinaResourceEndpoint(config.chinaEndpoint)
-            }.exceptionOrNull()
-            if (endpointError != null) {
-                failConfigurationIfCurrent(
-                    startRequestId,
-                    localizedEndpointMessage(endpointError.message),
-                    "azure_china_endpoint_invalid"
-                )
-                return
-            }
         }
 
         // A cancelled old start must finish native cleanup before a newer start can own capture.
@@ -213,7 +210,6 @@ class RealtimeVoiceTranslationController @Inject constructor(
             if (!terminal.retryable) {
                 val message = terminal.message.ifBlank { "Azure 实时语音翻译失败" }
                 _state.value = RealtimeVoiceTranslationState.Error(message)
-                subtitleOverlay.showStatus(message, isError = true)
                 recordFailure("live_voice_translation_failed", message, terminal.errorCode)
                 return
             }
@@ -347,8 +343,6 @@ class RealtimeVoiceTranslationController @Inject constructor(
         stop()
         if (!FgoRunnerService.sessionGate.isCurrent(ownerToken)) return
         _state.value = RealtimeVoiceTranslationState.Error(message)
-        subtitleOverlay.activate { FgoRunnerService.sessionGate.isCurrent(ownerToken) }
-        subtitleOverlay.showStatus(message, isError = true)
         recordFailure(eventId, message, "configuration")
     }
 

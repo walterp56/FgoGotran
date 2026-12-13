@@ -419,7 +419,8 @@
     <string name="voice_status_projection_missing">Screen capture is not ready: return to the FGO landscape screen, restart the floating service, and allow screen capture</string>
     <string name="voice_status_audio_permission_missing">Playback audio capture permission is not granted</string>
     <string name="voice_status_abi_unsupported">This device architecture is not supported by the Azure Speech SDK</string>
-    <string name="voice_status_azure_key_missing">Azure Speech Key is empty</string>
+    <string name="voice_status_azure_key_missing">Azure Speech key is missing.\nAdd it in Settings → Voice settings.</string>
+    <string name="voice_save_key_first">Enter and save your key under Azure Speech below.</string>
     <string name="voice_status_endpoint_invalid">China Azure resource endpoint is invalid</string>
     <string name="voice_status_connecting">Live voice translation is connecting…</string>
     <string name="voice_capture_start_failed">Android cannot start capturing game playback audio</string>

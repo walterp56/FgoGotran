@@ -71,6 +71,7 @@ import com.fgogotran.ui.theme.FgoUiStyle
 import com.fgogotran.ui.theme.LocalFgoDarkTheme
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.localization.AppLanguageManager
+import com.fgogotran.speech.azureVoiceSetupError
 import com.fgogotran.translation.Translator
 import com.fgogotran.translation.VoiceLineHint
 import com.fgogotran.voice.AiVoiceService
@@ -150,6 +151,15 @@ fun VoiceSettingsScreen(
 
     var editingMaster by rememberSaveable { mutableStateOf(false) }
     var serviceExpanded by rememberSaveable { mutableStateOf(false) }
+    var liveWarning by remember { mutableStateOf<Int?>(null) }
+    var readAloudWarning by remember { mutableStateOf<Int?>(null) }
+
+    fun setupWarning(live: Boolean): Int? {
+        val (key, region, endpoint) = savedAzure ?: return null
+        val error = azureVoiceSetupError(key, region, endpoint, liveSubtitles = live) ?: return null
+        serviceExpanded = true
+        return if (error == R.string.voice_status_azure_key_missing) R.string.voice_save_key_first else error
+    }
     BackHandler(enabled = !editingMaster) { requestBack() }
     if (confirmDiscard) {
         DiscardChangesDialog(
@@ -198,6 +208,8 @@ fun VoiceSettingsScreen(
             try {
                 settingsRepository.saveAzureSpeechSettings(key, region, endpoint)
                 savedAzure = azureDraft
+                if (liveWarning != null) liveWarning = setupWarning(live = true)
+                if (readAloudWarning != null) readAloudWarning = setupWarning(live = false)
                 val missingEndpoint = liveVoiceTranslationEnabled &&
                     region == SettingsRepository.AZURE_SPEECH_REGION_CHINA_NORTH3 && endpoint.isBlank()
                 azureSpeechSaveMessage = context.getString(
@@ -296,7 +308,11 @@ fun VoiceSettingsScreen(
                     title = stringResource(R.string.voice_auto_33),
                     body = stringResource(R.string.voice_auto_7),
                     checked = liveVoiceTranslationEnabled,
+                    enabled = savedAzure != null && !azureSaving,
+                    warning = liveWarning,
                     onCheckedChange = {
+                        liveWarning = if (it) setupWarning(live = true) else null
+                        if (liveWarning != null) return@VoiceSwitchRow
                         liveVoiceTranslationEnabled = it
                         azureSpeechSaveMessage = ""
                         scope.launch { settingsRepository.setLiveVoiceTranslationEnabled(it) }
@@ -352,8 +368,11 @@ fun VoiceSettingsScreen(
                     title = stringResource(R.string.voice_auto_29),
                     body = stringResource(R.string.voice_auto_21),
                     checked = aiVoiceActive,
-                    enabled = aiVoiceReadTextAvailable,
+                    enabled = aiVoiceReadTextAvailable && savedAzure != null && !azureSaving,
+                    warning = readAloudWarning,
                     onCheckedChange = {
+                        readAloudWarning = if (it) setupWarning(live = false) else null
+                        if (readAloudWarning != null) return@VoiceSwitchRow
                         aiVoiceEnabled = it
                         scope.launch { settingsRepository.setAiVoiceEnabled(it) }
                     }
@@ -1144,6 +1163,7 @@ private fun VoiceSwitchRow(
     body: String,
     checked: Boolean,
     enabled: Boolean = true,
+    @StringRes warning: Int? = null,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -1159,9 +1179,10 @@ private fun VoiceSwitchRow(
                 color = FgoUiColors.text(darkAlpha = 0.82f, enabled = enabled)
             )
             Text(
-                body,
+                if (warning != null) stringResource(warning) else body,
                 style = MaterialTheme.typography.bodySmall,
-                color = FgoUiColors.text(darkAlpha = 0.6f, secondary = true, enabled = enabled)
+                color = if (warning != null) MaterialTheme.colorScheme.error
+                    else FgoUiColors.text(darkAlpha = 0.6f, secondary = true, enabled = enabled)
             )
         }
         Spacer(modifier = Modifier.width(12.dp))

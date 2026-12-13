@@ -490,13 +490,15 @@ class FgoRunnerService : Service() {
     }
 
     private fun setLiveVoiceTranslationEnabled(enabled: Boolean) {
-        if (!ownsActiveSession()) return
+        val token = runnerToken?.takeIf { ownsActiveSession() } ?: return
         if (!enabled) {
             // Stop immediately; persistence and observers can complete asynchronously.
             realtimeVoiceTranslationController.stop()
         }
         liveVoicePreferenceWriteJob?.cancel()
         liveVoicePreferenceWriteJob = serviceScope.launch {
+            if (enabled && !realtimeVoiceTranslationController.checkSetup(token, alreadyEnabled = false)) return@launch
+            if (!ownsActiveSession()) return@launch
             settingsRepository.setLiveVoiceTranslationEnabled(enabled)
         }
     }
@@ -510,11 +512,15 @@ class FgoRunnerService : Service() {
             settingsRepository.liveVoiceTranslationEnabled
                 .distinctUntilChanged()
                 .collectLatest { enabled ->
-                    if (!ownsActiveSession()) return@collectLatest
+                    val token = runnerToken?.takeIf { ownsActiveSession() } ?: return@collectLatest
                     if (enabled) {
+                        // Also covers service restart and a toggle from the settings page.
+                        if (!realtimeVoiceTranslationController.checkSetup(token, alreadyEnabled = true)) return@collectLatest
                         acquireVoiceProjection()
                     } else {
+                        val error = realtimeVoiceTranslationController.state.value as? RealtimeVoiceTranslationState.Error
                         releaseVoiceProjection()
+                        if (error != null) realtimeVoiceTranslationController.showStoppedError(error.message, token)
                     }
                 }
         }

@@ -124,7 +124,7 @@ fun HomeScreen(
     val selectedServer by settingsRepository.gameServer.collectAsState(initial = null)
     val aiVoiceEnabled by settingsRepository.aiVoiceEnabled.collectAsState(initial = null)
     val apiReady by settingsRepository.translationApiReady.collectAsState(initial = null)
-    val liveVoiceTranslationEnabled by settingsRepository.liveVoiceTranslationEnabled.collectAsState(
+    val liveVoiceReady by settingsRepository.liveVoiceReady.collectAsState(
         initial = false
     )
     val storyCatalog by storyChapterRepository.catalogState.collectAsState()
@@ -236,7 +236,7 @@ fun HomeScreen(
         // Plain OCR no longer needs a MediaProjection consent at startup; the live voice feature
         // asks for screen capture itself when the user switches it on.
         if (
-            liveVoiceTranslationEnabled &&
+            liveVoiceReady &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {

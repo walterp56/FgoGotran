@@ -419,7 +419,8 @@
     <string name="voice_status_projection_missing">屏幕捕获未就绪：请回到 FGO 横屏画面后，重新启动悬浮服务并允许屏幕捕获授权</string>
     <string name="voice_status_audio_permission_missing">未授予播放声音捕获权限</string>
     <string name="voice_status_abi_unsupported">当前设备架构不受 Azure Speech SDK 支持</string>
-    <string name="voice_status_azure_key_missing">Azure Speech Key 为空</string>
+    <string name="voice_status_azure_key_missing">尚未设置 Azure Speech 密钥。\n请到「设置 → 语音设置」填写。</string>
+    <string name="voice_save_key_first">请在下方的 Azure Speech 中填写并保存密钥。</string>
     <string name="voice_status_endpoint_invalid">中国 Azure 资源端点无效</string>
     <string name="voice_status_connecting">实时语音翻译正在连接…</string>
     <string name="voice_capture_start_failed">Android 无法开始捕获游戏播放声音</string>

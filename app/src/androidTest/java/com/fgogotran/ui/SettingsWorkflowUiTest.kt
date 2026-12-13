@@ -1,7 +1,10 @@
 package com.fgogotran.ui
 
 import android.content.Intent
+import android.provider.Settings
 import android.view.ViewGroup
+import android.view.inspector.WindowInspector
+import android.widget.TextView
 import androidx.core.view.descendants
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -40,6 +43,7 @@ import androidx.compose.ui.unit.Density
 import androidx.test.platform.app.InstrumentationRegistry
 import com.fgogotran.MainActivity
 import com.fgogotran.R
+import com.fgogotran.runner.FgoRunnerService
 import com.fgogotran.data.AppThemeMode
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.storylibrary.StoryCatalogChapter
@@ -75,6 +79,62 @@ class SettingsWorkflowUiTest {
             block(activity)
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
+    @Test fun voiceSwitchesRejectMissingSavedKeyEvenWithADraft() = withActivity { activity ->
+        val repo = activity.settingsRepository
+        // Never clear a real credential or start voice features on configured devices.
+        org.junit.Assume.assumeTrue(runBlocking {
+            repo.azureSpeechKey.first().isBlank() && !repo.liveVoiceTranslationEnabled.first() &&
+                !repo.aiVoiceEnabled.first()
+        })
+        fun text(id: Int) = compose.onNodeWithText(activity.getString(id))
+        compose.onNodeWithContentDescription(activity.getString(R.string.home_settings)).performClick()
+        text(R.string.settings_auto_30).performScrollTo().performClick()
+        val live = activity.getString(R.string.voice_auto_33)
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText(live) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        text(R.string.voice_auto_33).performScrollTo().assertIsOff().performClick().assertIsOff()
+        text(R.string.voice_save_key_first).assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("Azure Speech Key"))
+            .performScrollTo().performTextReplacement("unsaved-draft")
+        text(R.string.voice_auto_29).performScrollTo().assertIsOff().performClick().assertIsOff()
+        text(R.string.voice_auto_33).performScrollTo().performClick().assertIsOff()
+        compose.onAllNodesWithText(activity.getString(R.string.voice_save_key_first)).assertCountEquals(2)
+        check(runBlocking {
+            repo.azureSpeechKey.first().isBlank() && !repo.liveVoiceTranslationEnabled.first() &&
+                !repo.aiVoiceEnabled.first()
+        })
+    }
+
+    @Test fun restoredLiveVoiceWithoutKeyShowsWarningAfterSwitchResets() = withActivity { activity ->
+        val repo = activity.settingsRepository
+        org.junit.Assume.assumeTrue(Settings.canDrawOverlays(activity) && !FgoRunnerService.serviceStarted.value &&
+            runBlocking { repo.azureSpeechKey.first().isBlank() && !repo.liveVoiceTranslationEnabled.first() })
+        val expected = activity.getString(R.string.voice_status_azure_key_missing)
+        fun visible() = compose.runOnUiThread {
+            WindowInspector.getGlobalWindowViews().filterIsInstance<TextView>().any {
+                it.isShown && it.width > 0 && it.text.toString() == expected
+            }
+        }
+        try {
+            runBlocking {
+                repo.setLiveVoiceTranslationEnabled(true)
+                check(!repo.liveVoiceReady.first())
+            }
+            // Start the service directly to exercise restoration independently of accessibility binding.
+            activity.startForegroundService(Intent(activity, FgoRunnerService::class.java))
+            compose.waitUntil(5_000) { visible() }
+            check(runBlocking { !repo.liveVoiceTranslationEnabled.first() })
+            android.os.SystemClock.sleep(2_500)
+            check(visible())
+            compose.waitUntil(1_500) { !visible() }
+            check(FgoRunnerService.serviceStarted.value)
+        } finally {
+            compose.runOnUiThread { FgoRunnerService.stopService(activity) }
+            runBlocking { repo.setLiveVoiceTranslationEnabled(false) }
         }
     }
 

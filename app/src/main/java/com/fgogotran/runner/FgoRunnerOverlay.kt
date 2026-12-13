@@ -915,7 +915,6 @@ class FgoRunnerOverlay @Inject constructor(
                     }
                 },
                 onLiveVoiceTranslationToggle = { enabled ->
-                    liveVoiceTranslationEnabled = enabled
                     onLiveVoiceTranslationToggleRequested?.invoke(enabled)
                 },
                 onCropTranslateClick = {

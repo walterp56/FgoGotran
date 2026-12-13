@@ -14,6 +14,8 @@ import com.fgogotran.analytics.AnalyticsOutboxStore
 import com.fgogotran.analytics.AnalyticsProtocol
 import com.fgogotran.overlay.DialoguePlaybackSettings
 import com.fgogotran.overlay.DialogueTextSpeed
+import com.fgogotran.speech.AzureRealtimeTranslationConfig
+import com.fgogotran.speech.setupError
 import com.fgogotran.terminology.LocalCharacterNameEntity
 import com.fgogotran.terminology.LocalGlossaryDao
 import com.fgogotran.terminology.LocalGlossaryDatabase
@@ -797,6 +799,21 @@ class SettingsRepository @Inject constructor(
     val liveVoiceTranslationEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[KEY_LIVE_VOICE_TRANSLATION_ENABLED] ?: false
     }
+
+    // Keep the key, region and endpoint from one saved snapshot, including after consent.
+    private fun Preferences.liveVoiceConfig() = AzureRealtimeTranslationConfig(
+        key = this[KEY_AZURE_SPEECH_KEY].orEmpty().trim(),
+        region = normalizeAzureSpeechRegion(this[KEY_AZURE_SPEECH_REGION] ?: DEFAULT_AZURE_SPEECH_REGION),
+        chinaEndpoint = this[KEY_AZURE_SPEECH_ENDPOINT].orEmpty().trim(),
+        targetLanguage = normalizeTargetLanguage(this[KEY_TARGET_LANGUAGE] ?: TARGET_LANGUAGE_SIMPLIFIED)
+    )
+
+    internal suspend fun readLiveVoiceConfig(): AzureRealtimeTranslationConfig =
+        context.dataStore.data.first().liveVoiceConfig()
+
+    val liveVoiceReady: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[KEY_LIVE_VOICE_TRANSLATION_ENABLED] == true && prefs.liveVoiceConfig().setupError() == null
+    }.distinctUntilChanged()
 
     /** Font size used by the draggable live-translation subtitle overlay. */
     val liveVoiceSubtitleFontSizeSp: Flow<Int> = context.dataStore.data.map { prefs ->
