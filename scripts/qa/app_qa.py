@@ -100,15 +100,56 @@ def unit_result(directory, start_ns, rc, expected=()):
         if seen else f"Gradle exit {rc} · no fresh JUnit results"))
 
 
-def lint_result(path, rc):
+# Reviewed at 62da862. Each full-only exception covers exactly one occurrence.
+# Keep source positions strict so moved or edited findings require review.
+_SRC = "app/src/main/java/com/fgogotran/"
+FULL_LINT_EXCEPTIONS = {
+    ("WrongCall", _SRC + "overlay/DialoguePlaybackView.kt", "220", "15",
+     "super.onDraw(canvas)"),
+    ("WrongConstant", _SRC + "dialoguesubtitle/DialogueSubtitleOverlay.kt", "173", "35",
+     ".setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)"),
+    ("AppCompatCustomView", _SRC + "overlay/DialoguePlaybackView.kt", "14", "57",
+     "internal class DialoguePlaybackView(context: Context) : ImageView(context) {"),
+    ("AppCompatCustomView", _SRC + "overlay/RubyTextView.kt", "17", "49",
+     "internal class RubyTextView(context: Context) : TextView(context) {"),
+}
+
+
+def lint_result(path, rc, mode):
     if not path.is_file():
         return dict(status="FAIL" if rc else "BLOCKED", detail=f"Gradle exit {rc} · no lint XML")
-    issues = ET.parse(path).getroot().findall("issue")
-    errors = [e.get("id", "?") for e in issues if e.get("severity") in ("Error", "Fatal")]
-    warnings = sum(e.get("severity") == "Warning" for e in issues)
-    return dict(status="FAIL" if rc or errors else "PASS",
-                detail=f"Gradle exit {rc} · {len(errors)} errors · {warnings} warnings · "
-                       + "app/build/reports/lint-results-debug.xml", errors=errors)
+    root = ET.parse(path).getroot()
+    if root.tag != "issues" or any(e.tag != "issue" or e.get("severity") not in
+                                  ("Fatal", "Error", "Warning", "Information", "Informational", "Ignore")
+                                  for e in root):
+        raise ValueError("Unexpected lint XML")
+    remaining = FULL_LINT_EXCEPTIONS.copy() if mode == "full" else set()
+    findings = []
+    for issue in root:
+        if issue.get("severity") not in ("Error", "Fatal"):
+            continue
+        locations = issue.findall("location")
+        loc = locations[0].attrib if locations else {}
+        source = Path(loc.get("file", "").replace("\\", "/"))
+        # Never write local absolute paths into the summary.
+        file = (ROOT / source).resolve()
+        relative = file.relative_to(ROOT).as_posix() if file.is_relative_to(ROOT) else "?"
+        key = (issue.get("id", "?"), relative, loc.get("line", "?"), loc.get("column", "?"),
+               issue.get("errorLine1", "").strip())
+        allowed = issue.get("severity") == "Error" and len(locations) == 1 and key in remaining
+        if allowed:
+            remaining.remove(key)
+        findings.append(dict(id=key[0], file=relative, line=key[2], severity=issue.get("severity"),
+                             allowed=allowed))
+    warnings = sum(e.get("severity") == "Warning" for e in root)
+    allowed_count = sum(f["allowed"] for f in findings)
+    blocking = len(findings) - allowed_count
+    report = path.name if mode == "full" else "app/build/reports/lint-results-debug.xml"
+    note = f"⚠ full 既有例外 {allowed_count} · " if allowed_count else ""
+    return dict(status="FAIL" if rc or blocking else "PASS",
+                detail=f"Gradle exit {rc} · {len(findings)} errors · {warnings} warnings · "
+                       f"{note}攔截 {blocking} · {report}",
+                errors=[f["id"] for f in findings], findings=findings, warnings=warnings)
 
 
 def gradle_home():
@@ -184,7 +225,7 @@ def step(run, name, action):
     return entry["status"] == "PASS"
 
 
-def run_checks(args, run, version, code, expected):
+def run_checks(args, run, version, code, expected, folder):
     quick = args.mode == "quick"
     # Process-local only. Never override Android owner analytics settings.
     for key in list(os.environ):
@@ -216,8 +257,12 @@ def run_checks(args, run, version, code, expected):
     step(run, "Debug build", debug)
 
     def lint():
+        if args.mode == "full":
+            # A fresh run directory prevents reusing a previous invocation's XML.
+            rc = gradle(":app:lintDebug", f"-PfgoFullLintRun={folder.name}")
+            return lint_result(folder / "lint-results-debug.xml", rc, args.mode)
         rc = gradle(":app:lintDebug")
-        return lint_result(APP / "reports/lint-results-debug.xml", rc)
+        return lint_result(APP / "reports/lint-results-debug.xml", rc, args.mode)
 
     step(run, "Lint", lint)
     if args.mode == "release":
@@ -286,7 +331,7 @@ def main():
                    complete=False, stages=[], cases=cases, expected_tests=sorted(methods.values()))
         write_json(folder / "run.json", run)
         try:
-            run_checks(args, run, version, code, run["expected_tests"])
+            run_checks(args, run, version, code, run["expected_tests"], folder)
             if identity() != (head, dirty):
                 run["stages"].append(dict(name="Source identity", status="BLOCKED", detail="Checkout changed during run"))
             run["complete"] = True

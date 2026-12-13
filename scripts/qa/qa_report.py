@@ -237,6 +237,17 @@ def render(folder):
         lines.append(f"| {s['name']} | {s['status']} | {cell(s['detail'])}{elapsed} |")
     for apk in run.get("debug", []):
         lines.append(f"| {apk['variant']} | SHA-256 | {apk['sha256']} |")
+    if host:
+        for stage in stages:
+            if stage["name"] != "Lint" or not stage.get("findings"):
+                continue
+            lines.extend(["", "## Lint 錯誤明細", ""])
+            if any(f["allowed"] for f in stage["findings"]):
+                lines.extend(["**⚠ 既有錯誤仍未修正，僅 full 允許。release 仍會攔截。**", ""])
+            for finding in stage["findings"]:
+                label = "⚠ 既有例外" if finding["allowed"] else "攔截"
+                lines.append(f"- {label} · {finding['severity']} · {cell(finding['id'])} · "
+                             f"`{cell(finding['file'])}:{cell(finding['line'])}`")
     for s in stages:
         tests = s.get("tests", [])
         if tests:

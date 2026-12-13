@@ -1,6 +1,20 @@
 // Applied only by the PC QA launcher. Gradle --offline does not constrain
 // Robolectric's separate Maven resolver. Give it an explicit local index.
 gradle.beforeProject { p ->
+    // Only full QA delegates the finding policy to app_qa.py. Keep all rules
+    // and severities intact. Real Gradle failures must still fail the run.
+    def start = p.gradle.startParameter
+    def runName = start.projectProperties['fgoFullLintRun']
+    if (p.path == ':app' && start.taskNames == [':app:lintDebug'] && runName) {
+        if (!(runName ==~ /[\w.-]+-full-\d+T\d+Z/)) {
+            throw new GradleException('Invalid full QA run directory')
+        }
+        p.pluginManager.withPlugin('com.android.application') {
+            def lint = p.extensions.getByName('android').lint
+            lint.abortOnError = false
+            lint.xmlOutput = p.rootProject.file("build/qa/${runName}/lint-results-debug.xml")
+        }
+    }
     p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { test ->
         test.environment 'FGO_HOST_QA', '1'
         test.systemProperty 'robolectric.offline', 'true'

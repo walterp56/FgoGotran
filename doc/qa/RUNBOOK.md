@@ -45,7 +45,23 @@ release 的 `$previousRelease` 須為已確認的上次正式版本本機 Git re
 
 ## 結果
 
-每輪建立 `build/qa/<版本>-<短SHA>-<模式>-<UTC>/`。先看 `REPORT.md` 的判定和未通過項目，再按需看 `checks.tsv` 的方法證據和 `results.json`。原始快照在 `run.json`。測試時間包括 JVM 初始化等成本，不能換算成手機上屏延遲。Gradle 細節另見 `app/build/reports/tests/testDebugUnitTest/` 和 `app/build/reports/lint-results-debug.xml`。
+每輪建立 `build/qa/<版本>-<短SHA>-<模式>-<UTC>/`。先看 `REPORT.md` 的判定和未通過項目，再按需看 `checks.tsv` 的方法證據和 `results.json`。原始快照在 `run.json`。測試時間包括 JVM 初始化等成本，不能換算成手機上屏延遲。JVM 細節另見 `app/build/reports/tests/testDebugUnitTest/`。
+
+### Lint 判定
+
+- **full** 仍執行完整的 `:app:lintDebug`。僅此輪的 Lint 子程序交由 QA 依本輪目錄內的 `lint-results-debug.xml` 判定。報告保留原始錯誤數，逐項標示「⚠ 既有例外」或「攔截」。FULL PASS 可能仍有已核對的錯誤。
+- **release** 使用原本的 Gradle 規則和 `app/build/reports/lint-results-debug.xml`，任何 Error 或 Fatal 都會攔截。直接執行 Gradle 也不套用 full 例外。quick 不跑 Lint。
+- **所有模式** 都不放行 Gradle 執行失敗。缺少必要的 XML 或無法解析時不可通過。舊報告保留當時的判定。
+
+僅 full 採用 [FULL_LINT_EXCEPTIONS](../../scripts/qa/app_qa.py) 中於 `62da862` 核對的四處 Error。每處限一次，規則、專案相對路徑、行、欄和該行程式碼必須吻合。位置移動、重複出現、新錯誤或嚴重性升為 Fatal 都會攔截。例外清單須經人工核對與批准，修正後移除相應條目。
+
+| 規則 | 核對位置 |
+|---|---|
+| WrongCall | DialoguePlaybackView.kt 第 220 行 |
+| WrongConstant | DialogueSubtitleOverlay.kt 第 173 行 |
+| AppCompatCustomView | DialoguePlaybackView.kt 第 14 行、RubyTextView.kt 第 17 行 |
+
+### 結束碼
 
 - **結束碼 0** 只表示本次電腦端範圍通過。沒有手機不會阻礙驗收。任何通過結果都不授權發版。
 - **結束碼 1** 表示 NO-GO。先區分程式錯誤、建置或工具失敗，保留第一筆失敗及可重現條件。
