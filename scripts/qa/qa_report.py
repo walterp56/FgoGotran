@@ -11,6 +11,8 @@ import struct
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from host_cases import evaluate, host_verdict
+
 STATUSES = ("PASS", "FAIL", "PARTIAL", "BLOCKED", "SKIPPED", "NOT RUN")
 TIMING_FIELDS = ("scenario", "setup", "pair", "stage", "baseline_ms", "candidate_ms")
 CHECK_FIELDS = ("id", "status", "observation", "evidence")
@@ -138,6 +140,7 @@ label:has(:checked)+div:hover img+img{opacity:1}</style>
 
 
 def verdict(mode, stages, checks):
+    """Schema 1 only. Preserve the device requirements of historical reports."""
     if any(s["status"] == "FAIL" for s in stages) or any(
             c["status"] == "FAIL" and c["priority"] != "P2" for c in checks):
         return "NO-GO"
@@ -169,33 +172,83 @@ def summary(rows):
     return " · ".join(f"{s} {counts[s]}" for s in STATUSES if counts[s]) or "—"
 
 
+def host_summary(folder, run, checks):
+    """Write a compact report. Full test references stay in the TSV and JSON."""
+    with (folder / "checks.tsv").open("w", encoding="utf-8", newline="") as stream:
+        fields = ["id", "kind", "title", "status", "verified", "limits", "evidence"]
+        writer = csv.DictWriter(stream, fields, delimiter="\t", extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(checks)
+    lines = ["", "## 電腦端驗收", "",
+             "本輪只驗證列出的本機行為、原始碼規則或 APK 靜態資訊。未操作手機、模擬器、FGO 或真實服務。",
+             "不代表通過實機驗收或獲准發佈。完整測試方法及證據見 [checks.tsv](checks.tsv)。", ""]
+    if checks:
+        for kind, title in (("behavior", "行為與重播"), ("source", "僅原始碼或資源"),
+                            ("artifact", "正式 APK 靜態查驗"), ("external", "範圍外")):
+            lines.append(f"- {title}　{summary(c for c in checks if c['kind'] == kind)}")
+        lines.extend(["", "| ID | 項目 | 類別 | 本機結果 | 本機檢查範圍 | 未涵蓋 |",
+                      "|---|---|---|---|---|---|"])
+        for c in checks:
+            lines.append("| " + " | ".join(cell(c[k]) for k in (
+                "id", "title", "kind", "status", "verified", "limits")) + " |")
+    else:
+        lines.append("快速模式只核對指定 JVM 範圍，未驗收完整清單。")
+    slow = sorted((t for s in run["stages"] for t in s.get("tests", []) if t.get("seconds")),
+                  key=lambda t: t["seconds"], reverse=True)[:5]
+    if slow:
+        lines.extend(["", "## 本機耗時最長的五項 JVM 測試", "",
+                      "含測試環境成本，無法推算手機 OCR 或上屏延遲。", ""])
+        lines.extend(f"- {test['seconds']:.3f} s · {cell(test['id'])}" for test in slow)
+    return lines
+
+
 def render(folder):
     run = json.loads((folder / "run.json").read_text(encoding="utf-8"))
-    checks = read_checks(folder, run["cases"])
-    times = paired_times(folder / "timings.csv")
-    if not times and any(c["id"] == "PERF-01" and c["status"] == "PASS" for c in checks):
-        raise ValueError("PERF-01 cannot pass without paired timings")
-    visual = visual_pairs(folder)
-    stages = run["stages"]
-    decision = verdict(run["mode"], stages, checks) if run["complete"] else "INCOMPLETE"
+    host = run.get("schema") == 2
+    if host:
+        stages = run["stages"]
+        checks = evaluate(run["mode"], run["cases"], stages)
+        times, visual = [], {}
+        decision = host_verdict(run["mode"], stages, checks) if run["complete"] else "INCOMPLETE"
+        observed = [t["id"] for s in stages if s["name"] == "JVM" for t in s.get("tests", [])]
+        if decision.endswith("PASS") and (not run["expected_tests"]
+                                         or sorted(observed) != sorted(run["expected_tests"])):
+            decision = "HOLD"
+    elif run.get("schema", 1) == 1:
+        checks = read_checks(folder, run["cases"])
+        times = paired_times(folder / "timings.csv")
+        if not times and any(c["id"] == "PERF-01" and c["status"] == "PASS" for c in checks):
+            raise ValueError("PERF-01 cannot pass without paired timings")
+        visual = visual_pairs(folder)
+        stages = run["stages"]
+        decision = verdict(run["mode"], stages, checks) if run["complete"] else "INCOMPLETE"
+    else:
+        raise ValueError("Unsupported QA report format")
     results = dict(run, decision=decision, cases=checks, timings=times, visual=visual)
     write_json(folder / "results.json", results)
     lines = [
-        f"# FgoGotran QA · {decision}", "",
+        f"# FgoGotran {'PC ' if host else ''}QA · {decision}", "",
         f"{run['version']} · {run['mode']} {run.get('area') or ''} · {run['started']} · `{run['head']}`", "",
         f"比較基準 {run['baseline'] or '未指定'} · 工作目錄變更 {len(run['dirty'])} 項。",
-        "只採計本輪證據。選填項目另列，通過不代表完成發佈。", "",
+        "只採計本輪證據，通過不代表完成發佈。", "",
         "## 自動檢查", "", "| 項目 | 結果 | 證據 |", "|---|---|---|"]
     for s in stages:
-        lines.append(f"| {s['name']} | {s['status']} | {cell(s['detail'])} |")
+        elapsed = f" · {s['seconds']:.2f} s" if "seconds" in s else ""
+        lines.append(f"| {s['name']} | {s['status']} | {cell(s['detail'])}{elapsed} |")
     for apk in run.get("debug", []):
         lines.append(f"| {apk['variant']} | SHA-256 | {apk['sha256']} |")
     for s in stages:
         tests = s.get("tests", [])
         if tests:
             lines.extend(["", f"**{s['name']}**　{summary(tests)}", ""])
-            lines.extend(f"- {t['status']}　{cell(t['id'])}" for t in tests if t["status"] != "PASS")
-    if checks:
+            problems = [t for t in tests if t["status"] != "PASS"]
+            problems.sort(key=lambda t: (t["status"] != "FAIL", bool(t.get("optional"))))
+            lines.extend(f"- {t['status']}　{cell(t['id'])}" for t in problems[:20])
+            if len(problems) > 20:
+                lines.append(f"- 另有 {len(problems)-20} 項，詳見 [results.json](results.json)。")
+    if host:
+        lines.extend(host_summary(folder, run, checks))
+    elif checks:
         lines.extend(["", "## 場景驗收", "",
                       "必要　" + summary(c for c in checks if c["scope"] != "optional"), "",
                       "選填　" + summary(c for c in checks if c["scope"] == "optional"), "",

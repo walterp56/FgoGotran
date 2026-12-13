@@ -1496,9 +1496,9 @@
       "apiKey": "需要自备翻译 API Key"
     },
     "installReminderTitle": "安装提醒：",
-    "installReminderBefore": "若手机提示因为Google Play Protect而无法安装，或下载包需要分包安装，可先安装",
+    "installReminderBefore": "若 Google Play Protect 拦截安装、安装包为分包格式，或无障碍服务无法开启，请用",
     "installer": "APKMirror Installer",
-    "installReminderAfter": "后再安装 FgoGotran。",
+    "installReminderAfter": "安装 FgoGotran。",
     "localReminderTitle": "电脑本地模型：",
     "localReminderBefore": "想让手机调用 Windows 电脑上的 llama.cpp 与 GGUF，可查看",
     "localGuide": "FgoGotran Local 使用指南",

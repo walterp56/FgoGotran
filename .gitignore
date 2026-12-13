@@ -71,8 +71,8 @@ PLAY_PROTECT_READINESS.md
 term_builder/voice_tune/progress.md
 term_builder/voice_tune/needs_review.tsv
 
-# Keep doc/ directories local except for the three shared QA files at the repo root.
-# Run reports and screenshots stay under build/qa/, covered by build/ above.
+# Share the host QA instructions and case map only. Generated reports, test
+# images and machine-local dependency paths stay under ignored build/ trees.
 doc/
 !/doc/
 /doc/*
@@ -81,6 +81,7 @@ doc/
 !/doc/qa/TEST_MATRIX.md
 !/doc/qa/REGRESSION_CASES.md
 !/doc/qa/RUNBOOK.md
+!/doc/qa/HOST_CASES.tsv
 
 # Local artifacts and research assets
 /docs/*

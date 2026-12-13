@@ -1,12 +1,20 @@
-"""Data-only checks for QA helpers. No driver, APK, host commands or attached device."""
+"""QA tooling only. Synthetic evidence, temporary files and no external commands."""
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
+import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from android_qa import Blocked, manifest_check, parse_instrumentation, phone_tests
-from app_qa import ROOT, unit_result
+import app_qa
+from app_qa import AREAS, OPTIONAL_METHODS, ROOT, unit_result
+from host_cases import declared_tests, host_cases, host_verdict
 from qa_report import create_inputs, paired_times, read_cases, read_checks, render, verdict, visual_pairs, write_json
 
 NAMES = ["JVM", "Debug build", "Lint", "Android instrumentation", "Signed APK", "Release baseline"]
@@ -75,7 +83,7 @@ class TestHelpers(unittest.TestCase):
             name="exportExactGeneralWireRequestsWhenFixtureIsExplicitlyProvided"/></testsuite>"""
         path.write_text(body)
         self.assertEqual(["PASS", "SKIPPED"], [x["status"] for x in unit_result(self.folder, 0, 0)["tests"]])
-        self.assertEqual("FAIL", unit_result(self.folder, path.stat().st_mtime_ns + 1, 0)["status"])
+        self.assertEqual("BLOCKED", unit_result(self.folder, path.stat().st_mtime_ns + 1, 0)["status"])
         path.write_text(body.replace('name="a"/>', 'name="a"><failure/></testcase>'))
         self.assertEqual("FAIL", unit_result(self.folder, 0, 0)["status"])
 
@@ -149,6 +157,141 @@ class TestHelpers(unittest.TestCase):
         write_json(self.folder / "run.json", fixture)
         self.assertEqual("INCOMPLETE", render(self.folder))
         self.assertIn("INCOMPLETE", (self.folder / "REPORT.md").read_text(encoding="utf-8"))
+
+    def test_case_map_resolves_exact_kotlin_and_java_methods(self):
+        folder = ROOT / "doc/qa"
+        methods = declared_tests(ROOT)
+        self.assertTrue(set(OPTIONAL_METHODS) <= methods.keys())
+        cases = host_cases(folder, methods, read_cases(folder))
+        self.assertEqual(len(cases), 69)
+        self.assertIn("AppThemeModeTest#systemModeTracksBothPhoneThemes", methods)
+        selected = {name for case in cases for name in case["tests"]}
+        self.assertTrue(selected.isdisjoint(methods[key] for key in OPTIONAL_METHODS))
+        for method in ("bilingualRowsStayVisible", "lateReplyCannotReplaceCurrentRows",
+                       "apiReplayRejectsInvalidRepliesAndRecovers"):
+            self.assertTrue(any(name.endswith("#"+method) for name in selected))
+        for area in AREAS.values():
+            self.assertTrue(declared_tests(ROOT, area.split()).items() <= methods.items())
+        with self.assertRaisesRegex(ValueError, "references missing"):
+            host_cases(folder, {}, read_cases(folder))
+        with self.assertRaisesRegex(ValueError, "complete case catalog"):
+            host_cases(folder, methods, read_cases(folder)[:-1])
+
+    def test_prompt_replay_has_portable_inputs(self):
+        inputs = ROOT / "app/src/test/resources/qa/general-prompt-cases.json"
+        data = json.loads(inputs.read_text(encoding="utf-8"))
+        self.assertEqual(data["targets"], ["zh-Hans", "zh-Hant", "en"])
+        self.assertEqual(len({c["id"] for c in data["cases"]}), len(data["cases"]))
+        self.assertTrue(all(c["checks"] and (c.get("source") or c.get("rows")) for c in data["cases"]))
+        self.assertTrue({"name", "choices", "dialogue_rows", "summon", "dialogue"} <=
+                        {c["mode"] for c in data["cases"]})
+
+    def test_cli_rejects_device_flags_and_preview_has_no_side_effects(self):
+        with patch.object(sys, "argv", ["qa", "--mode", "full"]), redirect_stdout(StringIO()):
+            self.assertEqual(app_qa.main(), 0)
+        for flag in (["--install-debug"], ["--device-serial", "fixture"]):
+            with patch.object(sys, "argv", ["qa", "--mode", "full"] + flag), redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    app_qa.arguments()
+
+    def test_cold_gradle_cache_cannot_trigger_network_bootstrap(self):
+        with patch.dict(os.environ, {"GRADLE_USER_HOME": str(self.folder)}):
+            with self.assertRaises(Blocked):
+                app_qa.cached_gradle()
+
+    def test_qa_gradle_flags_and_dependency_failure(self):
+        with patch.dict(os.environ), patch.object(app_qa, "local_jdk", return_value=self.folder), \
+                patch.object(app_qa, "cached_gradle", return_value="mock-gradle"), \
+                patch.object(app_qa, "command", return_value=(1, "QA missing local Robolectric runtime")) as call:
+            with self.assertRaisesRegex(Blocked, "Robolectric"):
+                app_qa.gradle(":app:testDebugUnitTest")
+            argv = call.call_args.args[0]
+            self.assertEqual(argv[0], "mock-gradle")
+            self.assertIn("--offline", argv)
+            self.assertIn("-Pandroid.builder.sdkDownload=false", argv)
+            self.assertIn("-Porg.gradle.java.installations.auto-download=false", argv)
+            self.assertEqual(argv[argv.index("--init-script")+1], str(ROOT / "scripts/qa/host.init.gradle"))
+
+    def test_missing_or_duplicate_test(self):
+        path = self.folder / "TEST-sample.xml"
+        entry = '<testcase classname="com.example.Mock" name="a" time="0.123"/>'
+        path.write_text("<testsuite>" + entry + "</testsuite>")
+        partial = unit_result(self.folder, 0, 0, ["com.example.Mock#a", "com.example.Mock#b"])
+        self.assertEqual("BLOCKED", partial["status"])
+        self.assertEqual("NOT RUN", partial["tests"][-1]["status"])
+        path.write_text("<testsuite>" + entry * 2 + "</testsuite>")
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            unit_result(self.folder, 0, 0)
+
+    def test_mock_coordinator_stays_on_pc(self):
+        # A mocked Gradle call emits only temporary synthetic files.
+        args = SimpleNamespace(mode="full", area=None)
+        calls = []
+        run = {"stages": []}
+        def mock_gradle(*tasks):
+            calls.append(tasks[0])
+            self.assertEqual(os.environ.get("FGO_HOST_QA"), "1")
+            self.assertNotIn("FGO_TRANSLATION_EVAL_RESPONSES", os.environ)
+            if tasks[0] == ":app:testDebugUnitTest":
+                path = self.folder / "test-results/testDebugUnitTest/TEST-fake.xml"
+                path.parent.mkdir(parents=True)
+                path.write_text('<testsuite><testcase classname="mock.C" name="x"/></testsuite>')
+                os.utime(path, (2_000_000_000, 2_000_000_000))
+            elif tasks[0] == ":app:assembleDebug":
+                path = self.folder / "outputs/apk/debug/app-debug.apk"
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"mock")
+            elif tasks[0] == ":app:lintDebug":
+                path = self.folder / "reports/lint-results-debug.xml"
+                path.parent.mkdir(parents=True)
+                path.write_text('<issues/>')
+            return 0
+        with patch.dict(os.environ, {"FGO_TRANSLATION_EVAL_RESPONSES": "unused"}), \
+                patch.object(app_qa, "APP", self.folder), patch.object(app_qa, "gradle", mock_gradle), \
+                redirect_stdout(StringIO()):
+            app_qa.run_checks(args, run, "sample", 1, ["mock.C#x"])
+        self.assertEqual(calls, [":app:testDebugUnitTest", ":app:assembleDebug", ":app:lintDebug"])
+        self.assertEqual(["PASS"]*3, [stage["status"] for stage in run["stages"]])
+
+    def test_host_gates_and_refresh_ignore_manual_overrides(self):
+        folder = ROOT / "doc/qa"
+        methods = declared_tests(ROOT)
+        cases = host_cases(folder, methods, read_cases(folder))
+        tests = [dict(id=value, status="SKIPPED" if key in OPTIONAL_METHODS else "PASS",
+                      optional=key in OPTIONAL_METHODS) for key, value in methods.items()]
+        stages = [dict(name=n, status="PASS", detail="synthetic") for n in NAMES[:3]]
+        stages[0]["tests"] = tests
+        run = dict(schema=2, mode="full", version="fixture", head="fake", started="t0", complete=True,
+                   dirty=[], changed=[], cases=cases, baseline="", stages=stages,
+                   expected_tests=sorted(methods.values()))
+        def refresh():
+            write_json(self.folder / "run.json", run)
+            return render(self.folder)
+
+        self.assertEqual(refresh(), "FULL PASS")
+        checks = json.loads((self.folder / "results.json").read_text(encoding="utf-8"))["cases"]
+        self.assertTrue(all(c["status"] == "NOT RUN" for c in checks if c["kind"] in ("artifact", "external")))
+        self.assertEqual(host_verdict("quick", stages[:1], []), "QUICK PASS")
+        self.assertEqual(host_verdict("full", stages, []), "HOLD")
+        self.assertEqual(host_verdict("full", stages[:-1], checks), "HOLD")
+        missing = tests.pop()
+        self.assertEqual(refresh(), "HOLD")
+        tests.append(missing)
+        replay = next(t for t in tests if t["id"].endswith("#lateReplyCannotReplaceCurrentRows"))
+        for status, decision in (("SKIPPED", "HOLD"), ("FAIL", "NO-GO")):
+            replay["status"] = status
+            self.assertEqual(refresh(), decision)
+            (self.folder / "checks.tsv").write_text("PASS")
+            self.assertEqual(render(self.folder), decision)
+        replay["status"] = "PASS"
+        run["mode"] = "release"
+        self.assertEqual(refresh(), "HOLD")
+        stages.extend(dict(name=n, status="PASS", detail="synthetic") for n in NAMES[-2:])
+        self.assertEqual(refresh(), "RELEASE CHECK PASS")
+        stages[-1]["status"] = "BLOCKED"
+        self.assertEqual(refresh(), "HOLD")
+        run["complete"] = False
+        self.assertEqual(refresh(), "INCOMPLETE")
 
 
 if __name__ == "__main__":

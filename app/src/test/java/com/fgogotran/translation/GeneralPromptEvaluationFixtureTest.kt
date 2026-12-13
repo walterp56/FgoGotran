@@ -12,9 +12,18 @@ import kotlin.test.assertTrue
 /** Offline fixtures call production general builders, never a provider or the Sakura builder. */
 class GeneralPromptEvaluationFixtureTest {
     private val root = generateSequence(File(requireNotNull(System.getProperty("user.dir"))).absoluteFile) { it.parentFile }
-        .first { File(it, "tools/translation_eval/cases.json").isFile }
-    private val casesFile = System.getenv("FGO_TRANSLATION_EVAL_CASES")?.takeIf(String::isNotBlank)?.let(::File)
-        ?: File(root, "tools/translation_eval/cases.json")
+        .first { File(it, "app/build.gradle.kts").isFile }
+    private val hostQa = System.getenv("FGO_HOST_QA") == "1"
+    private val bundledCases = File(root, "app/src/test/resources/qa/general-prompt-cases.json")
+    // The local evaluation workflow can still supply its own files outside host QA.
+    private fun evaluationSetting(key: String): String? =
+        if (hostQa) null else System.getenv(key)?.takeIf(String::isNotBlank)
+
+    private val casesFile = if (hostQa) bundledCases else {
+        evaluationSetting("FGO_TRANSLATION_EVAL_CASES")?.let(::File)
+            ?: File(root, "tools/translation_eval/cases.json").takeIf { it.isFile }
+            ?: bundledCases
+    }
     private val fixture = Json.parseToJsonElement(casesFile.readText(Charsets.UTF_8)).jsonObject
     private val cases = fixture.getValue("cases").jsonArray.map(JsonElement::jsonObject)
     private val targets = fixture.getValue("targets").jsonArray.map { it.jsonPrimitive.content }
@@ -25,11 +34,15 @@ class GeneralPromptEvaluationFixtureTest {
     @Test
     fun `export production general prompt pairs for every fixture and target`() {
         assertEquals(listOf("zh-Hans", "zh-Hant", "en"), targets)
+        assertTrue(cases.isNotEmpty())
+        if (casesFile == bundledCases) {
+            assertTrue(cases.map { it.text("mode") }.containsAll(listOf("dialogue", "name", "choices", "dialogue_rows")))
+        }
         assertEquals(cases.size, cases.map { it.text("id") }.distinct().size)
         assertTrue(cases.all { it.getValue("checks").jsonArray.isNotEmpty() })
         val requests = requests()
         assertEquals(cases.size * targets.size, requests.size)
-        val variant = System.getenv("FGO_TRANSLATION_EVAL_VARIANT")?.trim().orEmpty().ifEmpty { "current" }
+        val variant = evaluationSetting("FGO_TRANSLATION_EVAL_VARIANT")?.trim().orEmpty().ifEmpty { "current" }
         val artifact = buildJsonObject {
             put("schema_version", 1)
             put("scope", "general_non_sakura")
@@ -53,9 +66,12 @@ class GeneralPromptEvaluationFixtureTest {
             put("requests", JsonArray(requests))
             put("scene_system_checks", JsonArray(targets.map(::sceneSystemCheck)))
         }
-        val customOutput = System.getenv("FGO_TRANSLATION_EVAL_EXPORT")?.takeIf(String::isNotBlank)
-        val destination = customOutput?.let(::File)
-            ?: File(root, "app/build/reports/translation-eval/prompts.json")
+        val customOutput = evaluationSetting("FGO_TRANSLATION_EVAL_EXPORT")
+        val destination = when {
+            hostQa -> File(root, "app/build/reports/qa/general-prompts.json")
+            customOutput != null -> File(customOutput)
+            else -> File(root, "app/build/reports/translation-eval/prompts.json")
+        }
         if (customOutput != null) require(!destination.exists()) { "Use a new explicit export path" }
         destination.parentFile?.mkdirs()
         destination.writeText(Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), artifact) + "\n", Charsets.UTF_8)
@@ -179,7 +195,7 @@ class GeneralPromptEvaluationFixtureTest {
 
     @Test
     fun `validate imported recorded outputs with production contracts when explicitly provided`() {
-        val input = System.getenv("FGO_TRANSLATION_EVAL_RESPONSES")?.takeIf(String::isNotBlank) ?: return
+        val input = evaluationSetting("FGO_TRANSLATION_EVAL_RESPONSES") ?: return
         val inputFile = File(input)
         val document = Json.parseToJsonElement(inputFile.readText(Charsets.UTF_8)).jsonObject
         assertEquals(1, document.getValue("schema_version").jsonPrimitive.int)

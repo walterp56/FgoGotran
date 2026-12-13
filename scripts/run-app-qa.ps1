@@ -1,4 +1,4 @@
-# Planning is read-only. -Run is deliberately separate from device installation.
+# Host-only QA. Without -Run even local builds and reports are disabled.
 [CmdletBinding()]
 param(
     [ValidateSet('quick', 'full', 'release', 'report')]
@@ -7,8 +7,6 @@ param(
     [string]$Area,
     [string]$CompareTo,
     [string]$SignedApk,
-    [string]$DeviceSerial,
-    [switch]$InstallDebug,
     [string]$RunDir,
     [switch]$Run,
     [string]$Python
@@ -27,8 +25,6 @@ $cli = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'qa\app_qa.py'), '--mode',
 if ($Area) { $cli += @('--area', $Area.ToLowerInvariant()) }
 if ($CompareTo) { $cli += @('--compare-to', $CompareTo) }
 if ($SignedApk) { $cli += @('--signed-apk', $SignedApk) }
-if ($DeviceSerial) { $cli += @('--device-serial', $DeviceSerial) }
-if ($InstallDebug) { $cli += '--install-debug' }
 if ($Run) { $cli += '--run' }
 if ($RunDir) { $cli += @('--run-dir', $RunDir) }
 

@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "targets": ["zh-Hans", "zh-Hant", "en"],
+  "cases": [
+    {
+      "id": "polite_dialogue",
+      "mode": "dialogue",
+      "speaker": "マシュ",
+      "speaker_targets": {"zh-Hans": "玛修", "zh-Hant": "瑪修", "en": "Mash"},
+      "source": "先輩、次の駅で降りましょう。",
+      "checks": ["Keep the address and the polite suggestion."]
+    },
+    {
+      "id": "conditional_voice",
+      "mode": "dialogue",
+      "speaker": "紅閻魔",
+      "source": "お茶の用意ができたでち。",
+      "checks": ["Keep the speaker's characteristic register."]
+    },
+    {
+      "id": "neutral_voice",
+      "mode": "dialogue",
+      "speaker": "紅閻魔",
+      "source": "……まだ熱い。",
+      "checks": ["Keep the pause without adding an absent verbal tic."]
+    },
+    {
+      "id": "new_speaker_after_tic",
+      "mode": "dialogue",
+      "speaker": "旅人",
+      "source": "一杯ください。",
+      "previous": [
+        {
+          "speaker": "紅閻魔",
+          "source": "お茶でち。",
+          "translations": {"zh-Hans": "茶来了。", "zh-Hant": "茶來了。", "en": "Here's the tea."}
+        }
+      ],
+      "checks": ["Use the previous turn for reference only."]
+    },
+    {
+      "id": "uncertain_label",
+      "mode": "name",
+      "source": "旅人（？）",
+      "checks": ["Keep the uncertainty marker."]
+    },
+    {
+      "id": "plural_name",
+      "mode": "name",
+      "source": "エリザベートたち",
+      "glossary": [
+        {"source": "エリザベート", "targets": {"zh-Hans": "伊丽莎白", "zh-Hant": "伊莉莎白", "en": "Elizabeth"}}
+      ],
+      "checks": ["Keep the group meaning and use the glossary for the base name."]
+    },
+    {
+      "id": "ruby_and_fragment",
+      "mode": "dialogue",
+      "source": "あの星〈ほし〉が、もし……",
+      "checks": ["Keep the reading and unfinished thought."]
+    },
+    {
+      "id": "choice_and_order",
+      "mode": "choices",
+      "speaker": "紅閻魔",
+      "rows": ["駅へ向かう", "ここで待つ"],
+      "checks": ["Keep both player choices in order without the speaker's voice."]
+    },
+    {
+      "id": "configured_master_female",
+      "mode": "dialogue",
+      "player_name": "試験一号",
+      "player_gender": "female",
+      "source": "マスター、試験一号の札をどうぞ。",
+      "checks": ["Use the configured player gender when relevant."]
+    },
+    {
+      "id": "configured_master_male",
+      "mode": "dialogue",
+      "player_name": "試験二号",
+      "player_gender": "male",
+      "source": "マスター、試験二号の札をどうぞ。",
+      "checks": ["Use the configured player gender when relevant."]
+    },
+    {
+      "id": "explicit_dialogue_rows",
+      "mode": "dialogue_rows",
+      "rows": ["窓を開けて。", "風の音が聞こえるよ。"],
+      "checks": ["Keep the two rows in order as dialogue."]
+    },
+    {
+      "id": "summon_without_name",
+      "mode": "summon",
+      "source": "……よろしく、マスター。",
+      "previous": [
+        {
+          "source": "ようやく会えたね。",
+          "translations": {"zh-Hans": "终于见面了。", "zh-Hant": "終於見面了。", "en": "We finally meet."}
+        }
+      ],
+      "checks": ["Do not invent a speaker label or repeat the previous line."]
+    }
+  ]
+}

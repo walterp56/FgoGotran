@@ -1,0 +1,28 @@
+// Applied only by the PC QA launcher. Gradle --offline does not constrain
+// Robolectric's separate Maven resolver. Give it an explicit local index.
+gradle.beforeProject { p ->
+    p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { test ->
+        test.environment 'FGO_HOST_QA', '1'
+        test.systemProperty 'robolectric.offline', 'true'
+        test.doFirst {
+            def repo = new File(System.getProperty('user.home'), '.m2/repository/org/robolectric/android-all-instrumented')
+            def index = new Properties()
+            repo.listFiles()?.findAll { it.isDirectory() }?.each { version ->
+                def jar = new File(version, "android-all-instrumented-${version.name}.jar")
+                if (jar.isFile()) {
+                    index.setProperty("org.robolectric:android-all-instrumented:${version.name}", jar.absolutePath)
+                }
+            }
+            if (index.isEmpty()) {
+                throw new GradleException('QA missing local Robolectric runtime')
+            }
+            def manifest = new File(test.temporaryDir, 'host-robolectric.properties')
+            manifest.withOutputStream { index.store(it, null) }
+            test.systemProperty 'robolectric-deps.properties', manifest.absolutePath
+            // Local replay servers bind to loopback. Never resolve provider hostnames.
+            def hosts = new File(test.temporaryDir, 'host-qa-hosts')
+            hosts.setText('127.0.0.1 localhost\n::1 localhost\n', 'US-ASCII')
+            test.systemProperty 'jdk.net.hosts.file', hosts.absolutePath
+        }
+    }
+}

@@ -1526,9 +1526,9 @@
       "apiKey": "You provide your own translation API key"
     },
     "installReminderTitle": "Install note: ",
-    "installReminderBefore": "If installation is blocked by Google Play Protect, or the package requires split installation, install",
+    "installReminderBefore": "Use",
     "installer": "APKMirror Installer",
-    "installReminderAfter": "first, then install FgoGotran.",
+    "installReminderAfter": "to install FgoGotran if Google Play Protect blocks the installation, if the package is split, or if the accessibility service cannot be enabled.",
     "localReminderTitle": "Local model on your PC: ",
     "localReminderBefore": "To use llama.cpp and GGUF on a Windows PC with your phone, see the",
     "localGuide": "FgoGotran Local Guide",

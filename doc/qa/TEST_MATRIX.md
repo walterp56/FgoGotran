@@ -1,8 +1,8 @@
 # FgoGotran Android 發版前功能驗收
 
-配合 [執行手冊](RUNBOOK.md) 和 [回歸案例](REGRESSION_CASES.md) 使用。每次按目前介面、版本差異及受影響的功能增補場景。以下是待驗證的行為，表內沒有預先通過的項目。
+這是完整的玩家操作與驗收標準。電腦端 QA 只執行 [本機對照表](HOST_CASES.tsv) 的子項。請按 [執行手冊](RUNBOOK.md) 解讀結果。下方涉及實機、遊戲及服務商的步驟僅供另行授權的人工驗收參考，電腦端不執行，也不以這些步驟作為通過條件。
 
-- `full` 同時適用於完整測試和發版驗收。`release` 另驗正式 APK。`optional` 需要指定環境或另行授權。P0 關乎主要功能、資料或私隱，P1 為重要行為，P2 為次要體驗。
+- Scope 是原始場景分類。各模式的本機驗證範圍見對照表。P0 關乎主要功能、資料或私隱，P1 為重要行為，P2 為次要體驗。
 - 先記錄版本、裝置、伺服器、介面與譯文語言、OCR 引擎、劇情包版本及測試素材代號。每列分別記錄已做及未做的子項。只有部分語言、部分模式或單一輸入通過時，應列出缺口。打勾前保留可核對的截圖、測試方法、計數、時間點或已遮蔽的觀察結果。
 - 優先使用專用測試環境、已核准的遊戲回放、可重現的本機回應及測試包。切勿代替玩家選劇情分支、消耗道具或實際召喚。靜態截圖、模擬回應及程式碼檢查須列明驗證範圍。無法證明現場操作、真實 API 或音訊結果時，保留未驗項目。
 - 系統權限、裝置寫入、付費呼叫、外部服務及資料清除依本次授權辦理。移除、覆寫、錯誤注入和中斷下載只在獲准的隔離環境以可丟棄資料執行。不得清除使用者現有設定、紀錄或套件。結束時核對測試前後狀態。證據不得包含金鑰、私人紀錄或擁有者設定值。
@@ -57,11 +57,11 @@
 | REL-02 | P0 | release | 正式版升級 | 另獲裝置授權後，在已裝上版正式包的專用裝置以同簽章覆蓋升級。用虛構設定及測試章節檢查首開與重啟。 | 既有偏好、語言及相容劇情包可用。遇簽章衝突停止，不解除安裝。記錄前後版本與遷移結果。 |
 | REL-03 | P0 | release | 正式版基本驗收 | 在獲准的乾淨測試裝置確認同雜湊正式 APK 首開、權限提示、服務啟停、OCR、離線對話、選項、LOG 與關鍵變更。 | 實際縮減後的正式版無啟動或原生元件錯誤，核心流程有輸出。僅為檢查統計標記不得安裝或啟動。保留實測與未驗項目。 |
 
-## 如何找現有測試
+## 另行驗收時如何找現有測試
 
 以下以 `app/src/test/java/com/fgogotran/` 為本機測試根目錄，裝置測試位於 `app/src/androidTest/java/com/fgogotran/`。每次先確認最新檔案及前置條件。裝置安裝注意事項見 [Android 測試說明](../../app/src/androidTest/README.md)。
 
 - UI、服務與語音開關可先查裝置的 `ui/HomeScreenUiTest.kt`、`ui/SettingsWorkflowUiTest.kt` 及 `ui/component/`，再查本機的 `runner/`、`ui/overlay/`、`speech/`、`voice/`。無金鑰案例有條件跳過。還需從真正的懸浮選單操作。
 - 顯示與校正可查裝置的 `overlay/ChoiceExitDeviceRenderTest.kt`、`overlay/DialoguePlaybackRenderTest.kt` 和 `translation/GlossaryOcrDeviceTest.kt`。固定素材只能證明該段繪製或查詢，遊戲內對位仍需看實際畫面。
 - 翻譯入口與字幕可查本機的 `translation/ManualTranslationRefreshWorkflowTest.kt`、`story/`、`ocr/`、`crop/`、`battle/BattleSubtitleDeliveryQueueTest.kt`、`dialoguesubtitle/DialogueSubtitlePresentationStateTest.kt`。讀取原始碼的斷言未測量裝置上的擷取或請求。
-- 請求、劇情庫及套件可查本機的 `network/ApiEndpointPolicyTest.kt`、`translation/GeneralTranslationResponseContractTest.kt`、`storylibrary/StoryChapterResolverTest.kt`、`storylibrary/StoryApiFallbackGuardTest.kt`、`update/AppChangelogSelectionTest.kt`、`analytics/AnalyticsBuildGateTest.kt`。劇情庫獨立於舊 Chapter。套件最終核對依本機 `.agents/app-release-manager.md`。
+- 請求、劇情庫及套件可查本機的 `network/ApiEndpointPolicyTest.kt`、`translation/GeneralTranslationResponseContractTest.kt`、`storylibrary/StoryChapterResolverTest.kt`、`storylibrary/StoryApiFallbackGuardTest.kt`、`update/AppChangelogSelectionTest.kt`、`analytics/AnalyticsBuildGateTest.kt`。劇情庫獨立於舊 Chapter。正式發佈另依擁有者的發版流程處理。

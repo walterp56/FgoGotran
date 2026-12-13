@@ -201,6 +201,58 @@ class RubySpacingGraphicsTest {
         } finally { renderer.releaseBuffers() }
     }
 
+    /** Replay the row boundary on the actual composite, including the expanded ruby band. */
+    @Test fun bilingualRowsStayVisible() = withFonts {
+        val source = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+        val renderer = OverlayRenderer(RuntimeEnvironment.getApplication())
+        val bounds = FgoViewportLayout.regionsForScreen(source.width, source.height).dialogueRender
+        val region = ClassifiedRegion(TextRegion.DIALOGUE_BOX, emptyList(), bounds, OcrEngineId.PADDLE_OCR)
+        val japanese = "星見台〈カルデア〉はあの丘の向こうです。\n先輩、夜明けまでに帰りましょう。"
+        val translations = listOf(
+            "zh-Hant" to "觀星臺〈迦勒底〉就在那座山丘的另一邊。\n前輩，我們要在黎明〈破曉〉之前回去。",
+            "zh-Hans" to "观星台〈迦勒底〉就在那座山丘的另一边。\n前辈，我们要在黎明〈破晓〉之前回去。",
+            "en" to "The observatory〈Chaldea〉 is just beyond that hill.\n" +
+                "Senpai, we should make our way back to the observatory before dawn〈sunrise〉."
+        )
+        try {
+            for ((locale, text) in translations) {
+                val input = RenderInstruction(region, text, japanese, targetLocale = locale, showOriginalText = true)
+                val settings = DialoguePlaybackSettings(DialogueTextSpeed.NORMAL)
+                renderer.prepareDialoguePlayback(source, listOf(input), settings).use { frame ->
+                    val panel = frame.panels.single()
+                    assertEquals(japanese.lines(), panel.originalRows.map { it.text }, locale)
+                    assertEquals(RubyRenderText.body(text).lines(), panel.rows.map { it.text }, locale)
+                    val partial = requireNotNull(frame.bitmap.copy(Bitmap.Config.ARGB_8888, true))
+                    try {
+                        frame.drawReveal(Canvas(partial), panel.rows.first().text.length)
+                        for (i in 0..1) {
+                            val row = panel.rows[i]
+                            val layers = listOf(row.layer, row.readings.single().layer, panel.originalRows[i].layer)
+                            for (layer in layers) {
+                                val label = "$locale row $i at ${layer.left},${layer.top}"
+                                assertTrue(panel.bounds.contains(layer.left, layer.top,
+                                    layer.left + layer.bitmap.width, layer.top + layer.bitmap.height), label)
+                                assertTrue(hasVisibleInk(frame.bitmap, layer), "Missing final ink: $label")
+                                assertEquals(i == 0, hasVisibleInk(partial, layer), "Wrong row at first boundary: $label")
+                            }
+                        }
+                    } finally { partial.recycle() }
+                }
+            }
+        } finally { renderer.releaseBuffers(); source.recycle() }
+    }
+
+    private fun hasVisibleInk(composite: Bitmap, layer: DialoguePlaybackFrame.Layer): Boolean {
+        // Sample glyph interiors only. Both white and cyan stand out from the dark plate.
+        val mask = layer.bitmap.pixels()
+        val pixels = IntArray(mask.size)
+        val width = layer.bitmap.width
+        composite.getPixels(pixels, 0, width, layer.left, layer.top, width, layer.bitmap.height)
+        return mask.indices.any { p ->
+            Color.alpha(mask[p]) > 180 && Color.green(mask[p]) > 160 && Color.green(pixels[p]) > 120
+        }
+    }
+
     @Test fun `long bilingual choice stays selectable and impossible choice leaves game pixels visible`() = withFonts {
         val width = 1280
         val height = 720

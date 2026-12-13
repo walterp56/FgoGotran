@@ -39,6 +39,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
@@ -58,6 +59,7 @@ class GlossaryOcrTranslationIntegrationTest {
     private val requests = mutableListOf<String>()
     private val answers = ArrayDeque<String>()
     private val rawAnswers = ArrayDeque<String>()
+    private var responseStatus = HttpStatusCode.OK
     private val sentRequests = mutableListOf<HttpRequestData>()
     private val nikitich = CharacterNameEntity(jpName = "ニキチッチ", cnName = "尼基季奇", enName = "Nikitich", gender = "女性")
     private val nobbu = CharacterNameEntity(jpName = "ノッブ", cnName = "阿信", enName = "Nobu")
@@ -87,7 +89,7 @@ class GlossaryOcrTranslationIntegrationTest {
                 check(answers.isNotEmpty() || rawAnswers.isNotEmpty()) { "Unexpected API request: ${requests.last()}" }
                 val response = rawAnswers.removeFirstOrNull()
                     ?: """{"choices":[{"message":{"content":${Json.encodeToString(answers.removeFirst())}},"finish_reason":"stop"}]}"""
-                return HttpResponseData(HttpStatusCode.OK, GMTDate(), headersOf(HttpHeaders.ContentType, "application/json"),
+                return HttpResponseData(responseStatus, GMTDate(), headersOf(HttpHeaders.ContentType, "application/json"),
                     HttpProtocolVersion.HTTP_1_1, ByteReadChannel(response), callContext())
             }
         }
@@ -207,6 +209,39 @@ class GlossaryOcrTranslationIntegrationTest {
             }
         }
         assertEquals(backends.size * 2, requests.size)
+    }
+
+    @Test(timeout = 30_000) fun apiReplayRejectsInvalidRepliesAndRecovers() = runBlocking {
+        val profile = settings.apiProfile.first()
+        suspend fun reject(status: HttpStatusCode, rawBody: String, expected: String) {
+            val before = requests.size
+            responseStatus = status
+            rawAnswers += rawBody
+            val error = assertFailsWith<Exception> { translator.testApiSettings(profile) }
+            assertContains(error.message.orEmpty(), expected)
+            assertEquals(before + 1, requests.size, "unexpected retry for $status")
+            assertTrue(rawAnswers.isEmpty())
+        }
+        for (code in listOf(401, 429, 500)) {
+            // Even a valid-looking translation must be discarded when the HTTP status fails.
+            val body = """{"error":{"message":"fixture-$code"},"choices":[{"message":{"content":"不应显示。"}}]}"""
+            reject(HttpStatusCode.fromValue(code), body, "fixture-$code")
+        }
+        reject(HttpStatusCode.OK, """{"choices":[""", "non-JSON response")
+        reject(HttpStatusCode.OK, """{"choices":[{"message":{"content":" "}}]}""", "empty or unsupported response")
+
+        responseStatus = HttpStatusCode.OK
+        answers += "御主，我们回迦勒底吧。"
+        val recovered = translator.testApiSettings(profile)
+        assertContains(recovered.translatedText, "迦勒底")
+        assertEquals(6, requests.size)
+        for (request in requests) {
+            val body = Json.parseToJsonElement(request).jsonObject
+            assertEquals(profile.model, body.getValue("model").jsonPrimitive.content)
+            val messages = body.getValue("messages").jsonArray
+            assertEquals(listOf("system", "user"), messages.map { it.jsonObject.getValue("role").jsonPrimitive.content })
+            assertContains(messages.last().jsonObject.getValue("content").jsonPrimitive.content, "カルデア")
+        }
     }
 
     @Test(timeout = 30_000) fun automaticOpenAiBudgetChangesWithTheTask() = runBlocking {
