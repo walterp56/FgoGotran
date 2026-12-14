@@ -108,6 +108,7 @@ import com.fgogotran.util.framePixels
 import com.fgogotran.util.read
 import com.fgogotran.voice.AiVoiceService
 import com.fgogotran.voice.PreparedVoiceTarget
+import com.fgogotran.voice.VoiceDialoguePolicy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -3354,17 +3355,23 @@ class FgoAccessibilityService : AccessibilityService() {
         // The dialogue box shows the unpacked warning instead of a translation: never speak
         // the API result that was replaced.
         if (sceneTranslation.warning != null) return
-        val renderedDialogue = sceneTranslation.dialogue?.trustedForContext == true &&
-            instructions.any {
+        val dialogueResult = sceneTranslation.dialogue
+        val renderedDialogue = VoiceDialoguePolicy.canSpeakRenderedDialogue(
+            renderedDialogue = dialogueResult != null && instructions.any {
                 it.region.region == TextRegion.DIALOGUE_BOX && it.translatedText.isNotBlank()
-            }
+            },
+            trustedForContext = dialogueResult?.trustedForContext == true,
+            // A chapter-pack line is stored rather than translated, so it stays out of the
+            // prompt context; it is still the committed line on screen and must be spoken.
+            chapterPack = sceneTranslation.chapterPack
+        )
         val speakerName = if (renderedDialogue) {
             voiceSpeakerForDialogue(sceneSource.input.name)
         } else {
             null
         }
         val translatedDialogue = if (speakerName != null) {
-            sceneTranslation.dialogue?.translatedText?.trim()?.takeIf { it.isNotBlank() }
+            dialogueResult?.translatedText?.trim()?.takeIf { it.isNotBlank() }
         } else {
             null
         }
