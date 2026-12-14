@@ -67,6 +67,16 @@ class AppAnalytics @Inject constructor(
     private sealed interface Recording {
         data class Profile(val uiLanguage: String, val foregroundDate: String?) : Recording
         data class Success(val facts: AnalyticsSuccess, val uiLanguage: String) : Recording
+        data class Counter(
+            val date: String,
+            val attempts: Long,
+            val successes: Long,
+            val failures: Long,
+            val storyRenders: Long = 0,
+            val storyFallbacks: Long = 0,
+            val backendAttempts: Map<String, Long> = emptyMap(),
+            val backendSuccesses: Map<String, Long> = emptyMap()
+        ) : Recording
     }
     private val recordings by lazy { Channel<Recording>(Channel.UNLIMITED) }
 
@@ -76,9 +86,26 @@ class AppAnalytics @Inject constructor(
             reportingScope.launch {
                 for (recording in recordings) {
                     try {
+                        if (recording is Recording.Counter) {
+                            settingsRepository.updateAnalyticsOutbox { current ->
+                                current.withCounters(
+                                    recording.date,
+                                    recording.attempts,
+                                    recording.successes,
+                                    recording.failures,
+                                    recording.storyRenders,
+                                    recording.storyFallbacks,
+                                    recording.backendAttempts,
+                                    recording.backendSuccesses
+                                )
+                            }
+                            v2Uploader.requestFlush()
+                            continue
+                        }
                         val uiLanguage = when (recording) {
                             is Recording.Profile -> recording.uiLanguage
                             is Recording.Success -> recording.uiLanguage
+                            is Recording.Counter -> error("handled above")
                         }
                         val profile = AnalyticsProfile(currentVersionName(), currentVersionCode(), uiLanguage)
                         settingsRepository.updateAnalyticsOutbox { current ->
@@ -86,6 +113,7 @@ class AppAnalytics @Inject constructor(
                                 is Recording.Profile -> if (recording.foregroundDate == null) current.withProfile(profile)
                                     else current.onForeground(profile, recording.foregroundDate)
                                 is Recording.Success -> current.withProfile(profile).withSuccess(recording.facts)
+                                is Recording.Counter -> current
                             }
                         }
                         v2Uploader.requestFlush()
@@ -123,11 +151,100 @@ class AppAnalytics @Inject constructor(
     fun reportStoryLibraryDisplayed(targetLanguage: String) {
         if (!BuildConfig.AWS_USAGE_ANALYTICS_ENABLED) return
         recordSuccess { AnalyticsSuccess.storyLibrary(currentUtcDate(), targetLanguage) }
+        reportStoryRender()
     }
     /** Call immediately after actual playback starts, including cached audio. */
     fun reportVoicePlaybackStarted(origin: AnalyticsUsageOrigin) {
         if (!BuildConfig.AWS_USAGE_ANALYTICS_ENABLED) return
         recordSuccess { AnalyticsSuccess.voice(currentUtcDate(), origin) }
+    }
+
+    /**
+     * Best-effort translation outcome counters. Only countable results are attempts;
+     * warnings, punctuation-only paths and non-translation rows are excluded.
+     * Analytics failure never affects the translation result.
+     */
+    fun reportTranslationOutcome(results: List<TranslateResult>) {
+        if (!BuildConfig.AWS_USAGE_ANALYTICS_ENABLED) return
+        try {
+            val countable = results.filter { it.countsAsUsage }
+            if (countable.isEmpty()) return
+            val successes = countable.count {
+                !it.isFailure && it.backend != "none" && it.translatedText.isNotBlank()
+            }
+            val backendAttempts = mutableMapOf<String, Long>()
+            val backendSuccesses = mutableMapOf<String, Long>()
+            for (result in countable) {
+                if (result.cached || result.backend !in AnalyticsDayCounters.PROVIDER_BACKENDS) continue
+                backendAttempts[result.backend] = (backendAttempts[result.backend] ?: 0) + 1
+                if (!result.isFailure && result.translatedText.isNotBlank()) {
+                    backendSuccesses[result.backend] = (backendSuccesses[result.backend] ?: 0) + 1
+                }
+            }
+            recordings.trySend(Recording.Counter(
+                date = currentUtcDate(),
+                attempts = countable.size.toLong(),
+                successes = successes.toLong(),
+                failures = (countable.size - successes).toLong(),
+                backendAttempts = backendAttempts,
+                backendSuccesses = backendSuccesses
+            ))
+        } catch (_: Exception) {
+            FgoLogger.debug(tag, "Translation outcome counters unavailable; output unaffected")
+        }
+    }
+
+    /** Record a failed attempt that produced no TranslateResult (timeout/exception). */
+    fun reportTranslationFailure(count: Int = 1, backend: String? = null) {
+        if (!BuildConfig.AWS_USAGE_ANALYTICS_ENABLED || count <= 0) return
+        try {
+            val backendAttempts = if (backend in AnalyticsDayCounters.PROVIDER_BACKENDS) {
+                mapOf(backend!! to count.toLong())
+            } else {
+                emptyMap()
+            }
+            recordings.trySend(Recording.Counter(
+                date = currentUtcDate(),
+                attempts = count.toLong(),
+                successes = 0,
+                failures = count.toLong(),
+                backendAttempts = backendAttempts
+            ))
+        } catch (_: Exception) {
+            FgoLogger.debug(tag, "Translation failure counters unavailable; output unaffected")
+        }
+    }
+
+    /** One counted scene that actually painted a rendered Story Library line. */
+    fun reportStoryRender() {
+        if (!BuildConfig.AWS_USAGE_ANALYTICS_ENABLED) return
+        try {
+            recordings.trySend(Recording.Counter(
+                date = currentUtcDate(),
+                attempts = 0,
+                successes = 0,
+                failures = 0,
+                storyRenders = 1
+            ))
+        } catch (_: Exception) {
+            FgoLogger.debug(tag, "Story render counters unavailable; output unaffected")
+        }
+    }
+
+    /** A Story pack miss that actually used the API fallback for the scene. */
+    fun reportStoryFallback() {
+        if (!BuildConfig.AWS_USAGE_ANALYTICS_ENABLED) return
+        try {
+            recordings.trySend(Recording.Counter(
+                date = currentUtcDate(),
+                attempts = 0,
+                successes = 0,
+                failures = 0,
+                storyFallbacks = 1
+            ))
+        } catch (_: Exception) {
+            FgoLogger.debug(tag, "Story fallback counters unavailable; output unaffected")
+        }
     }
 
     private fun recordSuccess(create: () -> AnalyticsSuccess?) {

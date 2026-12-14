@@ -59,12 +59,14 @@ data class AnalyticsState(
     @SerialName("app_version_code") val appVersionCode: Long,
     @SerialName("ui_language") val uiLanguage: String,
     @SerialName("last_successful_backend") val lastSuccessfulBackend: String? = null,
-    @SerialName("story_library_used") val storyLibraryUsed: Boolean = false
+    @SerialName("story_library_used") val storyLibraryUsed: Boolean = false,
+    @SerialName("first_translation_date") val firstTranslationDate: String? = null
 ) {
     init {
         require(revision in 0..AnalyticsProtocol.MAX_REVISION)
         AnalyticsProfile(appVersion, appVersionCode, uiLanguage)
         require(lastSuccessfulBackend == null || lastSuccessfulBackend in AnalyticsProtocol.backends)
+        require(firstTranslationDate == null || AnalyticsProtocol.validDate(firstTranslationDate))
     }
 }
 
@@ -76,7 +78,8 @@ data class AnalyticsDailyFacts(
     @SerialName("translation_targets") val translationTargets: Set<String> = emptySet(),
     @SerialName("voice_servers") val voiceServers: Set<String> = emptySet(),
     @SerialName("story_library_used") val storyLibraryUsed: Boolean = false,
-    @SerialName("story_library_targets") val storyLibraryTargets: Set<String> = emptySet()
+    @SerialName("story_library_targets") val storyLibraryTargets: Set<String> = emptySet(),
+    @SerialName("counters") val counters: AnalyticsDayCounters? = null
 ) {
     init {
         require(AnalyticsProtocol.validDate(date))
@@ -87,7 +90,8 @@ data class AnalyticsDailyFacts(
     }
 
     fun isEmpty() = !appOpened && gameServers.isEmpty() && translationTargets.isEmpty() &&
-        voiceServers.isEmpty() && !storyLibraryUsed && storyLibraryTargets.isEmpty()
+        voiceServers.isEmpty() && !storyLibraryUsed && storyLibraryTargets.isEmpty() &&
+        counters?.hasCounts() != true
 
     fun union(other: AnalyticsDailyFacts): AnalyticsDailyFacts {
         require(date == other.date)
@@ -97,7 +101,13 @@ data class AnalyticsDailyFacts(
             translationTargets = (translationTargets + other.translationTargets).toSortedSet(),
             voiceServers = (voiceServers + other.voiceServers).toSortedSet(),
             storyLibraryUsed = storyLibraryUsed || other.storyLibraryUsed,
-            storyLibraryTargets = (storyLibraryTargets + other.storyLibraryTargets).toSortedSet()
+            storyLibraryTargets = (storyLibraryTargets + other.storyLibraryTargets).toSortedSet(),
+            counters = when {
+                counters == null -> other.counters
+                other.counters == null -> counters
+                other.counters.revision > counters.revision -> other.counters
+                else -> counters
+            }
         )
     }
 
@@ -117,10 +127,13 @@ data class AnalyticsDailyFacts(
 @Serializable
 data class AnalyticsDayLedger(
     val known: AnalyticsDailyFacts,
-    val acknowledged: AnalyticsDailyFacts = AnalyticsDailyFacts(known.date)
+    val acknowledged: AnalyticsDailyFacts = AnalyticsDailyFacts(known.date),
+    val counters: AnalyticsDayCounters = AnalyticsDayCounters()
 ) {
     init { require(known.date == acknowledged.date) }
-    fun pending() = known.minus(acknowledged)
+    fun pending() = known.minus(acknowledged).let { facts ->
+        if (counters.hasCounts()) facts.copy(counters = counters) else facts
+    }
 }
 
 @Serializable
@@ -168,7 +181,8 @@ data class AnalyticsOutbox(
         require(revision <= AnalyticsProtocol.MAX_REVISION)
         return copy(state = AnalyticsState(
             revision, profile.appVersion, profile.appVersionCode, profile.uiLanguage,
-            previous?.lastSuccessfulBackend, previous?.storyLibraryUsed ?: false
+            previous?.lastSuccessfulBackend, previous?.storyLibraryUsed ?: false,
+            previous?.firstTranslationDate
         ))
     }
 
@@ -178,17 +192,42 @@ data class AnalyticsOutbox(
         return copy(days = days + (facts.date to previous.copy(known = previous.known.union(facts))))
     }
 
+    fun withCounters(
+        date: String,
+        attempts: Long,
+        successes: Long,
+        failures: Long,
+        storyRenders: Long = 0,
+        storyFallbacks: Long = 0,
+        backendAttempts: Map<String, Long> = emptyMap(),
+        backendSuccesses: Map<String, Long> = emptyMap()
+    ): AnalyticsOutbox {
+        require(AnalyticsProtocol.validDate(date))
+        if (attempts == 0L && storyRenders == 0L && storyFallbacks == 0L &&
+            backendAttempts.isEmpty() && backendSuccesses.isEmpty()) return this
+        val previous = days[date] ?: AnalyticsDayLedger(AnalyticsDailyFacts(date))
+        return copy(days = days + (date to previous.copy(
+            counters = previous.counters.plus(
+                attempts, successes, failures, storyRenders, storyFallbacks,
+                backendAttempts, backendSuccesses
+            )
+        )))
+    }
+
     fun withSuccess(success: AnalyticsSuccess): AnalyticsOutbox {
         val previous = checkNotNull(state) { "Profile must exist before success recording" }
         val backend = success.backend ?: previous.lastSuccessfulBackend
         val storyLibraryUsed = previous.storyLibraryUsed || success.daily.storyLibraryUsed
+        val firstTranslationDate = previous.firstTranslationDate ?: success.daily.date
         val changed = backend != previous.lastSuccessfulBackend ||
-            storyLibraryUsed != previous.storyLibraryUsed
+            storyLibraryUsed != previous.storyLibraryUsed ||
+            firstTranslationDate != previous.firstTranslationDate
         val recorded = if (!changed) this
         else copy(state = previous.copy(
             revision = previous.revision + 1,
             lastSuccessfulBackend = backend,
-            storyLibraryUsed = storyLibraryUsed
+            storyLibraryUsed = storyLibraryUsed,
+            firstTranslationDate = firstTranslationDate
         ))
         return recorded.withDaily(success.daily)
     }
@@ -228,7 +267,9 @@ data class AnalyticsOutbox(
         val updated = days.toMutableMap()
         for (submitted in report.daily) {
             val current = updated[submitted.date] ?: continue
-            updated[submitted.date] = current.copy(acknowledged = current.acknowledged.union(submitted))
+            updated[submitted.date] = current.copy(
+                acknowledged = current.acknowledged.union(submitted.copy(counters = null))
+            )
         }
         return copy(
             acknowledgedRevision = maxOf(acknowledgedRevision, report.state.revision),

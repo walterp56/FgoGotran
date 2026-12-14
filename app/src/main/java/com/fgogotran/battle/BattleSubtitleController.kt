@@ -227,6 +227,11 @@ class BattleSubtitleController @Inject constructor(
                         return@launch
                     }
 
+                    if (result == null) {
+                        appAnalytics.reportTranslationFailure()
+                    } else {
+                        appAnalytics.reportTranslationOutcome(listOf(result))
+                    }
                     if (
                         result == null ||
                         !result.isDisplayableBattleResponse()
@@ -269,6 +274,7 @@ class BattleSubtitleController @Inject constructor(
                 } catch (error: Exception) {
                     if (version == sessionGeneration) {
                         delivery.fail(event.id)
+                        appAnalytics.reportTranslationFailure()
                     }
 
                     FgoLogger.warn(

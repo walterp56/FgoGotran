@@ -22,6 +22,45 @@ internal fun ackBody(report: AnalyticsReport): String =
 
 class AnalyticsOutboxTest {
     @Test
+    fun `translation counters are cumulative and retry the same revision`() {
+        val withCounters = pendingAnalytics().withCounters("2026-10-11", 3, 2, 1)
+        val first = assertNotNull(withCounters.nextReport())
+        val firstDay = first.daily.single()
+        assertEquals(AnalyticsDayCounters(1, 3, 2, 1), firstDay.counters)
+
+        val acknowledged = withCounters.acknowledge(first)
+        val retry = assertNotNull(acknowledged.nextReport())
+        assertEquals(AnalyticsDayCounters(1, 3, 2, 1), retry.daily.single().counters)
+
+        val more = acknowledged.withCounters("2026-10-11", 2, 2, 0)
+        val second = assertNotNull(more.nextReport())
+        assertEquals(AnalyticsDayCounters(2, 5, 4, 1), second.daily.single().counters)
+    }
+
+    @Test
+    fun `story and backend counters survive report serialization`() {
+        val outbox = pendingAnalytics().withCounters(
+            "2026-10-11", 3, 2, 1,
+            storyRenders = 2,
+            storyFallbacks = 1,
+            backendAttempts = mapOf("deepseek" to 3),
+            backendSuccesses = mapOf("deepseek" to 2)
+        )
+        val day = assertNotNull(outbox.nextReport()).daily.single()
+        assertEquals(
+            AnalyticsDayCounters(
+                1, 3, 2, 1, 2, 1,
+                mapOf("deepseek" to 3L),
+                mapOf("deepseek" to 2L)
+            ),
+            day.counters
+        )
+        val json = AnalyticsProtocol.encode(assertNotNull(outbox.nextReport()))
+        assertTrue(json.contains("story_render_events"))
+        assertTrue(json.contains("backend_attempts"))
+    }
+
+    @Test
     fun `first foreground records profile and app open without selected usage`() {
         val report = assertNotNull(pendingAnalytics().nextReport())
         assertEquals(ANALYTICS_TEST_ID, report.installId)

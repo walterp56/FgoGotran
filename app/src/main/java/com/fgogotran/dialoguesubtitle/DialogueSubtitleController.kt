@@ -201,6 +201,7 @@ class DialogueSubtitleController @Inject constructor(
                                 subtitleReferences = references, subtitleRowCount = input.rows.size)
                         }
                     }
+                    analytics.reportTranslationOutcome(listOf(result))
                     if (version != generation || !workflow.isDialogue) return@launch
                     if (result.isFailure || result.backend == "none" || result.translatedText.isBlank()) {
                         recordFailure(input)
@@ -219,6 +220,7 @@ class DialogueSubtitleController @Inject constructor(
                 } catch (error: CancellationException) { throw error }
                 catch (error: Exception) {
                     if (version == generation) recordFailure(input)
+                    analytics.reportTranslationFailure()
                     FgoLogger.warn(TAG, "Dialogue subtitle request failed: ${event.id}", error)
                 } finally {
                     if (version == generation) {
