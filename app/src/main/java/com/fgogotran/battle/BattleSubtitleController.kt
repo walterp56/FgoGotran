@@ -209,7 +209,6 @@ class BattleSubtitleController @Inject constructor(
 
             // Register before starting: even a cache hit cannot finish an unregistered worker.
             val job = scope.launch(start = CoroutineStart.LAZY) {
-                var outcomeReported = false
                 try {
                     val result = withContext(Dispatchers.IO) {
                         withTimeoutOrNull(8_000L) {
@@ -228,13 +227,6 @@ class BattleSubtitleController @Inject constructor(
                         return@launch
                     }
 
-                    if (result == null) {
-                        appAnalytics.reportTranslationFailure()
-                        outcomeReported = true
-                    } else {
-                        appAnalytics.reportTranslationOutcome(listOf(result))
-                        outcomeReported = true
-                    }
                     if (
                         result == null ||
                         !result.isDisplayableBattleResponse()
@@ -277,7 +269,6 @@ class BattleSubtitleController @Inject constructor(
                 } catch (error: Exception) {
                     if (version == sessionGeneration) {
                         delivery.fail(event.id)
-                        if (!outcomeReported) appAnalytics.reportTranslationFailure()
                     }
 
                     FgoLogger.warn(

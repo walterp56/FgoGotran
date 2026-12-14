@@ -107,7 +107,6 @@ data class TranslateResult(
     val isFailure: Boolean = false,
     /** The failure is a configuration problem (missing/invalid key or quota), not the network. */
     val isAuthFailure: Boolean = false,
-    val apiUsage: TranslationApiUsage? = null,
     // Known status/error output is still rendered as before, but is not successful use.
     val countsAsUsage: Boolean = true,
     val dialogueSubtitleRows: List<String> = emptyList(),
@@ -3236,7 +3235,6 @@ class Translator @Inject constructor(
             targetLocale = outputLocale,
             trustedForContext = trustedForContext && !(backend == MASKED_TEXT_BACKEND &&
                 !usesSakuraPrompt(config) && GeneralReferenceMarkPolicy.containsRun(translatedText)),
-            apiUsage = if (!cached && backend == config.backend) TranslationApiUsage.completed(backend) else null
         )
     }
 
@@ -3575,7 +3573,7 @@ class Translator @Inject constructor(
         } else {
             "character-db+${stateTranslation.backend}"
         }
-        return TranslateResult(composed, backend, stateTranslation.cached, apiUsage = stateTranslation.apiUsage)
+        return TranslateResult(composed, backend, stateTranslation.cached)
     }
 
     /**
@@ -3666,7 +3664,6 @@ class Translator @Inject constructor(
             translatedText = composed,
             backend = "character-db",
             cached = resolvedParts.all { it.cached },
-            apiUsage = TranslationApiUsage.latest(resolvedParts)
         )
     }
 
@@ -4212,7 +4209,6 @@ class Translator @Inject constructor(
                 cached = result.cached,
                 targetLocale = SettingsRepository.TARGET_LANGUAGE_SIMPLIFIED,
                 trustedForContext = result.trustedForContext,
-                apiUsage = result.apiUsage,
                 countsAsUsage = result.countsAsUsage
             )
         }

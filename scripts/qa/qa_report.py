@@ -11,6 +11,7 @@ import struct
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import analytics_qa
 from host_cases import evaluate, host_verdict
 
 STATUSES = ("PASS", "FAIL", "PARTIAL", "BLOCKED", "SKIPPED", "NOT RUN")
@@ -192,8 +193,8 @@ def host_summary(folder, run, checks):
             lines.append("| " + " | ".join(cell(c[k]) for k in (
                 "id", "title", "kind", "status", "verified", "limits")) + " |")
     else:
-        lines.append("快速模式只核對指定 JVM 範圍，未驗收完整清單。")
-    slow = sorted((t for s in run["stages"] for t in s.get("tests", []) if t.get("seconds")),
+        lines.append("快速模式只核對指定範圍，未驗收完整清單。")
+    slow = sorted((t for s in run["stages"] if s["name"] == "JVM" for t in s.get("tests", []) if t.get("seconds")),
                   key=lambda t: t["seconds"], reverse=True)[:5]
     if slow:
         lines.extend(["", "## 本機耗時最長的五項 JVM 測試", "",
@@ -204,12 +205,13 @@ def host_summary(folder, run, checks):
 
 def render(folder):
     run = json.loads((folder / "run.json").read_text(encoding="utf-8"))
-    host = run.get("schema") == 2
+    host = run.get("schema") in (2, 3)
     if host:
         stages = run["stages"]
         checks = evaluate(run["mode"], run["cases"], stages)
         times, visual = [], {}
-        decision = host_verdict(run["mode"], stages, checks) if run["complete"] else "INCOMPLETE"
+        analytics = run["schema"] == 3 and analytics_qa.required(run["mode"], run.get("area"))
+        decision = host_verdict(run["mode"], stages, checks, analytics=analytics) if run["complete"] else "INCOMPLETE"
         observed = [t["id"] for s in stages if s["name"] == "JVM" for t in s.get("tests", [])]
         if decision.endswith("PASS") and (not run["expected_tests"]
                                          or sorted(observed) != sorted(run["expected_tests"])):

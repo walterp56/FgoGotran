@@ -3,7 +3,7 @@
 param(
     [ValidateSet('quick', 'full', 'release', 'report')]
     [string]$Mode = 'quick',
-    [ValidateSet('core', 'ui', 'ocr', 'story', 'voice', 'subtitles', 'translation')]
+    [ValidateSet('core', 'ui', 'ocr', 'story', 'voice', 'subtitles', 'translation', 'analytics')]
     [string]$Area,
     [string]$CompareTo,
     [string]$SignedApk,

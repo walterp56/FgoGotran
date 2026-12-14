@@ -264,7 +264,20 @@ class TestHelpers(unittest.TestCase):
                 path.write_text(sample.replace(before, after))
                 self.assertEqual("FAIL", app_qa.lint_result(path, 0, "full")["status"])
 
-    def test_mock_coordinator_stays_on_pc(self):
+    def test_analytics_requires_both_node_stages(self):
+        self.assertTrue(app_qa.analytics_qa.required("quick", "analytics"))
+        self.assertFalse(app_qa.analytics_qa.required("quick", "core"))
+        stages = [dict(name=name, status="PASS", tests=[dict(status="PASS")])
+                  for name in ("JVM", "Node app-events", "Node analytics-report")]
+        self.assertEqual("QUICK PASS", host_verdict("quick", stages, [], analytics=True))
+        self.assertEqual("HOLD", host_verdict("quick", stages[:2], [], analytics=True))
+        stages[1]["tests"] = []
+        self.assertEqual("HOLD", host_verdict("quick", stages, [], analytics=True))
+        stages[1]["tests"] = [dict(status="FAIL")]
+        self.assertEqual("NO-GO", host_verdict("quick", stages, [], analytics=True))
+
+    @patch("app_qa.analytics_qa.node_result", return_value=dict(status="PASS", detail="mock", tests=[]))
+    def test_mock_coordinator_stays_on_pc(self, node):
         # A mocked Gradle call emits only temporary synthetic files.
         args = SimpleNamespace(mode="full", area=None)
         calls = []
@@ -292,16 +305,19 @@ class TestHelpers(unittest.TestCase):
                 redirect_stdout(StringIO()):
             app_qa.run_checks(args, run, "sample", 1, ["mock.C#x"], self.folder)
         self.assertEqual(calls, [":app:testDebugUnitTest", ":app:assembleDebug", ":app:lintDebug"])
-        self.assertEqual(["PASS"]*3, [stage["status"] for stage in run["stages"]])
+        self.assertEqual(["PASS"]*5, [stage["status"] for stage in run["stages"]])
+        self.assertEqual(node.call_count, 2)
 
-    def test_release_never_requests_full_lint_policy(self):
+    @patch("app_qa.analytics_qa.node_result", return_value=dict(status="PASS", detail="mock", tests=[]))
+    def test_release_never_requests_full_lint_policy(self, node):
         args = SimpleNamespace(mode="release", area=None, signed_apk=None)
         run = {"stages": [], "baseline": ""}
         with patch.dict(os.environ), patch.object(app_qa, "APP", self.folder), \
                 patch.object(app_qa, "gradle", return_value=1) as gradle, redirect_stdout(StringIO()):
             app_qa.run_checks(args, run, "sample", 1, [], self.folder)
         gradle.assert_called_with(":app:lintDebug")
-        self.assertEqual("FAIL", run["stages"][2]["status"])
+        lint = [s["status"] for s in run["stages"] if s["name"] == "Lint"]
+        self.assertEqual(["FAIL"], lint)
 
     def test_host_gates_and_refresh_ignore_manual_overrides(self):
         folder = ROOT / "doc/qa"

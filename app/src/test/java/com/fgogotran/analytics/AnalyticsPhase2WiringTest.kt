@@ -15,8 +15,8 @@ class AnalyticsPhase2WiringTest {
         assertFalse(activity.contains("appAnalytics.reportAppUsed()"))
         assertFalse(activity.contains("appAnalytics.reportCurrentBackendType()"))
         val v2 = source("analytics/AppAnalytics.kt")
-        assertTrue(v2.contains("Channel<Recording>(Channel.UNLIMITED)"))
-        assertTrue(v2.contains("for (recording in recordings)"))
+        assertTrue(source("analytics/AnalyticsRecorder.kt").contains("Channel<Unit>(Channel.CONFLATED)"))
+        assertTrue(v2.contains("recordings.offer(today, uiLanguage, daily)"))
         assertTrue(v2.contains("settingsRepository.updateAnalyticsOutbox"))
         assertTrue(v2.contains("v2Uploader.requestFlush()"))
         assertFalse(v2.contains("translationBackend.first"))
@@ -25,14 +25,14 @@ class AnalyticsPhase2WiringTest {
     }
 
     @Test
-    fun `outbox updates use existing atomic DataStore and keep installation identity`() {
+    fun `outbox updates use isolated atomic DataStore and keep installation identity`() {
         val settings = source("data/SettingsRepository.kt")
         val update = settings.substringAfter("override suspend fun updateAnalyticsOutbox")
             .substringBefore("suspend fun getIgnoredAppUpdateVersionCode")
-        assertTrue(update.contains("context.dataStore.edit { prefs ->"))
-        assertTrue(update.contains("prefs[KEY_ANALYTICS_INSTALL_ID]?.takeIf"))
+        assertTrue(update.contains("context.analyticsStore.edit { prefs ->"))
+        assertTrue(update.contains("context.dataStore.data.first()"))
         assertTrue(update.contains("check(updated.installId == current.installId)"))
-        assertTrue(update.contains("AnalyticsProtocol.storageJson.decodeFromString<AnalyticsOutbox>(raw)"))
+        assertTrue(update.contains("AnalyticsProtocol.restore("))
         assertFalse(update.contains("runCatching")) // corrupt state cannot silently reset its revision
         assertFalse(update.contains("httpClient"))
     }

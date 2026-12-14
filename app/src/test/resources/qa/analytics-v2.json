@@ -1,0 +1,6 @@
+{
+  "schema_version":2,
+  "install_id":"12345678-1234-1234-1234-123456789ABC",
+  "state":{"revision":3,"app_version":"5.0.2","app_version_code":23,"ui_language":"en","story_library_used":true,"first_translation_date":"2026-12-14"},
+  "daily":[{"date":"2026-12-14","app_opened":true,"game_servers":["jp"],"translation_targets":["en"],"voice_servers":["jp"],"story_library_used":true,"story_library_targets":["zh-Hant"]}]
+}

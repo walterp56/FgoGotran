@@ -132,8 +132,8 @@ class AnalyticsUploaderTest {
                 AnalyticsHttpResponse(200, ackBody(report))
             }
         }, pause = { error("splitting must not sleep") }).flushPending()
-        assertEquals(listOf(31, 15, 7, 3), sizes.take(4))
-        assertEquals(35, acceptedDates.size)
+        assertEquals(listOf(7, 3, 3, 1), sizes)
+        assertEquals(7, acceptedDates.size)
         assertNull(store.readAnalyticsOutbox().nextReport())
     }
 
@@ -276,5 +276,44 @@ class AnalyticsUploaderTest {
             pause = {}, jitter = { it }, log = { messages += it }).flushPending()
         assertEquals(4, messages.size)
         assertTrue(messages.none { it.contains(ANALYTICS_TEST_ID) || it.contains("secret") })
+    }
+
+    @Test fun cooldownAndOfflineRecovery() = runBlocking<Unit> {
+        val store = MemoryAnalyticsStore()
+        var now = 0L
+        var calls = 0
+        val uploader = AnalyticsUploader(this, AnalyticsUploadSession(store, send = {
+            calls++
+            if (now == 0L) throw java.net.SocketTimeoutException()
+            AnalyticsHttpResponse(200, ackBody(it))
+        }, pause = {}), debounceMs = 0L, clock = { now })
+        try {
+            uploader.requestFlush()
+            kotlinx.coroutines.yield()
+            assertEquals(4, calls)
+            repeat(100) { uploader.requestFlush() }
+            kotlinx.coroutines.yield()
+            assertEquals(4, calls)
+            now = 300_001L
+            uploader.retryIfDue()
+            kotlinx.coroutines.yield()
+            assertEquals(5, calls)
+            assertNull(store.readAnalyticsOutbox().nextReport())
+        } finally { uploader.close() }
+    }
+
+    @Test fun forbiddenDoesNotLoopAndServerErrorIsBounded() = runBlocking<Unit> {
+        for (status in listOf(403, 500)) {
+            val store = MemoryAnalyticsStore()
+            var calls = 0
+            val session = AnalyticsUploadSession(store, send = {
+                calls++
+                AnalyticsHttpResponse(status)
+            }, pause = {})
+            session.flushPending()
+            if (status == 403) session.flushPending()
+            assertEquals(if (status == 403) 1 else 4, calls)
+            assertNotNull(store.readAnalyticsOutbox().nextReport())
+        }
     }
 }

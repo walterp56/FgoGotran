@@ -5,6 +5,8 @@ import csv
 import re
 from collections import Counter
 
+import analytics_qa
+
 KINDS = ("behavior", "source", "artifact", "external")
 FIELDS = ("id", "kind", "tests", "verified", "limits")
 METHOD = re.compile(
@@ -92,12 +94,22 @@ def evaluate(mode, cases, stages):
     return rows
 
 
-def host_verdict(mode, stages, checks):
+def host_verdict(mode, stages, checks, *, analytics=False):
     if mode not in ("quick", "full", "release"):
         raise ValueError("Unknown host run mode")
     if any(item["status"] == "FAIL" for item in stages + checks):
         return "NO-GO"
     required = {"JVM"}
+    if analytics:
+        required.update("Node " + suite for suite in analytics_qa.SUITES)
+        for stage in stages:
+            if not stage["name"].startswith("Node "):
+                continue
+            results = stage.get("tests", [])
+            if any(t["status"] == "FAIL" for t in results):
+                return "NO-GO"
+            if not results or any(t["status"] != "PASS" for t in results):
+                return "HOLD"
     if mode != "quick":
         required.update(("Debug build", "Lint"))
     if mode == "release":

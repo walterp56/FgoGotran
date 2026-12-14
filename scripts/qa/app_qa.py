@@ -12,6 +12,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
+import analytics_qa
 from android_qa import Blocked, command, inspect_apk
 from host_cases import declared_tests, host_cases
 from qa_report import read_cases, render, summary, write_json
@@ -27,6 +28,7 @@ AREAS = {
     "voice": "speech voice runner",
     "subtitles": "battle dialoguesubtitle speech",
     "translation": "translation network text",
+    "analytics": "analytics",
 }
 # These opt-in methods return early or assume a response recording. Suppress external
 # inputs/exports for repeatable runs and always show the limitation in the evidence.
@@ -244,6 +246,9 @@ def run_checks(args, run, version, code, expected, folder):
         return unit_result(APP / "test-results/testDebugUnitTest", start, rc, expected)
 
     step(run, "JVM", unit)
+    if analytics_qa.required(args.mode, args.area):
+        for suite in analytics_qa.SUITES:
+            step(run, "Node " + suite, lambda s=suite: analytics_qa.node_result(ROOT, s))
     if quick:
         return
 
@@ -302,6 +307,8 @@ def main():
     if not args.run:
         print("Plan only. No build, device access or reports.")
         print("PC only · Mode:", args.mode, "Area:", args.area or "all")
+        if analytics_qa.required(args.mode, args.area):
+            print("Includes offline analytics JVM and Node.js tests")
         return 0
     if args.mode == "report":
         folder = args.run_dir.resolve()
@@ -326,7 +333,7 @@ def main():
         folder = OUTPUT / name
         folder.mkdir(parents=True, exist_ok=False)
         print(folder, flush=True)
-        run = dict(schema=2, started=now(), mode=args.mode, area=args.area, head=head,
+        run = dict(schema=3, started=now(), mode=args.mode, area=args.area, head=head,
                    version=f"{version} ({code})", baseline=baseline, changed=changed, dirty=dirty,
                    complete=False, stages=[], cases=cases, expected_tests=sorted(methods.values()))
         write_json(folder / "run.json", run)

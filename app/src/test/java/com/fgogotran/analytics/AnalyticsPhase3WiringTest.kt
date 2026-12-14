@@ -65,20 +65,24 @@ class AnalyticsPhase3WiringTest {
         assertFalse(source("speech/RealtimeVoiceTranslationController.kt").contains("appAnalytics"))
     }
 
-    @Test fun `actual provider metadata survives composites and never infers current selected backend`() {
+    @Test fun `no per-request provider metadata or counters`() {
         val translator = source("translation/Translator.kt")
-        assertTrue(translator.contains("if (!cached && backend == config.backend) TranslationApiUsage.completed(backend) else null"))
-        assertTrue(translator.contains("apiUsage = stateTranslation.apiUsage"))
-        assertTrue(translator.contains("apiUsage = TranslationApiUsage.latest(resolvedParts)"))
-        assertTrue(translator.contains("apiUsage = result.apiUsage"))
+        assertFalse(translator.contains("TranslationApiUsage"))
+        for (path in listOf("accessibility/FgoAccessibilityService.kt", "battle/BattleSubtitleController.kt",
+            "dialoguesubtitle/DialogueSubtitleController.kt")) {
+            val caller = source(path)
+            for (retired in listOf("reportTranslationOutcome(", "reportTranslationFailure(", "reportStoryFallback(")) {
+                assertFalse(caller.contains(retired))
+            }
+        }
         assertTrue(translator.contains("copy(countsAsUsage = text.isNotBlank())"))
         val analytics = source("analytics/AppAnalytics.kt")
         assertFalse(analytics.contains("translationBackend"))
         assertFalse(analytics.contains("targetLanguage.first"))
-        assertTrue(analytics.contains("AnalyticsSuccess.translation(currentUtcDate(), origin, displayed)"))
-        assertTrue(analytics.contains("AnalyticsSuccess.voice(currentUtcDate(), origin)"))
-        assertTrue(analytics.contains("Channel<Recording>(Channel.UNLIMITED)"))
-        assertTrue(analytics.substringAfter("private fun recordSuccess(").contains("catch (_: Exception)"))
+        assertTrue(analytics.contains("AnalyticsSuccess.translation(date, origin, displayed)"))
+        assertTrue(analytics.contains("AnalyticsSuccess.voice(date, origin)"))
+        assertFalse(analytics.contains("Channel.UNLIMITED"))
+        assertTrue(analytics.substringAfter("private inline fun record(").contains("catch (_: Exception)"))
     }
 
     private fun source(path: String) = listOf(File("src/main/java/com/fgogotran/$path"),

@@ -712,7 +712,6 @@ class StoryChapterResolver @Inject constructor(
         targetLocale = locale,
         trustedForContext = false,
         isFailure = false,
-        apiUsage = null,
         countsAsUsage = false,
         sourceText = sourceText?.takeIf { it.isNotBlank() }
     )

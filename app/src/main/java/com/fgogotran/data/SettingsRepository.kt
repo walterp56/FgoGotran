@@ -27,11 +27,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+private val Context.analyticsStore: DataStore<Preferences> by preferencesDataStore(name = "analytics")
 
 data class ApiSamplingSettings(
     val mode: String,
@@ -982,32 +982,32 @@ class SettingsRepository @Inject constructor(
     }
 
     override suspend fun readAnalyticsOutbox(): AnalyticsOutbox {
-        val prefs = context.dataStore.data.first()
+        val prefs = context.analyticsStore.data.first()
         val raw = prefs[KEY_ANALYTICS_V2_OUTBOX] ?: return updateAnalyticsOutbox { it }
-        return AnalyticsProtocol.storageJson.decodeFromString<AnalyticsOutbox>(raw).also {
-            check(it.installId == prefs[KEY_ANALYTICS_INSTALL_ID])
-        }
+        return AnalyticsProtocol.restore(raw, checkNotNull(prefs[KEY_ANALYTICS_INSTALL_ID]))
     }
 
     override suspend fun updateAnalyticsOutbox(change: (AnalyticsOutbox) -> AnalyticsOutbox): AnalyticsOutbox {
         lateinit var updated: AnalyticsOutbox
-        context.dataStore.edit { prefs ->
-            val raw = prefs[KEY_ANALYTICS_V2_OUTBOX]
-            val current = if (raw == null) {
-                val installId = prefs[KEY_ANALYTICS_INSTALL_ID]?.takeIf { it.isNotBlank() }
-                    ?: UUID.randomUUID().toString()
-                AnalyticsOutbox(installId)
+        context.analyticsStore.edit { prefs ->
+            // Copy the old identity and ledger in a single destination transaction on first
+            // enabled use. Never edit settings, even on a failed migration or cancellation.
+            val source = if (prefs[KEY_ANALYTICS_V2_OUTBOX] == null) {
+                check(prefs[KEY_ANALYTICS_INSTALL_ID] == null)
+                context.dataStore.data.first()
             } else {
-                // Fail closed on damaged storage; never reset a revision while reusing an ID.
-                AnalyticsProtocol.storageJson.decodeFromString<AnalyticsOutbox>(raw)
+                checkNotNull(prefs[KEY_ANALYTICS_INSTALL_ID])
+                prefs
             }
-            check(prefs[KEY_ANALYTICS_INSTALL_ID].isNullOrBlank() || prefs[KEY_ANALYTICS_INSTALL_ID] == current.installId)
-            updated = change(current)
+            val today = AnalyticsProtocol.today()
+            val current = AnalyticsProtocol.restore(
+                source[KEY_ANALYTICS_V2_OUTBOX], source[KEY_ANALYTICS_INSTALL_ID], today
+            )
+            updated = change(current).retainedThrough(today)
             check(updated.installId == current.installId)
-            check((updated.state?.revision ?: -1) >= (current.state?.revision ?: -1))
             check(updated.state == current.state || (updated.state?.revision ?: -1) > (current.state?.revision ?: -1))
             prefs[KEY_ANALYTICS_INSTALL_ID] = updated.installId
-            prefs[KEY_ANALYTICS_V2_OUTBOX] = AnalyticsProtocol.storageJson.encodeToString(updated)
+            prefs[KEY_ANALYTICS_V2_OUTBOX] = AnalyticsProtocol.serialize(updated)
         }
         return updated
     }

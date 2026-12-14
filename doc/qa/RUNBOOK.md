@@ -19,9 +19,13 @@
 .\scripts\run-app-qa.ps1 -Mode release -CompareTo $previousRelease -SignedApk $ownerApk -Run
 ```
 
-quick 可選 `core`、`ui`、`ocr`、`story`、`voice`、`subtitles`、`translation`。實際套件見 [AREAS](../../scripts/qa/app_qa.py)。跨模組修改建議跑 full。直接用 Python 時，可執行 `python -B -X utf8 scripts/qa/app_qa.py --mode full --run`。舊版裝置參數已停用，所有模式都不會自動切換到實機。
+quick 可選 `core`、`ui`、`ocr`、`story`、`voice`、`subtitles`、`translation`、`analytics`。實際套件見 [AREAS](../../scripts/qa/app_qa.py)。跨模組修改建議跑 full。直接用 Python 時，可執行 `python -B -X utf8 scripts/qa/app_qa.py --mode full --run`。舊版裝置參數已停用，所有模式都不會自動切換到實機。
 
 release 的 `$previousRelease` 須為已確認的上次正式版本本機 Git ref，`$ownerApk` 須為擁有者提供的正式 APK 路徑，旁邊要有對應的 `output-metadata.json`。兩者都不會上傳。缺少資料可先跑 full。靜態檢查核對版本、套件、編譯後的統計標記、簽章有效性及 SHA-256。簽署者信任、APK 與原始碼的來源關係、升級和啟動仍需另行核實。嚴禁代改統計或簽署設定。
+
+### Analytics
+
+`quick -Area analytics`、full 和 release 同時要求 JVM 合約及兩組本機 Node.js 測試通過。請準備 Node.js 24，無需 npm、AWS SDK 或雲端憑證。兩組測試從 [Lambda](../../AWS/Lambda/) 以合成資料模擬接收、DynamoDB、排程與指標。缺少套件或測試會攔下驗收。舊 schema 2 報表沿用原先判定。測試無法確認正式 IAM、AWS 容量或手機耗電。
 
 ## 本機環境
 

@@ -1,7 +1,6 @@
 package com.fgogotran.analytics
 
 import com.fgogotran.translation.TranslateResult
-import com.fgogotran.translation.TranslationApiUsage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -14,7 +13,7 @@ class AnalyticsSuccessTest {
     private fun outbox() = AnalyticsOutbox("11111111-1111-4111-8111-111111111111")
         .withProfile(AnalyticsProfile("4.1.0", 16, "en"))
     private fun api(backend: String, target: String = "zh-Hant") = TranslateResult(
-        "translation", backend, false, target, apiUsage = TranslationApiUsage.completed(backend)
+        "translation", backend, false, target
     )
     private fun success(result: TranslateResult, source: AnalyticsUsageOrigin = origin, day: String = date) =
         checkNotNull(AnalyticsSuccess.translation(day, source, listOf(result)))
@@ -30,7 +29,7 @@ class AnalyticsSuccessTest {
 
     @Test fun `story library use does not invent a backend or api translation target`() {
         val recorded = outbox().withSuccess(AnalyticsSuccess.storyLibrary(date, "en"))
-        assertNull(recorded.state!!.lastSuccessfulBackend)
+        assertFalse("backend" in AnalyticsProtocol.serialize(recorded))
         assertTrue(recorded.days[date]!!.known.translationTargets.isEmpty())
         assertTrue(recorded.days[date]!!.known.gameServers.isEmpty())
         assertFalse(recorded.days[date]!!.known.appOpened)
@@ -43,9 +42,9 @@ class AnalyticsSuccessTest {
         assertTrue(recorded.state!!.storyLibraryUsed)
     }
 
-    @Test fun `fresh API display records actual backend mode server and output target`() {
+    @Test fun `fresh API display records source server and output target`() {
         val recorded = outbox().withSuccess(success(api("qwen")))
-        assertEquals("qwen", recorded.state?.lastSuccessfulBackend)
+        assertEquals(date, recorded.state?.firstTranslationDate)
         assertEquals(setOf("jp"), recorded.days[date]?.known?.gameServers)
         assertEquals(setOf("zh-Hant"), recorded.days[date]?.known?.translationTargets)
         assertTrue(recorded.days[date]?.known?.voiceServers.orEmpty().isEmpty())
@@ -54,22 +53,22 @@ class AnalyticsSuccessTest {
 
     @Test fun `cache counts delivered use without inventing selected backend`() {
         val recorded = outbox().withSuccess(success(TranslateResult("cached", "cache", true, "en")))
-        assertNull(recorded.state?.lastSuccessfulBackend)
+        assertEquals(date, recorded.state?.firstTranslationDate)
         assertEquals(setOf("en"), recorded.days[date]?.known?.translationTargets)
     }
 
-    @Test fun `local output preserves previous actual backend`() {
+    @Test fun `local output retains translation date`() {
         val recorded = outbox().withSuccess(success(api("deepseek")))
             .withSuccess(success(TranslateResult("local name", "character-db", true), AnalyticsUsageOrigin("jp")))
-        assertEquals("deepseek", recorded.state?.lastSuccessfulBackend)
+        assertEquals(date, recorded.state?.firstTranslationDate)
     }
 
-    @Test fun `A to B to A same day advances current state without repeating daily memberships`() {
+    @Test fun `A to B to A same day keeps current state without repeating daily memberships`() {
         val a = outbox().withSuccess(success(api("deepseek")))
         val b = a.withSuccess(success(api("gpt")))
         val againA = b.withSuccess(success(api("deepseek")))
-        assertEquals(a.state!!.revision + 2, againA.state!!.revision)
-        assertEquals("deepseek", againA.state!!.lastSuccessfulBackend)
+        assertEquals(a.state!!.revision, againA.state!!.revision)
+        assertEquals(a, againA)
         assertEquals(a.days, againA.days)
     }
 
@@ -80,23 +79,24 @@ class AnalyticsSuccessTest {
         assertNull(acknowledged.withSuccess(success(api("deepseek"))).nextReport())
     }
 
-    @Test fun `backend changes independently of voice and crop usage`() {
+    @Test fun `voice and crop preserve same day translation state`() {
         val first = outbox().withSuccess(success(api("deepseek")))
         val voice = first.withSuccess(AnalyticsSuccess.voice(date, AnalyticsUsageOrigin("cn")))
-        assertEquals("deepseek", voice.state!!.lastSuccessfulBackend)
+        assertEquals(first.state, voice.state)
         val crop = voice.withSuccess(success(api("claude"), AnalyticsUsageOrigin("jp")))
-        assertEquals("claude", crop.state!!.lastSuccessfulBackend)
+        assertEquals(voice, crop)
     }
 
-    @Test fun `battle and crop do not create normal workflow use`() {
+    @Test fun `battle and crop count translated output`() {
         val recorded = outbox().withSuccess(success(api("gemini"), AnalyticsUsageOrigin("jp")))
-        assertEquals("gemini", recorded.state!!.lastSuccessfulBackend)
+        assertEquals(date, recorded.state!!.firstTranslationDate)
     }
 
     @Test fun `voice-only use counts source and voice server without target backend or DAU`() {
         for (server in listOf("cn", "tw", "en")) {
             val recorded = outbox().withSuccess(AnalyticsSuccess.voice(date, AnalyticsUsageOrigin(server)))
-            assertNull(recorded.state!!.lastSuccessfulBackend)
+            assertFalse("backend" in AnalyticsProtocol.serialize(recorded))
+            assertNull(recorded.state!!.firstTranslationDate)
             assertEquals(setOf(server), recorded.days[date]!!.known.gameServers)
             assertEquals(setOf(server), recorded.days[date]!!.known.voiceServers)
             assertTrue(recorded.days[date]!!.known.translationTargets.isEmpty())
@@ -121,36 +121,33 @@ class AnalyticsSuccessTest {
     }
 
     @Test fun `first-pass displayed output need not be trusted for context to count`() {
-        assertEquals("gpt", success(api("gpt").copy(trustedForContext = false)).backend)
+        assertEquals(setOf("zh-Hant"), success(api("gpt").copy(trustedForContext = false)).daily.translationTargets)
     }
 
-    @Test fun `mixed local cache and API output keeps only actual newest provider`() {
+    @Test fun `mixed local cache and API output merges targets`() {
         val older = api("gpt")
         val newer = api("claude", "en")
         val local = TranslateResult("local", "character-db", true)
         val facts = AnalyticsSuccess.translation(date, origin, listOf(newer, local, older))!!
-        assertEquals("claude", facts.backend)
         assertEquals(setOf("zh-Hans", "zh-Hant", "en"), facts.daily.translationTargets)
     }
 
-    @Test fun `failed newer API output cannot replace successful provider`() {
+    @Test fun `failed newer API output cannot add a language`() {
         val older = api("gpt")
-        val failed = api("claude").copy(isFailure = true)
-        assertEquals("gpt", AnalyticsSuccess.translation(date, origin, listOf(older, failed))!!.backend)
+        val failed = api("claude", "en").copy(isFailure = true)
+        assertEquals(setOf("zh-Hant"), AnalyticsSuccess.translation(date, origin, listOf(older, failed))!!.daily.translationTargets)
     }
 
-    @Test fun `composite and locale copies preserve actual provider metadata`() {
-        val original = api("qwen")
-        val combined = TranslateResult("combined", "character-db", false,
-            apiUsage = TranslationApiUsage.latest(listOf(original, TranslateResult("local", "glossary", true))))
-        assertEquals("qwen", success(combined.copy(targetLocale = "en")).backend)
-        assertEquals(original.apiUsage, combined.apiUsage)
+    @Test fun chapterRowsNeverBecomeGeneralUsage() {
+        assertNull(AnalyticsSuccess.translation(date, origin, listOf(api("chapter-db"))))
+        val general = AnalyticsSuccess.translation(date, origin, listOf(api("chapter-db"), api("gpt", "en")))
+        assertEquals(setOf("en"), general!!.daily.translationTargets)
     }
 
     @Test fun `profile changes preserve successful fields and usage does not become foreground`() {
         val recorded = outbox().withSuccess(success(api("gpt")))
             .withProfile(AnalyticsProfile("4.0.0", 15, "zh-Hant"))
-        assertEquals("gpt", recorded.state!!.lastSuccessfulBackend)
+        assertEquals(date, recorded.state!!.firstTranslationDate)
         assertEquals("zh-Hant", recorded.state!!.uiLanguage)
         assertFalse(recorded.days[date]!!.known.appOpened)
     }
@@ -161,7 +158,7 @@ class AnalyticsSuccessTest {
         val concurrent = first.withSuccess(success(api("claude", "en"), day = "2026-10-12"))
             .withSuccess(AnalyticsSuccess.voice(date, origin))
         val pending = concurrent.acknowledge(submitted).nextReport()!!
-        assertEquals("claude", pending.state.lastSuccessfulBackend)
+        assertEquals(date, pending.state.firstTranslationDate)
         assertEquals(listOf(date, "2026-10-12"), pending.daily.map { it.date })
         assertEquals(setOf("jp"), pending.daily.first().voiceServers)
         assertTrue(pending.daily.first().translationTargets.isEmpty())

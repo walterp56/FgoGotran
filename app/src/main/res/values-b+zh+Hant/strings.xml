@@ -204,7 +204,7 @@
     <string name="diagnostic_note">注意</string>
     <string name="diagnostic_record">紀錄</string>
     <string name="guide_auto_1">マイルーム → ゲームオプション → テキスト表示速度\n個人空間 → 遊戲設定 → 劇情演出速度</string>
-    <string name="guide_auto_2">FgoGotran 只收集匿名使用統計，用來了解版本、模式和 API 類型的使用情況。</string>
+    <string name="guide_auto_2">啟用統計時，FgoGotran 用隨機安裝識別碼統計 App 開啟、譯文顯示、劇情庫使用和語音播放情況，並記錄 App 版本、語言和遊戲伺服器。</string>
     <string name="guide_auto_3">BATTLE 字幕模式：僅翻譯戰鬥字幕區域；長按懸浮按鈕開啟選單後選擇。</string>
     <string name="guide_auto_4">截圖、遊戲文字、譯文、API Key、玩家名、帳號資訊或裝置識別碼。</string>
     <string name="guide_auto_5">FGO 遊戲內即時畫面、劇情、選項，以及裁切模式框選的畫面區域。</string>

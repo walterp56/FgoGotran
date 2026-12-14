@@ -22,51 +22,16 @@ internal fun ackBody(report: AnalyticsReport): String =
 
 class AnalyticsOutboxTest {
     @Test
-    fun `translation counters are cumulative and stop after acknowledgement`() {
-        val withCounters = pendingAnalytics().withCounters("2026-10-11", 3, 2, 1)
-        val first = assertNotNull(withCounters.nextReport())
-        val firstDay = first.daily.single()
-        assertEquals(AnalyticsDayCounters(1, 3, 2, 1), firstDay.counters)
-
-        val acknowledged = withCounters.acknowledge(first)
-        assertNull(acknowledged.nextReport())
-
-        val more = acknowledged.withCounters("2026-10-11", 2, 2, 0)
-        val second = assertNotNull(more.nextReport())
-        assertEquals(AnalyticsDayCounters(2, 5, 4, 1), second.daily.single().counters)
-    }
-
-    @Test
-    fun `acknowledged counters allow old days to be pruned`() {
-        val old = pendingAnalytics().withCounters("2026-10-01", 2, 1, 1)
-        val acknowledged = old.acknowledge(assertNotNull(old.nextReport()))
-
-        val later = acknowledged.onForeground(ANALYTICS_TEST_PROFILE, "2026-11-05")
-        assertFalse(later.days.containsKey("2026-10-01"))
-        assertTrue(later.days.containsKey("2026-11-05"))
-    }
-
-    @Test
-    fun `story and backend counters survive report serialization`() {
-        val outbox = pendingAnalytics().withCounters(
-            "2026-10-11", 3, 2, 1,
-            storyRenders = 2,
-            storyFallbacks = 1,
-            backendAttempts = mapOf("deepseek" to 3),
-            backendSuccesses = mapOf("deepseek" to 2)
-        )
-        val day = assertNotNull(outbox.nextReport()).daily.single()
-        assertEquals(
-            AnalyticsDayCounters(
-                1, 3, 2, 1, 2, 1,
-                mapOf("deepseek" to 3L),
-                mapOf("deepseek" to 2L)
-            ),
-            day.counters
-        )
-        val json = AnalyticsProtocol.encode(assertNotNull(outbox.nextReport()))
-        assertTrue(json.contains("story_render_events"))
-        assertTrue(json.contains("backend_attempts"))
+    fun legacyCountersIgnoredDuringMigration() {
+        val original = pendingAnalytics()
+        val raw = AnalyticsProtocol.serialize(original).replace("\"app_opened\":true", "\"app_opened\":true,\"counters\":{\"attempts\":4}")
+        assertTrue("counters" in raw)
+        val today = LocalDate.parse("2026-10-11")
+        val migrated = AnalyticsProtocol.restore(raw, ANALYTICS_TEST_ID, today)
+        assertEquals(original, migrated)
+        assertFalse("counters" in AnalyticsProtocol.serialize(migrated))
+        assertFails { AnalyticsProtocol.restore(raw, ANALYTICS_TEST_ID.lowercase(), today) }
+        assertTrue(AnalyticsProtocol.restore(raw, ANALYTICS_TEST_ID, today.plusDays(7)).days.isEmpty())
     }
 
     @Test
@@ -75,7 +40,6 @@ class AnalyticsOutboxTest {
         assertEquals(ANALYTICS_TEST_ID, report.installId)
         assertEquals(1, report.state.revision)
         assertEquals("zh-Hant", report.state.uiLanguage)
-        assertNull(report.state.lastSuccessfulBackend)
         assertEquals(listOf(AnalyticsDailyFacts("2026-10-11", appOpened = true)), report.daily)
         val json = AnalyticsProtocol.encode(report)
         assertTrue(json.contains("\"schema_version\":2"))
@@ -93,7 +57,7 @@ class AnalyticsOutboxTest {
         val report = assertNotNull(tomorrow.nextReport())
         assertEquals(1, report.state.revision)
         assertEquals(listOf("2026-10-12"), report.daily.map { it.date })
-        assertEquals(setOf("2026-10-12"), tomorrow.days.keys)
+        assertEquals(setOf("2026-10-11", "2026-10-12"), tomorrow.days.keys)
     }
 
     @Test
@@ -114,16 +78,15 @@ class AnalyticsOutboxTest {
         val profileOnly = AnalyticsOutbox(ANALYTICS_TEST_ID).withProfile(ANALYTICS_TEST_PROFILE)
         val report = assertNotNull(profileOnly.nextReport())
         assertTrue(report.daily.isEmpty())
-        assertNull(report.state.lastSuccessfulBackend)
     }
 
     @Test
-    fun `profile refresh preserves last successful backend`() {
+    fun `profile refresh preserves translation date`() {
         val previous = pendingAnalytics().let {
-            it.copy(state = it.state!!.copy(lastSuccessfulBackend = "gemini"))
+            it.copy(state = it.state!!.copy(firstTranslationDate = "2026-10-11"))
         }
         val updated = previous.withProfile(AnalyticsProfile("4.1.1", 17, "en"))
-        assertEquals("gemini", updated.state!!.lastSuccessfulBackend)
+        assertEquals("2026-10-11", updated.state!!.firstTranslationDate)
         assertEquals(2, updated.state.revision)
     }
 
@@ -139,7 +102,6 @@ class AnalyticsOutboxTest {
         assertEquals(setOf("zh-Hant"), daily.translationTargets)
         assertEquals(setOf("en"), daily.voiceServers)
         assertTrue(daily.appOpened)
-        assertNull(outbox.state!!.lastSuccessfulBackend)
     }
 
     @Test
@@ -194,7 +156,7 @@ class AnalyticsOutboxTest {
     }
 
     @Test
-    fun `backlog splits at 31 dates without expiration or loss`() {
+    fun `backlog keeps seven UTC dates during prolonged outages`() {
         var outbox = AnalyticsOutbox(ANALYTICS_TEST_ID).withProfile(ANALYTICS_TEST_PROFILE)
         val firstDate = LocalDate.parse("2020-01-01")
         repeat(70) { index ->
@@ -209,9 +171,9 @@ class AnalyticsOutboxTest {
             assertTrue(AnalyticsProtocol.encode(report).encodeToByteArray().size <= AnalyticsProtocol.MAX_BODY_BYTES)
             outbox = outbox.acknowledge(report)
         }
-        assertEquals(listOf(31, 31, 8), sizes)
-        assertEquals(70, sent.toSet().size)
-        assertEquals(firstDate.toString(), sent.first())
+        assertEquals(listOf(7), sizes)
+        assertEquals(7, sent.toSet().size)
+        assertEquals(firstDate.plusDays(63).toString(), sent.first())
     }
 
     @Test
@@ -225,13 +187,13 @@ class AnalyticsOutboxTest {
     }
 
     @Test
-    fun `foreground prunes only fully acknowledged older dates`() {
+    fun `foreground prunes expired pending facts and keeps recent acknowledgments`() {
         val original = pendingAnalytics()
         val acknowledged = original.acknowledge(assertNotNull(original.nextReport()))
             .withDaily(AnalyticsDailyFacts("2020-01-01", appOpened = true))
         val next = acknowledged.onForeground(ANALYTICS_TEST_PROFILE, "2026-10-12")
-        assertEquals(setOf("2020-01-01", "2026-10-12"), next.days.keys)
-        assertEquals(listOf("2020-01-01", "2026-10-12"), next.nextReport()!!.daily.map { it.date })
+        assertEquals(setOf("2026-10-11", "2026-10-12"), next.days.keys)
+        assertEquals(listOf("2026-10-12"), next.nextReport()!!.daily.map { it.date })
     }
 
     @Test
@@ -280,7 +242,6 @@ class AnalyticsOutboxTest {
         assertFails { AnalyticsProfile("4.1.0", AnalyticsProtocol.MAX_REVISION + 1, "en") }
         assertFails { AnalyticsDailyFacts("2026-10-11", gameServers = setOf("azure")) }
         assertFails { AnalyticsDailyFacts("2026-10-11", translationTargets = setOf("ja")) }
-        assertFails { pendingAnalytics().state!!.copy(lastSuccessfulBackend = "cache") }
         val exhausted = pendingAnalytics().let { it.copy(state = it.state!!.copy(revision = AnalyticsProtocol.MAX_REVISION)) }
         assertFails { exhausted.withProfile(AnalyticsProfile("4.1.1", 17, "en")) }
     }
@@ -292,8 +253,7 @@ class AnalyticsOutboxTest {
         """.trimIndent()
         val decoded = AnalyticsProtocol.storageJson.decodeFromString<AnalyticsOutbox>(legacy)
         assertEquals(7, decoded.state!!.revision)
-        assertEquals("deepseek", decoded.state!!.lastSuccessfulBackend)
         val reencoded = AnalyticsProtocol.storageJson.encodeToString(AnalyticsOutbox.serializer(), decoded)
-        assertFalse(reencoded.contains("last_successful_mode"))
+        assertFalse(reencoded.contains("last_successful"))
     }
 }

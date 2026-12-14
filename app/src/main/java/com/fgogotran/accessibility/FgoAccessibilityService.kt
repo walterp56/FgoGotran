@@ -1850,7 +1850,6 @@ class FgoAccessibilityService : AccessibilityService() {
                     useTranslationCache = false
                 )
             }
-            appAnalytics.reportTranslationOutcome(listOf(translationResult))
             val translated = translationResult.translatedText.trim().ifBlank {
                 "翻译失败"
             }
@@ -3685,9 +3684,6 @@ class FgoAccessibilityService : AccessibilityService() {
             }
             if (warningText != null) result = result.copy(warning = warningResult(warningText))
         }
-        appAnalytics.reportTranslationOutcome(
-            listOfNotNull(result.name, result.dialogue) + result.choices
-        )
         return result
     }
 
@@ -3756,7 +3752,6 @@ class FgoAccessibilityService : AccessibilityService() {
                     null
                 } else {
                     FgoLogger.debug(tag, "Story pack miss; using the API fallback")
-                    appAnalytics.reportStoryFallback()
                     val dialogue = result.dialogue
                     if (dialogue == null || dialogue.isFailure || dialogue.translatedText.isBlank()) {
                         val failure = storyApiFallbackGuard.onFallbackFailure(dialogue?.isAuthFailure == true)

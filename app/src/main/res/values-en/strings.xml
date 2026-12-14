@@ -203,7 +203,7 @@
     <string name="diagnostic_note">Warning</string>
     <string name="diagnostic_record">Info</string>
     <string name="guide_auto_1">マイルーム → ゲームオプション → テキスト表示速度\nMy Room → Game Options → Text Display Speed</string>
-    <string name="guide_auto_2">FgoGotran collects only anonymous usage statistics to understand version, mode, and API-type usage.</string>
+    <string name="guide_auto_2">When analytics is enabled, a random installation ID helps count app opens, displayed translations, Story Library use and voice playback. Reports include the app version, languages and game server.</string>
     <string name="guide_auto_3">BATTLE subtitle mode: translates only battle subtitles. Long-press the floating button and choose it from the menu.</string>
     <string name="guide_auto_4">Screenshots, game text, translations, API keys, player names, account information, or device identifiers.</string>
     <string name="guide_auto_5">FGO live gameplay, story, choices, and areas selected in crop mode.</string>

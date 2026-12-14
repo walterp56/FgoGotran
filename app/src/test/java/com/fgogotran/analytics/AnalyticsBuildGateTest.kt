@@ -24,16 +24,14 @@ class AnalyticsBuildGateTest {
     @Test fun `every reporting entry returns before collecting or queueing when off`() {
         val analytics = source("app/src/main/java/com/fgogotran/analytics/AppAnalytics.kt")
         for (method in listOf("reportAppForeground", "reportAppProfile", "reportTranslationDisplayed",
-            "reportVoicePlaybackStarted", "recordSuccess")) {
+            "reportVoicePlaybackStarted", "reportStoryLibraryDisplayed")) {
             assertTrue(Regex("fun $method\\([^\\n]*\\) \\{\\s*if \\(!BuildConfig\\.AWS_USAGE_ANALYTICS_ENABLED\\) return")
                 .containsMatchIn(analytics), "$method must guard before doing any work")
         }
         for (property in listOf("httpClient", "reportingScope", "v2Uploader", "recordings")) {
             assertTrue(analytics.contains("private val $property by lazy"), "$property must not start while OFF")
         }
-        val init = analytics.substringAfter("    init {").substringBefore("    /** Called only")
-        assertTrue(init.indexOf("if (BuildConfig.AWS_USAGE_ANALYTICS_ENABLED)") < init.indexOf("reportingScope.launch"))
-        assertTrue(init.indexOf("reportingScope.launch") < init.indexOf("settingsRepository.updateAnalyticsOutbox"))
+        assertFalse(analytics.contains("    init {"))
         assertFalse(analytics.contains("clearAnalytics"))
         assertFalse(analytics.contains("readAnalyticsOutbox"))
     }

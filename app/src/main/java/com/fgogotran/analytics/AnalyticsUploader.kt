@@ -3,6 +3,8 @@ package com.fgogotran.analytics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -21,30 +23,30 @@ class AnalyticsUploadSession(
 ) {
     private val uploadMutex = Mutex()
 
-    suspend fun flushPending() = uploadMutex.withLock {
+    suspend fun flushPending(): Boolean = uploadMutex.withLock {
         var failures = 0
         var maxDates = AnalyticsProtocol.MAX_DATES
-        while (true) {
+        repeat(16) {
             try {
                 val outbox = store.readAnalyticsOutbox()
-                val report = outbox.nextReport(maxDates) ?: return@withLock
-                if (outbox.isQuarantined(report)) return@withLock
+                val report = outbox.nextReport(maxDates) ?: return@withLock true
+                if (outbox.isQuarantined(report)) return@withLock true
                 val response = send(report)
                 when {
                     response.status in 200..299 && AnalyticsProtocol.validAck(response.body, report) -> {
                         store.updateAnalyticsOutbox { it.acknowledge(report) }
                         failures = 0
-                        continue
+                        return@repeat
                     }
                     response.status == 413 && report.daily.size > 1 -> {
                         maxDates = maxOf(1, report.daily.size / 2)
-                        continue
+                        return@repeat
                     }
                     response.status in 400..499 && response.status !in setOf(408, 429) -> {
                         // Retain all facts. Stop this exact rejected snapshot until it changes.
                         store.updateAnalyticsOutbox { it.quarantine(report, response.status) }
                         log("Analytics v2 quarantined HTTP ${response.status}; facts retained")
-                        return@withLock
+                        return@withLock true
                     }
                     else -> log("Analytics v2 retry pending HTTP ${response.status}; facts retained")
                 }
@@ -55,9 +57,10 @@ class AnalyticsUploadSession(
                 log("Analytics v2 upload/storage unavailable; facts retained")
             }
             failures++
-            if (failures >= MAX_ATTEMPTS) return@withLock
+            if (failures >= MAX_ATTEMPTS) return@withLock false
             pause(jitter(2_000L shl (failures - 1)))
         }
+        false // More new work arrived during HTTP. Leave it for the next activity.
     }
 
     private companion object { const val MAX_ATTEMPTS = 4 }
@@ -67,18 +70,31 @@ class AnalyticsUploadSession(
 class AnalyticsUploader(
     scope: CoroutineScope,
     private val session: AnalyticsUploadSession,
-    private val debounceMs: Long = 1_500L
+    private val debounceMs: Long = 1_500L,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val requests = Channel<Unit>(Channel.CONFLATED)
+    @Volatile private var nextRetry: Long? = null
     private val worker = scope.launch {
         for (ignored in requests) {
             delay(debounceMs)
             while (requests.tryReceive().isSuccess) { /* coalesce nearby changes */ }
-            session.flushPending()
+            if (nextRetry?.let { clock() < it } == true) continue
+            val completed = try {
+                session.flushPending()
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                false
+            }
+            nextRetry = if (completed) null else clock() + 300_000L
         }
     }
 
     fun requestFlush() { requests.trySend(Unit) }
+
+    fun retryIfDue() {
+        if (nextRetry?.let { clock() >= it } == true) requestFlush()
+    }
 
     internal fun close() {
         requests.close()

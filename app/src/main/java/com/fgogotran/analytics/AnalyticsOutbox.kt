@@ -6,27 +6,42 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
 import java.time.LocalDate
+import java.time.ZoneOffset
+import java.util.UUID
 
-/** Shared with the Phase 1 receiver. No settings selections or scene text belong here. */
+/** Schema v2 with daily usage facts. No settings selections or scene text belong here. */
 object AnalyticsProtocol {
-    const val MAX_DATES = 31
+    const val MAX_DATES = 7
     const val MAX_BODY_BYTES = 64 * 1024
     const val MAX_ACK_BYTES = 8 * 1024
     const val MAX_REVISION = 9_007_199_254_740_991L
     val languages = setOf("zh-Hans", "zh-Hant", "en")
     val servers = setOf("jp", "cn", "tw", "en")
-    val modes = setOf("manual", "semi_auto", "auto", "not_used", "unknown")
-    val backends = setOf("deepseek", "zhipu", "qwen", "gpt", "gemini", "claude", "custom_openai", "not_used", "unknown")
     val wireJson = Json { encodeDefaults = false; ignoreUnknownKeys = true }
-    // Older builds stored last_successful_mode. Ignore unknown keys so an upgrade can
-    // still read the existing outbox instead of failing every read forever.
+    // Read old ledgers without persisting or resending retired mode, backend or counter fields.
     val storageJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
     private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
     fun validInstallId(value: String) = uuid.matches(value)
 
+    fun today(): LocalDate = LocalDate.now(ZoneOffset.UTC)
+
+    /** The previous settings file is consulted only when no isolated ledger exists yet. */
+    fun restore(raw: String?, savedId: String?, today: LocalDate = today()): AnalyticsOutbox {
+        val previous = if (raw != null) storageJson.decodeFromString<AnalyticsOutbox>(raw)
+            else AnalyticsOutbox(savedId ?: UUID.randomUUID().toString())
+        check(savedId == null || savedId == previous.installId)
+        return previous.retainedThrough(today)
+    }
+
+    fun serialize(outbox: AnalyticsOutbox): String = storageJson.encodeToString(outbox).also {
+        check(it.encodeToByteArray().size <= MAX_BODY_BYTES)
+    }
+
+    private val datePattern = Regex("\\d{4}-\\d{2}-\\d{2}")
+
     fun validDate(value: String): Boolean = runCatching {
-        Regex("\\d{4}-\\d{2}-\\d{2}").matches(value) && LocalDate.parse(value).toString() == value
+        datePattern.matches(value) && LocalDate.parse(value).toString() == value
     }.getOrDefault(false)
 
     fun encode(payload: AnalyticsReport): String = wireJson.encodeToString(payload)
@@ -58,14 +73,12 @@ data class AnalyticsState(
     @SerialName("app_version") val appVersion: String,
     @SerialName("app_version_code") val appVersionCode: Long,
     @SerialName("ui_language") val uiLanguage: String,
-    @SerialName("last_successful_backend") val lastSuccessfulBackend: String? = null,
     @SerialName("story_library_used") val storyLibraryUsed: Boolean = false,
     @SerialName("first_translation_date") val firstTranslationDate: String? = null
 ) {
     init {
         require(revision in 0..AnalyticsProtocol.MAX_REVISION)
         AnalyticsProfile(appVersion, appVersionCode, uiLanguage)
-        require(lastSuccessfulBackend == null || lastSuccessfulBackend in AnalyticsProtocol.backends)
         require(firstTranslationDate == null || AnalyticsProtocol.validDate(firstTranslationDate))
     }
 }
@@ -78,8 +91,7 @@ data class AnalyticsDailyFacts(
     @SerialName("translation_targets") val translationTargets: Set<String> = emptySet(),
     @SerialName("voice_servers") val voiceServers: Set<String> = emptySet(),
     @SerialName("story_library_used") val storyLibraryUsed: Boolean = false,
-    @SerialName("story_library_targets") val storyLibraryTargets: Set<String> = emptySet(),
-    @SerialName("counters") val counters: AnalyticsDayCounters? = null
+    @SerialName("story_library_targets") val storyLibraryTargets: Set<String> = emptySet()
 ) {
     init {
         require(AnalyticsProtocol.validDate(date))
@@ -90,8 +102,9 @@ data class AnalyticsDailyFacts(
     }
 
     fun isEmpty() = !appOpened && gameServers.isEmpty() && translationTargets.isEmpty() &&
-        voiceServers.isEmpty() && !storyLibraryUsed && storyLibraryTargets.isEmpty() &&
-        counters?.hasCounts() != true
+        voiceServers.isEmpty() && !storyLibraryUsed && storyLibraryTargets.isEmpty()
+
+    fun hasTranslation() = translationTargets.isNotEmpty() || storyLibraryUsed || storyLibraryTargets.isNotEmpty()
 
     fun union(other: AnalyticsDailyFacts): AnalyticsDailyFacts {
         require(date == other.date)
@@ -101,13 +114,7 @@ data class AnalyticsDailyFacts(
             translationTargets = (translationTargets + other.translationTargets).toSortedSet(),
             voiceServers = (voiceServers + other.voiceServers).toSortedSet(),
             storyLibraryUsed = storyLibraryUsed || other.storyLibraryUsed,
-            storyLibraryTargets = (storyLibraryTargets + other.storyLibraryTargets).toSortedSet(),
-            counters = when {
-                counters == null -> other.counters
-                other.counters == null -> counters
-                other.counters.revision > counters.revision -> other.counters
-                else -> counters
-            }
+            storyLibraryTargets = (storyLibraryTargets + other.storyLibraryTargets).toSortedSet()
         )
     }
 
@@ -127,16 +134,10 @@ data class AnalyticsDailyFacts(
 @Serializable
 data class AnalyticsDayLedger(
     val known: AnalyticsDailyFacts,
-    val acknowledged: AnalyticsDailyFacts = AnalyticsDailyFacts(known.date),
-    val counters: AnalyticsDayCounters = AnalyticsDayCounters(),
-    val acknowledgedCounterRevision: Long = 0
+    val acknowledged: AnalyticsDailyFacts = AnalyticsDailyFacts(known.date)
 ) {
     init { require(known.date == acknowledged.date) }
-    fun pending() = known.minus(acknowledged).let { facts ->
-        if (counters.hasCounts() && counters.revision > acknowledgedCounterRevision) {
-            facts.copy(counters = counters)
-        } else facts
-    }
+    fun pending() = known.minus(acknowledged)
 }
 
 @Serializable
@@ -184,7 +185,7 @@ data class AnalyticsOutbox(
         require(revision <= AnalyticsProtocol.MAX_REVISION)
         return copy(state = AnalyticsState(
             revision, profile.appVersion, profile.appVersionCode, profile.uiLanguage,
-            previous?.lastSuccessfulBackend, previous?.storyLibraryUsed ?: false,
+            previous?.storyLibraryUsed ?: false,
             previous?.firstTranslationDate
         ))
     }
@@ -192,43 +193,25 @@ data class AnalyticsOutbox(
     fun withDaily(facts: AnalyticsDailyFacts): AnalyticsOutbox {
         if (facts.isEmpty()) return this
         val previous = days[facts.date] ?: AnalyticsDayLedger(AnalyticsDailyFacts(facts.date))
-        return copy(days = days + (facts.date to previous.copy(known = previous.known.union(facts))))
+        val merged = days + (facts.date to previous.copy(known = previous.known.union(facts)))
+        return copy(days = merged).retainedThrough(LocalDate.parse(merged.keys.max()))
     }
 
-    fun withCounters(
-        date: String,
-        attempts: Long,
-        successes: Long,
-        failures: Long,
-        storyRenders: Long = 0,
-        storyFallbacks: Long = 0,
-        backendAttempts: Map<String, Long> = emptyMap(),
-        backendSuccesses: Map<String, Long> = emptyMap()
-    ): AnalyticsOutbox {
-        require(AnalyticsProtocol.validDate(date))
-        if (attempts == 0L && storyRenders == 0L && storyFallbacks == 0L &&
-            backendAttempts.isEmpty() && backendSuccesses.isEmpty()) return this
-        val previous = days[date] ?: AnalyticsDayLedger(AnalyticsDailyFacts(date))
-        return copy(days = days + (date to previous.copy(
-            counters = previous.counters.plus(
-                attempts, successes, failures, storyRenders, storyFallbacks,
-                backendAttempts, backendSuccesses
-            )
-        )))
+    /** Include today and the preceding six UTC dates, even across offline gaps. */
+    fun retainedThrough(today: LocalDate): AnalyticsOutbox {
+        val window = today.minusDays(AnalyticsProtocol.MAX_DATES - 1L).toString()..today.toString()
+        return copy(days = days.filter { (date, ledger) -> date in window && !ledger.known.isEmpty() })
     }
 
     fun withSuccess(success: AnalyticsSuccess): AnalyticsOutbox {
         val previous = checkNotNull(state) { "Profile must exist before success recording" }
-        val backend = success.backend ?: previous.lastSuccessfulBackend
         val storyLibraryUsed = previous.storyLibraryUsed || success.daily.storyLibraryUsed
-        val firstTranslationDate = previous.firstTranslationDate ?: success.daily.date
-        val changed = backend != previous.lastSuccessfulBackend ||
-            storyLibraryUsed != previous.storyLibraryUsed ||
+        val firstTranslationDate = previous.firstTranslationDate ?: success.daily.date.takeIf { success.daily.hasTranslation() }
+        val changed = storyLibraryUsed != previous.storyLibraryUsed ||
             firstTranslationDate != previous.firstTranslationDate
         val recorded = if (!changed) this
         else copy(state = previous.copy(
             revision = previous.revision + 1,
-            lastSuccessfulBackend = backend,
             storyLibraryUsed = storyLibraryUsed,
             firstTranslationDate = firstTranslationDate
         ))
@@ -236,9 +219,7 @@ data class AnalyticsOutbox(
     }
 
     fun onForeground(profile: AnalyticsProfile, date: String): AnalyticsOutbox {
-        val recorded = withProfile(profile).withDaily(AnalyticsDailyFacts(date, appOpened = true))
-        // Only old, fully acknowledged summaries may be discarded. Offline facts never expire.
-        return recorded.copy(days = recorded.days.filter { (day, ledger) -> day >= date || !ledger.pending().isEmpty() })
+        return withProfile(profile).withDaily(AnalyticsDailyFacts(date, appOpened = true))
     }
 
     fun nextReport(maxDates: Int = AnalyticsProtocol.MAX_DATES, maxBytes: Int = AnalyticsProtocol.MAX_BODY_BYTES): AnalyticsReport? {
@@ -271,11 +252,7 @@ data class AnalyticsOutbox(
         for (submitted in report.daily) {
             val current = updated[submitted.date] ?: continue
             updated[submitted.date] = current.copy(
-                acknowledged = current.acknowledged.union(submitted.copy(counters = null)),
-                acknowledgedCounterRevision = maxOf(
-                    current.acknowledgedCounterRevision,
-                    submitted.counters?.revision ?: 0L
-                )
+                acknowledged = current.acknowledged.union(submitted)
             )
         }
         return copy(
