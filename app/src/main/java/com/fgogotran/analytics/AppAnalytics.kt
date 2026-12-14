@@ -167,7 +167,9 @@ class AppAnalytics @Inject constructor(
     fun reportTranslationOutcome(results: List<TranslateResult>) {
         if (!BuildConfig.AWS_USAGE_ANALYTICS_ENABLED) return
         try {
-            val countable = results.filter { it.countsAsUsage }
+            // Cached/chapter-DB results are delivered from local data, not a new
+            // translation attempt; keep them out of the success-rate denominator.
+            val countable = results.filter { it.countsAsUsage && !it.cached }
             if (countable.isEmpty()) return
             val successes = countable.count {
                 !it.isFailure && it.backend != "none" && it.translatedText.isNotBlank()

@@ -22,19 +22,28 @@ internal fun ackBody(report: AnalyticsReport): String =
 
 class AnalyticsOutboxTest {
     @Test
-    fun `translation counters are cumulative and retry the same revision`() {
+    fun `translation counters are cumulative and stop after acknowledgement`() {
         val withCounters = pendingAnalytics().withCounters("2026-10-11", 3, 2, 1)
         val first = assertNotNull(withCounters.nextReport())
         val firstDay = first.daily.single()
         assertEquals(AnalyticsDayCounters(1, 3, 2, 1), firstDay.counters)
 
         val acknowledged = withCounters.acknowledge(first)
-        val retry = assertNotNull(acknowledged.nextReport())
-        assertEquals(AnalyticsDayCounters(1, 3, 2, 1), retry.daily.single().counters)
+        assertNull(acknowledged.nextReport())
 
         val more = acknowledged.withCounters("2026-10-11", 2, 2, 0)
         val second = assertNotNull(more.nextReport())
         assertEquals(AnalyticsDayCounters(2, 5, 4, 1), second.daily.single().counters)
+    }
+
+    @Test
+    fun `acknowledged counters allow old days to be pruned`() {
+        val old = pendingAnalytics().withCounters("2026-10-01", 2, 1, 1)
+        val acknowledged = old.acknowledge(assertNotNull(old.nextReport()))
+
+        val later = acknowledged.onForeground(ANALYTICS_TEST_PROFILE, "2026-11-05")
+        assertFalse(later.days.containsKey("2026-10-01"))
+        assertTrue(later.days.containsKey("2026-11-05"))
     }
 
     @Test

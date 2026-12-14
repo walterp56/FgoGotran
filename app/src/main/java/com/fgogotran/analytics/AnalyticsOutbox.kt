@@ -128,11 +128,14 @@ data class AnalyticsDailyFacts(
 data class AnalyticsDayLedger(
     val known: AnalyticsDailyFacts,
     val acknowledged: AnalyticsDailyFacts = AnalyticsDailyFacts(known.date),
-    val counters: AnalyticsDayCounters = AnalyticsDayCounters()
+    val counters: AnalyticsDayCounters = AnalyticsDayCounters(),
+    val acknowledgedCounterRevision: Long = 0
 ) {
     init { require(known.date == acknowledged.date) }
     fun pending() = known.minus(acknowledged).let { facts ->
-        if (counters.hasCounts()) facts.copy(counters = counters) else facts
+        if (counters.hasCounts() && counters.revision > acknowledgedCounterRevision) {
+            facts.copy(counters = counters)
+        } else facts
     }
 }
 
@@ -268,7 +271,11 @@ data class AnalyticsOutbox(
         for (submitted in report.daily) {
             val current = updated[submitted.date] ?: continue
             updated[submitted.date] = current.copy(
-                acknowledged = current.acknowledged.union(submitted.copy(counters = null))
+                acknowledged = current.acknowledged.union(submitted.copy(counters = null)),
+                acknowledgedCounterRevision = maxOf(
+                    current.acknowledgedCounterRevision,
+                    submitted.counters?.revision ?: 0L
+                )
             )
         }
         return copy(

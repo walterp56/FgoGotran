@@ -184,6 +184,7 @@ class DialogueSubtitleController @Inject constructor(
             val input = inputs[event.id] ?: break
             val version = generation
             val job = scope.launch(start = CoroutineStart.LAZY) {
+                var outcomeReported = false
                 try {
                     val started = SystemClock.elapsedRealtime()
                     val result = if (DialogueSubtitleText.isExpressivePunctuationOnly(input.source)) {
@@ -202,6 +203,7 @@ class DialogueSubtitleController @Inject constructor(
                         }
                     }
                     analytics.reportTranslationOutcome(listOf(result))
+                    outcomeReported = true
                     if (version != generation || !workflow.isDialogue) return@launch
                     if (result.isFailure || result.backend == "none" || result.translatedText.isBlank()) {
                         recordFailure(input)
@@ -219,8 +221,10 @@ class DialogueSubtitleController @Inject constructor(
                     }
                 } catch (error: CancellationException) { throw error }
                 catch (error: Exception) {
-                    if (version == generation) recordFailure(input)
-                    analytics.reportTranslationFailure()
+                    if (version == generation) {
+                        recordFailure(input)
+                        if (!outcomeReported) analytics.reportTranslationFailure()
+                    }
                     FgoLogger.warn(TAG, "Dialogue subtitle request failed: ${event.id}", error)
                 } finally {
                     if (version == generation) {
