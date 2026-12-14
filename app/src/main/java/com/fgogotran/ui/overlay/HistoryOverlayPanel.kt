@@ -3,10 +3,10 @@ package com.fgogotran.ui.overlay
 import com.fgogotran.text.EmphasisText
 import android.content.Context
 import com.fgogotran.R
+import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Paint
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
-import android.os.Build
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextPaint
@@ -51,6 +51,7 @@ import com.fgogotran.translation.SessionTranslationEntry
 import com.fgogotran.translation.SessionTranslationHistory
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 private val FGO_CHOICE_HISTORY_RED = AndroidColor.rgb(246, 58, 60)
@@ -129,16 +130,20 @@ private fun HistoryScrollView(
                     layoutManager = LinearLayoutManager(context)
                     adapter = HistoryRowsAdapter()
                     itemAnimator = null // Updating the LOG should not flash/fade existing text.
-                    isVerticalScrollBarEnabled = true
-                    scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
-                    isScrollbarFadingEnabled = false
+                    isVerticalScrollBarEnabled = false
                     overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
                     setOnTouchListener(HistoryTapDismissTouchListener(onTap))
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        verticalScrollbarThumbDrawable = ColorDrawable(AndroidColor.WHITE)
-                    }
                 }
                 addView(list, FrameLayout.LayoutParams(-1, -1))
+                val scrollbar = HistoryScrollbarView(context).apply { attach(list) }
+                addView(
+                    scrollbar,
+                    FrameLayout.LayoutParams(
+                        dp(context, HISTORY_SCROLLBAR_TOUCH_SLOP_DP),
+                        -1,
+                        Gravity.END
+                    )
+                )
                 addView(historyTextView(context, context.getString(R.string.history_empty) + "\n" +
                     context.getString(R.string.history_retention), historyTypeface(context), contentSizing).apply {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, HISTORY_EMPTY_TEXT_SIZE_SP)
@@ -157,9 +162,11 @@ private fun HistoryScrollView(
         update = { root ->
             val list = root.getChildAt(0) as RecyclerView
             val state = root.tag as HistoryListState
-            val emptyLabel = root.getChildAt(1) as TextView
+            val scrollbar = root.getChildAt(1) as HistoryScrollbarView
+            val emptyLabel = root.getChildAt(2) as TextView
             emptyLabel.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
             emptyLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, HISTORY_EMPTY_TEXT_SIZE_SP)
+            scrollbar.invalidate()
             if (state.entries !== entries || state.configuration != configuration || state.contentSizing != contentSizing) {
                 val followTail = !state.initialized ||
                     (!list.canScrollVertically(1) && list.scrollState == RecyclerView.SCROLL_STATE_IDLE)
@@ -182,6 +189,7 @@ private fun HistoryScrollView(
                 adapter.submitList(entries.map { HistoryRow(it, configuration, contentSizing) }) {
                     if (updateVersion == state.updateVersion) {
                         state.initialized = true
+                        scrollbar.invalidate()
                         if (followTail && scrollVersion == state.userScrollVersion && entries.isNotEmpty()) {
                             list.post {
                                 if (updateVersion == state.updateVersion && scrollVersion == state.userScrollVersion &&
@@ -617,6 +625,114 @@ private fun historyOriginalTextView(
         rubyMode = RubyRenderText.Mode.INLINE,
         textLocale = Locale.JAPAN
     )
+}
+
+private class HistoryScrollbarView(context: Context) : View(context) {
+    private var list: RecyclerView? = null
+    private var dragging = false
+    private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+    }
+    private val thumbWidth = dp(context, 4).toFloat()
+    private val minThumbHeight = dp(context, 48).toFloat()
+    private val edgeInset = dp(context, 2).toFloat()
+    private val cornerRadius = dp(context, 2).toFloat()
+
+    init {
+        setWillNotDraw(false)
+    }
+
+    fun attach(recyclerView: RecyclerView) {
+        list = recyclerView
+        recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                invalidate()
+            }
+
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                invalidate()
+            }
+        })
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val recycler = list ?: return
+        val range = recycler.computeVerticalScrollRange()
+        val extent = recycler.computeVerticalScrollExtent()
+        if (range <= extent) return
+        val trackHeight = height.toFloat()
+        val thumbHeight = max(minThumbHeight, trackHeight * extent / range)
+            .coerceAtMost(trackHeight)
+        val travel = trackHeight - thumbHeight
+        val maxScroll = (range - extent).coerceAtLeast(1)
+        val fraction = recycler.computeVerticalScrollOffset()
+            .toFloat()
+            .coerceIn(0f, maxScroll.toFloat()) / maxScroll
+        val top = travel * fraction
+        val right = width - edgeInset
+        val left = right - thumbWidth
+        canvas.drawRoundRect(
+            left,
+            top,
+            right,
+            top + thumbHeight,
+            cornerRadius,
+            cornerRadius,
+            thumbPaint
+        )
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val recycler = list ?: return false
+        val range = recycler.computeVerticalScrollRange()
+        val extent = recycler.computeVerticalScrollExtent()
+        if (range <= extent) return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                dragging = true
+                parent?.requestDisallowInterceptTouchEvent(true)
+                scrollToTouch(recycler, event.y)
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (dragging) {
+                    scrollToTouch(recycler, event.y)
+                    return true
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (dragging) {
+                    dragging = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun scrollToTouch(recycler: RecyclerView, touchY: Float) {
+        val range = recycler.computeVerticalScrollRange()
+        val extent = recycler.computeVerticalScrollExtent()
+        val trackHeight = height.toFloat()
+        if (range <= extent || trackHeight <= 0f) return
+        val thumbHeight = max(minThumbHeight, trackHeight * extent / range)
+            .coerceAtMost(trackHeight)
+        val travel = trackHeight - thumbHeight
+        if (travel <= 0f) return
+        val fraction = ((touchY - thumbHeight / 2f) / travel).coerceIn(0f, 1f)
+        val target = (fraction * (range - extent)).roundToInt()
+        recycler.scrollBy(0, target - recycler.computeVerticalScrollOffset())
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        dragging = false
+        super.onDetachedFromWindow()
+    }
 }
 
 private class HistoryTapDismissTouchListener(
