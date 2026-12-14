@@ -11,7 +11,7 @@ function boundaryAfter(text, index) {
   if (next === undefined) return true;
   if (/\s/.test(next)) return true;
   if ('、。，,！!？?；;：:…‥—―─━「」『』（）()【】[]'.includes(next)) return true;
-  return /^(ながら|ならば|である|だった|自身|自ら|には|にも|では|から|まで|より|こそ|しか|だけ|さえ|って|とて|なら|です|じゃ|は|が|の|を|に|へ|で|と|も|だ|め)/.test(text.slice(index));
+  return /^(ながら|ならば|である|だった|自身|自ら|には|にも|では|から|まで|より|こそ|しか|だけ|さえ|って|とて|なら|です|じゃ|たち|達|めら|など|なんて|ら|等|は|が|の|を|に|へ|で|と|も|だ|め)/.test(text.slice(index));
 }
 
 function isStandalone(text, start, end, kind) {

@@ -2,19 +2,50 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stripDialogueMarker } from './lib/dialogue-size.mjs';
+import { dialogueSizeOf, stripDialogueMarker } from './lib/dialogue-size.mjs';
 import { punctuationProblems } from './lib/punctuation-policy.mjs';
 import {
   buildCharacterContextIndex,
   characterContextsForSpeakers,
 } from './lib/character-context.mjs';
 import { personMappingsFor } from './lib/person-mappings.mjs';
+import {
+  GENDER_CONTROL_RE,
+  GENDER_CONTROL_SHAPE,
+  classifyRubySpans,
+  extractRawScriptMeta,
+  genderControlTokens,
+  isValidGenderControl,
+  sceneCutEntryOffsets,
+} from './lib/fgo-script-meta.mjs';
+import {
+  buildGlossaryIndex,
+  matchGlossaryForRow,
+} from './lib/glossary-matcher.mjs';
+import {
+  loadChapterSheet,
+  scaffoldChapterSheet,
+  sheetSliceForBatch,
+  validateRowAgainstSheet,
+} from './lib/chapter-sheet.mjs';
+import { prefillOfficialLocale } from './lib/official-prefill.mjs';
 
 // Translation handoff for the Story Library TSV.
 //
-// export: writes locale batches that an agent translates.
-// apply: validates agent responses and merges them into the locale columns.
-// status: reports per-locale coverage and the last applied response.
+// sheet-init:        auto-scaffolds chapter-sheet.json (speakers, genders, cast,
+//                    addresses, [&male:female] controls, semantic ruby, repeats).
+// official-prefill:  checks Atlas CN/TW/NA scripts per locale (Option A), aligns
+//                    complete official locales, normalizes quotes, writes responses.
+// export:            writes readable FGO-enriched locale batches (with live
+//                    chapter-sheet, rolling terms, and translated previous_context).
+// next-wave:         syncs rolling terms from completed responses, propagates exact
+//                    repeats, re-exports pending batches, and returns the next wave.
+// propagate-repeats: copies verified translations to exact repeated scripts/lines.
+// check:             validates responses (read-only) with zero false-positive floods.
+// qa-extract:        extracts the ~5-15% high-risk rows for a focused QA pass.
+// qa-apply:          patches reviewed QA fixes back into responses/*.json.
+// apply:             validates and merges complete responses into the chapter TSV.
+// status:            reports per-locale coverage and applied state.
 //
 // The canonical Japanese rows, row order, entry IDs, and `type` never change here.
 
@@ -35,21 +66,36 @@ const LOCALES = {
   tw: { label: 'Traditional Chinese', name: 4, dialog: 5, playbook: 'translation-agent-tw.md' },
   en: { label: 'English', name: 6, dialog: 7, playbook: 'translation-agent-en.md' },
 };
-// A batch is one part of one subchapter: a scene is never split across two
-// workers, and `previous_context` never reaches into another scene. Splitting by
-// script alone would put a 377-row scene in one batch, so long scenes split into
-// equal parts of at most this many rows.
-const MAX_BATCH_SIZE = 60;
+
+// A batch never straddles two subchapters (`script_id`). Raising the scene-split
+// cap from 60 -> 85 keeps most FGO subchapters intact as one batch (~30% fewer
+// turns/quota on 5h-limited plans) while staying well inside attention limits.
+const DEFAULT_MAX_BATCH_SIZE = 85;
 const PREVIOUS_CONTEXT_ROWS = 6;
-const BATCH_FORMAT = 'compact-v1';
-const MAX_GLOSSARY_PER_ROW = 5;
+const BATCH_FORMAT = 'readable-v2';
+const MIN_REPEAT_DIALOG_LEN = 8;
+
+// Mainland-Chinese lexical terms that frequently slip into TW translations even
+// when rendered in Traditional characters. Used by `qa-extract` (advisory QA).
+const TW_MAINLAND_LEXICON_WATCH = [
+  '信息', '視頻', '質量', '軟件', '默認', '聯繫', '網絡', '數據', '程序',
+  '反饋', '激光', '水平', '土豆', '出租車', '公交', '地鐵', '手機', '電腦',
+  '達·芬奇', '阿爾托莉雅', '瑪修·基列萊特', '奧伯龍', '庫·丘林', '梵高',
+];
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const json = (value) => JSON.stringify(value, null, 2) + '\n';
-const usage = 'Usage: node story-translation.mjs export <event-id|chapter-id> <cn|tw|en> [work-dir] [--pretty]\n' +
-  '       node story-translation.mjs check <event-id|chapter-id> <cn|tw|en> [response-file-or-dir] [work-dir]\n' +
-  '       node story-translation.mjs apply <event-id|chapter-id> <cn|tw|en> <response-file-or-dir> [work-dir] [--allow-partial] [--replace] [--model <label>] [--harness <label>]\n' +
-  '       node story-translation.mjs status <event-id|chapter-id> [work-dir]';
+const usage =
+  'Usage: node story-translation.mjs sheet-init <chapter-id> [work-dir] [--force]\n' +
+  '       node story-translation.mjs official-prefill <chapter-id> [cn|tw|en|all] [work-dir] [--refresh] [--dry-run]\n' +
+  '       node story-translation.mjs export <chapter-id> <cn|tw|en> [work-dir] [--pretty] [--compact] [--max-rows N]\n' +
+  '       node story-translation.mjs next-wave <chapter-id> <cn|tw|en> [work-dir] [--size N] [--max-rows N]\n' +
+  '       node story-translation.mjs propagate-repeats <chapter-id> <cn|tw|en> [work-dir]\n' +
+  '       node story-translation.mjs check <chapter-id> <cn|tw|en> [response-file-or-dir] [work-dir]\n' +
+  '       node story-translation.mjs qa-extract <chapter-id> <cn|tw|en> [work-dir] [--spot-rate 0.03]\n' +
+  '       node story-translation.mjs qa-apply <chapter-id> <cn|tw|en> <qa-patch.json> [work-dir]\n' +
+  '       node story-translation.mjs apply <chapter-id> <cn|tw|en> <response-file-or-dir> [work-dir] [--allow-partial] [--replace] [--model <label>] [--harness <label>]\n' +
+  '       node story-translation.mjs status <chapter-id> [work-dir]';
 
 // ─── TSV ─────────────────────────────────────────────────────────────────────
 
@@ -124,6 +170,8 @@ function eventPaths(work, eventId) {
     tsv: join(work, id, id + '.tsv'),
     inventory: join(work, id, 'source-inventory.json'),
     translation: join(work, id, 'translation'),
+    sheet: join(work, id, 'translation', 'chapter-sheet.json'),
+    sourcesDir: join(work, 'sources', id),
   };
 }
 
@@ -133,7 +181,7 @@ async function readChapter(work, eventId) {
   const inventory = JSON.parse(await readFile(paths.inventory, 'utf8'));
   const entries = inventory.entries;
   if (!Array.isArray(entries) || entries.length !== chapter.rows.length) {
-    throw new Error('TSV rows do not match source-inventory entries; rerun prepare for event ' + eventId);
+    throw new Error('TSV rows do not match source-inventory entries; rerun prepare for ' + eventId);
   }
   for (let index = 0; index < entries.length; index++) {
     if (entries[index].tsv_row !== index + 1) {
@@ -147,18 +195,13 @@ async function readChapter(work, eventId) {
   return { paths, chapter, entries, inventory };
 }
 
-// ─── Glossary ────────────────────────────────────────────────────────────────
+// ─── Glossary, Sheet, and Raw FGO Stage Metadata ─────────────────────────────
 
-async function loadGlossary(overlayPath) {
+async function loadGlossary(overlayPath, sheet = null, extraOverlay = []) {
   const terms = await readOptionalTsv(join(repoRoot, 'term_builder', 'term.tsv'));
   const names = await readOptionalTsv(join(repoRoot, 'term_builder', 'character_names.tsv'));
   const overrides = await readOptionalTsv(
     join(repoRoot, 'term_builder', 'traditional_glossary_overrides.tsv'));
-  const overrideBySource = new Map();
-  for (const row of overrides.rows) {
-    if (row.length < 3 || !row[0].trim() || !row[2].trim()) continue;
-    overrideBySource.set(row[0].trim(), { reference: row[1].trim(), traditional: row[2].trim() });
-  }
   let overlayEntries = [];
   try {
     overlayEntries = JSON.parse(await readFile(overlayPath, 'utf8'));
@@ -168,40 +211,36 @@ async function loadGlossary(overlayPath) {
   if (!Array.isArray(overlayEntries)) {
     throw new Error('Chapter term overlay must be a JSON array: ' + overlayPath);
   }
-  const overlayBySource = new Map();
   for (const entry of overlayEntries) {
     if (!entry || typeof entry !== 'object' ||
       typeof entry.source !== 'string' || !entry.source.trim() ||
       typeof entry.target !== 'string' || !entry.target.trim()) {
       throw new Error('Chapter term overlay entries need nonempty "source" and "target" strings');
     }
-    overlayBySource.set(entry.source.trim(), entry);
   }
-  return { terms, names, overrides, overrideBySource, overlayEntries, overlayBySource };
-}
-
-// Reviewed official name forms per server, used to detect cross-server leakage:
-// a CN target that uses a TW reviewed spelling (or the reverse) is a fit defect.
-let officialNamesCache = null;
-async function loadOfficialNames() {
-  if (officialNamesCache) return officialNamesCache;
-  const names = await readOptionalTsv(join(repoRoot, 'term_builder', 'character_names.tsv'));
-  const overrides = await readOptionalTsv(
-    join(repoRoot, 'term_builder', 'traditional_glossary_overrides.tsv'));
-  const cnNames = new Set();
-  for (const row of names.rows) {
-    if (row.length < 3) continue;
-    const cn = (row[1] ?? '').trim();
-    if (cn.length >= 2) cnNames.add(cn);
+  // Merge in-flight term proposals (first decision wins, never overriding ledger).
+  const mergedOverlay = [...overlayEntries];
+  const seenSources = new Set(mergedOverlay.map((e) => e.source.trim()));
+  for (const entry of extraOverlay) {
+    const src = entry?.source?.trim();
+    const tgt = entry?.target?.trim();
+    if (!src || !tgt || seenSources.has(src)) continue;
+    seenSources.add(src);
+    mergedOverlay.push({
+      source: src,
+      target: tgt,
+      category: entry.category?.trim() ?? '',
+      note: entry.note?.trim() ?? '',
+    });
   }
-  const twNames = new Set();
-  for (const row of overrides.rows) {
-    if (row.length < 3) continue;
-    const tw = (row[2] ?? '').trim();
-    if (tw.length >= 2) twNames.add(tw);
-  }
-  officialNamesCache = { cnNames, twNames };
-  return officialNamesCache;
+  const index = buildGlossaryIndex({
+    termsRows: terms.rows,
+    namesRows: names.rows,
+    overrideRows: overrides.rows,
+    overlayEntries: mergedOverlay,
+    sheet,
+  });
+  return { terms, names, overrides, overlayEntries: mergedOverlay, index };
 }
 
 async function loadCharacterContexts() {
@@ -210,99 +249,156 @@ async function loadCharacterContexts() {
   return buildCharacterContextIndex([source.header, ...source.rows]);
 }
 
-function splitAliases(value) {
-  return (value ?? '').split(/[,，\n]/)
-    .map((alias) => alias.trim().replace(/^[[\]"'\s]+|[[\]"'\s]+$/g, ''))
-    .filter((alias) => alias.length >= 2);
-}
-
-function addGlossaryEntry(list, seeSources, entry) {
-  if (!entry.source || !entry.target) return;
-  if (seeSources.has(entry.source)) return;
-  seeSources.add(entry.source);
-  list.push(entry);
-}
-
-function glossaryForRow(text, speaker, locale, glossary) {
-  const list = [];
-  const seen = new Set();
-  const targetOf = (cn, en) => locale === 'en' ? en : cn;
-  const twTarget = (source, cn) => {
-    const override = glossary.overrideBySource.get(source);
-    if (override && (!override.reference || override.reference === cn)) {
-      return { target: override.traditional, note: 'reviewed zh-Hant override' };
-    }
-    return { target: cn, note: 'zh-Hans glossary; render in Traditional Chinese unless a reviewed override exists' };
-  };
-  // Request-local first/second-person policy is data, not a prompt section.
-  // Only forms present in this row enter the batch glossary.
-  for (const entry of personMappingsFor(text, locale)) {
-    addGlossaryEntry(list, seen, {
-      source: entry.source,
-      target: entry.target,
-      category: entry.category,
-      note: entry.note,
-      policy_id: entry.policy_id,
-    });
-    if (list.length >= MAX_GLOSSARY_PER_ROW) break;
-  }
-  // Chapter-local ledger first: decisions made while translating this chapter
-  // override the shipped glossary and stay consistent across batches.
-  for (const entry of glossary.overlayEntries) {
-    if (!(entry.source.length >= 2 && text.includes(entry.source))) continue;
-    addGlossaryEntry(list, seen, {
-      source: entry.source,
-      target: entry.target,
-      category: entry.category ?? '',
-      note: ['chapter glossary', entry.note].filter(Boolean).join(': '),
-    });
-    if (list.length >= MAX_GLOSSARY_PER_ROW) break;
-  }
-  const push = (source, cn, en, category, gender) => {
-    const overlay = glossary.overlayBySource.get(source);
-    if (overlay) {
-      addGlossaryEntry(list, seen, {
-        source,
-        target: overlay.target,
-        category: overlay.category ?? category,
-        note: ['chapter glossary', overlay.note].filter(Boolean).join(': '),
+async function loadRawScriptMetaMap(paths, inventory) {
+  const metaByScript = new Map();
+  const scriptIds = [...new Set((inventory.script_occurrences ?? []).map((o) => o.script_id))];
+  // Prefer metadata already persisted in source-inventory.json when available.
+  if (inventory.script_cast || inventory.scene_cut_lines) {
+    for (const id of scriptIds) {
+      metaByScript.set(id, {
+        cast: inventory.script_cast?.[id] ?? [],
+        sceneCutLines: inventory.scene_cut_lines?.[id] ?? [],
       });
-      return;
     }
-    const picked = locale === 'tw' ? twTarget(source, cn) : { target: targetOf(cn, en), note: '' };
-    addGlossaryEntry(list, seen, {
-      source,
-      target: picked.target,
-      category,
-      note: [picked.note, gender ? 'gender: ' + gender : ''].filter(Boolean).join('; '),
-    });
-  };
+    return metaByScript;
+  }
+  // Fall back to locally staged raw Atlas scripts under work/sources/<chapter-id>/.
+  for (const id of scriptIds) {
+    try {
+      const text = await readFile(join(paths.sourcesDir, id + '.txt'), 'utf8');
+      metaByScript.set(id, extractRawScriptMeta(text));
+    } catch {
+      // Raw script not staged locally; skip gracefully.
+    }
+  }
+  return metaByScript;
+}
 
-  for (const row of glossary.terms.rows) {
-    if (row.length < 6) continue;
-    const [jpTerm, cnTerm, enTerm, , category, aliases] = row;
-    if (!jpTerm?.trim()) continue;
-    const needles = [jpTerm.trim(), ...splitAliases(aliases)];
-    if (!needles.some((needle) => needle.length >= 2 && text.includes(needle))) continue;
-    if (!cnTerm?.trim() || !enTerm?.trim()) continue;
-    push(jpTerm.trim(), cnTerm.trim(), enTerm.trim(), category?.trim() ?? '');
-    if (list.length >= MAX_GLOSSARY_PER_ROW) break;
+/**
+ * Read already-written response files under `translation/<locale>/responses/`
+ * (best-effort; ignores non-JSON or missing directory) to feed live translated
+ * `previous_context`, rolling `terms.json`, and wave progress.
+ */
+async function loadExistingResponses(responsesDir) {
+  const byEntry = new Map();
+  const proposals = [];
+  let files = [];
+  try {
+    files = (await readdir(responsesDir))
+      .filter((name) => name.endsWith('.json'))
+      .sort()
+      .map((name) => join(responsesDir, name));
+  } catch (error) {
+    if (error.code === 'ENOENT') return { byEntry, proposals, files: [] };
+    throw error;
   }
-  if (list.length < MAX_GLOSSARY_PER_ROW) {
-    for (const row of glossary.names.rows) {
-      if (row.length < 6) continue;
-      const [jpName, cnName, enName, , gender, aliases] = row;
-      if (!jpName?.trim()) continue;
-      const needles = [jpName.trim(), ...splitAliases(aliases)];
-      const matched = needles.some((needle) => needle.length >= 2 && text.includes(needle));
-      const isSpeaker = speaker && jpName.trim() === speaker;
-      if (!matched && !isSpeaker) continue;
-      if (!cnName?.trim() || !enName?.trim()) continue;
-      push(jpName.trim(), cnName.trim(), enName.trim(), 'character', gender?.trim() ?? '');
-      if (list.length >= MAX_GLOSSARY_PER_ROW) break;
+  for (const file of files) {
+    try {
+      const payload = JSON.parse(await readFile(file, 'utf8'));
+      const items = Array.isArray(payload)
+        ? payload
+        : payload.translations ?? payload.entries ?? [];
+      if (Array.isArray(items)) {
+        for (const item of items) {
+          if (item && typeof item.entry_id === 'string' && !byEntry.has(item.entry_id)) {
+            byEntry.set(item.entry_id, {
+              name: item.name ?? '',
+              dialog: item.dialog ?? '',
+              file,
+            });
+          }
+        }
+      }
+      if (Array.isArray(payload?.term_proposals)) {
+        for (const p of payload.term_proposals) {
+          if (p?.source?.trim() && p?.target?.trim()) {
+            proposals.push({ ...p, response_file: file });
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt/in-progress file here; `check` reports it loudly.
     }
   }
-  return list;
+  return { byEntry, proposals, files };
+}
+
+/**
+ * Format a batch body as line-per-row valid JSON (`readable-v2`).
+ * Every glossary entry, previous_context row, and dialogue entry sits on its
+ * own short line so agent `read` tools read the batch directly with zero
+ * truncation and zero `pretty.mjs` helper scripts.
+ */
+export function formatReadableBatch(body) {
+  const lines = ['{'];
+  const keys = Object.keys(body);
+  keys.forEach((key, idx) => {
+    const comma = idx < keys.length - 1 ? ',' : '';
+    const value = body[key];
+    if (key === 'entries' || key === 'glossary' || key === 'previous_context' || key === 'character_context') {
+      if (!Array.isArray(value) || value.length === 0) {
+        lines.push(`  ${JSON.stringify(key)}: []${comma}`);
+      } else {
+        lines.push(`  ${JSON.stringify(key)}: [`);
+        value.forEach((item, i) => {
+          const itemComma = i < value.length - 1 ? ',' : '';
+          lines.push(`    ${JSON.stringify(item)}${itemComma}`);
+        });
+        lines.push(`  ]${comma}`);
+      }
+    } else if (key === 'chapter_sheet' || key === 'existing') {
+      const serialized = JSON.stringify(value, null, 2)
+        .split('\n')
+        .map((line, i) => (i === 0 ? line : '  ' + line))
+        .join('\n');
+      lines.push(`  ${JSON.stringify(key)}: ${serialized}${comma}`);
+    } else {
+      lines.push(`  ${JSON.stringify(key)}: ${JSON.stringify(value)}${comma}`);
+    }
+  });
+  lines.push('}');
+  return lines.join('\n') + '\n';
+}
+
+// ─── Sheet Init ──────────────────────────────────────────────────────────────
+
+async function initChapterSheet(eventId, work, flags) {
+  const book = await readChapter(work, eventId);
+  if (!flags.force) {
+    const existing = await loadChapterSheet(book.paths.sheet);
+    if (existing) {
+      return {
+        created: false,
+        reason: 'already_exists (pass --force to overwrite)',
+        chapter_id: book.paths.id,
+        sheet_path: book.paths.sheet,
+        status: existing.status ?? 'existing',
+        summary: existing.summary ?? {
+          speakers: (existing.characters ?? []).length,
+          addresses: (existing.addresses ?? []).length,
+          terms: (existing.terms ?? []).length,
+        },
+      };
+    }
+  }
+  const glossary = await loadGlossary(join(book.paths.translation, 'cn', 'terms.json'));
+  const rawMetaByScript = await loadRawScriptMetaMap(book.paths, book.inventory);
+  const sheet = scaffoldChapterSheet({
+    chapterId: book.paths.id,
+    rows: book.chapter.rows,
+    entries: book.entries,
+    inventory: book.inventory,
+    rawMetaByScript,
+    glossaryIndex: glossary.index,
+  });
+  await mkdir(book.paths.translation, { recursive: true });
+  await writeFile(book.paths.sheet, json(sheet), 'utf8');
+  return {
+    created: true,
+    chapter_id: book.paths.id,
+    sheet_path: book.paths.sheet,
+    summary: sheet.summary,
+  };
 }
 
 // ─── Export ──────────────────────────────────────────────────────────────────
@@ -314,7 +410,7 @@ function glossaryForRow(text, speaker, locale, glossary) {
  * split evenly when the scene is longer than [maxRows]. Returns
  * `{start, end, script, scriptStart, part, parts}` with a zero-based `end`.
  */
-function scriptBatchRanges(entries, maxRows) {
+export function scriptBatchRanges(entries, maxRows = DEFAULT_MAX_BATCH_SIZE) {
   const ranges = [];
   let scriptStart = 0;
   while (scriptStart < entries.length) {
@@ -334,30 +430,111 @@ function scriptBatchRanges(entries, maxRows) {
   return ranges;
 }
 
+function shortIdSuffix(value, sceneId) {
+  if (!value) return null;
+  if (sceneId && value.startsWith(sceneId + ':')) return value.slice(sceneId.length + 1);
+  return value;
+}
+
+function sourceLineFromEntryId(entryId) {
+  const tail = String(entryId ?? '').split(':').pop();
+  const num = Number(tail);
+  return Number.isSafeInteger(num) ? num : 0;
+}
+
+/**
+ * Build a map of exact repeated rows (index -> firstOccurrenceEntryId) for rows
+ * with `jp_dialog.length >= MIN_REPEAT_DIALOG_LEN` or from repeated script_ids.
+ */
+function buildRepeatMap(rows, entries) {
+  const firstByKey = new Map();
+  const repeatOf = new Map(); // rowIndex -> firstEntryId
+  const seenScripts = new Set();
+  let lastScript = null;
+  const repeatedScriptSet = new Set();
+  for (const e of entries) {
+    if (e.script_id !== lastScript) {
+      if (seenScripts.has(e.script_id)) repeatedScriptSet.add(e.script_id);
+      seenScripts.add(e.script_id);
+      lastScript = e.script_id;
+    }
+  }
+  for (let i = 0; i < rows.length; i++) {
+    const jpName = (rows[i][JP_NAME] ?? '').trim();
+    const jpDialog = stripDialogueMarker(rows[i][JP_DIALOG] ?? '');
+    const type = rows[i][TYPE] ?? 'dialogue';
+    const isRepeatScript = repeatedScriptSet.has(entries[i].script_id);
+    if (!isRepeatScript && jpDialog.length < MIN_REPEAT_DIALOG_LEN) continue;
+    const key = `${type}\u0000${jpName}\u0000${jpDialog}`;
+    const first = firstByKey.get(key);
+    if (first !== undefined) {
+      repeatOf.set(i, first);
+    } else {
+      firstByKey.set(key, entries[i].entry_id);
+    }
+  }
+  return repeatOf;
+}
+
 async function exportBatches(eventId, locale, work, flags) {
   const config = LOCALES[locale];
   const book = await readChapter(work, eventId);
   const rows = book.chapter.rows;
-  const overlayPath = join(book.paths.translation, locale, 'terms.json');
-  const glossary = await loadGlossary(overlayPath);
+  const dir = join(book.paths.translation, locale);
+  const overlayPath = join(dir, 'terms.json');
+  const responsesDir = join(dir, 'responses');
+  const sheet = await loadChapterSheet(book.paths.sheet);
+  const existingResp = await loadExistingResponses(responsesDir);
+  const glossary = await loadGlossary(overlayPath, sheet, existingResp.proposals);
   const characterContexts = await loadCharacterContexts();
-  // Compact batches: the translation contract only needs the source text, the
-  // exact entry IDs, and the matching glossary. Emitting objects with every key
-  // spelled out on every row made each batch ~713 bytes/row, of which the
-  // Japanese text was only ~11%. The compact shape is ~3x smaller for the same
-  // information, which is paid for on every worker that reads a batch.
-  // The JP size marker is presentation metadata, not text: agents never see it,
-  // so it cannot be translated, copied, or moved into a target column.
+  const rawMetaByScript = await loadRawScriptMetaMap(book.paths, book.inventory);
+  const repeatMap = buildRepeatMap(rows, book.entries);
+
+  const maxRows = flags.maxRows > 0 ? flags.maxRows : DEFAULT_MAX_BATCH_SIZE;
   const jpDialog = (row) => stripDialogueMarker(row[JP_DIALOG] ?? '');
-  const contextItem = (index) => [book.entries[index].entry_id, rows[index][JP_NAME], jpDialog(rows[index])];
+
+  // Precompute scene-cut flags per row index from raw script [scene]/[fadeout].
+  const sceneCutRows = new Set();
+  let cursor = 0;
+  while (cursor < book.entries.length) {
+    const sid = book.entries[cursor].script_id;
+    let end = cursor;
+    while (end < book.entries.length && book.entries[end].script_id === sid) end++;
+    const rawMeta = rawMetaByScript.get(sid);
+    if (rawMeta?.sceneCutLines?.length) {
+      const entryLines = book.entries.slice(cursor, end).map((e) => sourceLineFromEntryId(e.entry_id));
+      for (const rel of sceneCutEntryOffsets(entryLines, rawMeta.sceneCutLines)) {
+        sceneCutRows.add(cursor + rel);
+      }
+    }
+    cursor = end;
+  }
+
+  const resolvedTranslation = (index) => {
+    const row = rows[index];
+    const tsvName = (row[config.name] ?? '').trim();
+    const tsvDialog = (row[config.dialog] ?? '').trim();
+    if (tsvDialog) return { name: tsvName, dialog: tsvDialog };
+    const fromResp = existingResp.byEntry.get(book.entries[index].entry_id);
+    if (fromResp && fromResp.dialog?.trim()) {
+      return { name: (fromResp.name ?? '').trim(), dialog: fromResp.dialog.trim() };
+    }
+    return null;
+  };
+
+  const contextItem = (index) => {
+    const base = [book.entries[index].entry_id, rows[index][JP_NAME], jpDialog(rows[index])];
+    const tr = resolvedTranslation(index);
+    return tr ? [...base, tr.name, tr.dialog] : base;
+  };
+
   const needsTranslation = (row) =>
     !row[config.dialog].trim() || (!!row[JP_NAME].trim() && !row[config.name].trim());
   const pending = rows.filter(needsTranslation).length;
   const batches = [];
-  for (const range of scriptBatchRanges(book.entries, MAX_BATCH_SIZE)) {
+
+  for (const range of scriptBatchRanges(book.entries, maxRows)) {
     const { start, end, script, scriptStart, part, parts } = range;
-    // Context never crosses a subchapter: a part that continues the same scene
-    // keeps its last six rows, a new scene starts empty.
     const previousStart = Math.max(scriptStart, start - PREVIOUS_CONTEXT_ROWS);
     const glossaryEntries = [];
     const glossaryIndex = new Map();
@@ -367,18 +544,25 @@ async function exportBatches(eventId, locale, work, flags) {
     const scenes = [];
     const controls = new Map();
     const speakers = new Set();
+    const batchTextParts = [];
+
     rows.slice(start, end).forEach((row, offset) => {
       const index = start + offset;
       const entry = book.entries[index];
-      const text = [row[JP_NAME], jpDialog(row), entry.scene_id].join('\n');
+      const dialogClean = jpDialog(row);
+      const text = [row[JP_NAME], dialogClean, entry.scene_id].join('\n');
+      batchTextParts.push(row[JP_NAME], dialogClean);
       const refs = [];
-      for (const match of glossaryForRow(text, row[JP_NAME], locale, glossary)) {
-        const key = match.source + ' ' + match.target;
+      for (const match of matchGlossaryForRow(text, row[JP_NAME], locale, glossary.index)) {
+        const key = match.source + '\u0000' + match.target;
         let at = glossaryIndex.get(key);
         if (at === undefined) {
           at = glossaryEntries.length;
           glossaryEntries.push({
-            source: match.source, target: match.target, category: match.category, note: match.note,
+            source: match.source,
+            target: match.target,
+            category: match.category,
+            note: match.note,
             ...(match.policy_id ? { policy_id: match.policy_id } : {}),
           });
           glossaryIndex.set(key, at);
@@ -386,25 +570,55 @@ async function exportBatches(eventId, locale, work, flags) {
         refs.push(at);
       }
       if (needsTranslation(row)) pendingIds.push(entry.entry_id);
-      if (row[JP_NAME].trim()) speakers.add(row[JP_NAME]);
+      if (row[JP_NAME].trim()) speakers.add(row[JP_NAME].trim());
       if ((row[config.name] ?? '').trim() || (row[config.dialog] ?? '').trim()) {
         existing[entry.entry_id] = { name: row[config.name], dialog: row[config.dialog] };
       }
       const last = scenes[scenes.length - 1];
       if (last && last[0] === entry.scene_id) last[2] = offset + 1;
       else scenes.push([entry.scene_id, offset + 1, offset + 1]);
-      const source = row[JP_NAME] + '\n' + jpDialog(row);
+
+      const source = row[JP_NAME] + '\n' + dialogClean;
       const bump = (label, count) => { if (count) controls.set(label, (controls.get(label) ?? 0) + count); };
       bump('master_name', countMatches(source, /\[%\d+\]/g));
-      bump('gender_control', countMatches(source, /\[&/g));
-      bump('ruby', countMatches(source, /〈/g));
+      bump('gender_control', genderControlTokens(source).length);
+      const { ordinary, semantic } = classifyRubySpans(source);
+      bump('ruby_furigana', ordinary.length);
+      bump('ruby_semantic', semantic.length);
       bump('emphasis', countMatches(source, /⟦/g));
-      entries.push([entry.entry_id, row[TYPE], row[JP_NAME], jpDialog(row), refs]);
+
+      // Per-row FGO context cues (read-only metadata, omitted when empty).
+      const meta = {};
+      if (entry.branch_id) meta.branch = shortIdSuffix(entry.branch_id, entry.scene_id);
+      if (entry.choice_group && entry.choice_slot != null) {
+        meta.choice = [shortIdSuffix(entry.choice_group, entry.scene_id), entry.choice_slot];
+      }
+      if (sceneCutRows.has(index)) meta.scene_cut = true;
+      const size = dialogueSizeOf(row[JP_DIALOG] ?? '');
+      if (size === 'large' || size === 'xlarge') meta.tone = 'shout';
+      else if (size === 'small') meta.tone = 'whisper';
+      if (semantic.length) meta.ruby_keep = semantic.map((s) => s.full);
+      const rep = repeatMap.get(index);
+      if (rep) meta.repeat_of = rep;
+
+      const tuple = [entry.entry_id, row[TYPE], row[JP_NAME], dialogClean, refs];
+      if (Object.keys(meta).length) tuple.push(meta);
+      entries.push(tuple);
     });
+
+    const batchText = batchTextParts.join('\n');
+    const sheetSlice = sheetSliceForBatch(sheet, {
+      speakers,
+      text: batchText,
+      scriptId: script,
+      locale,
+    });
+
     batches.push({
       previous_context: start > previousStart ? rows.slice(previousStart, start)
         .map((row, offset) => contextItem(previousStart + offset)) : [],
       character_context: characterContextsForSpeakers(characterContexts, speakers),
+      chapter_sheet: sheetSlice,
       glossary: glossaryEntries,
       entries,
       pending: pendingIds.length === entries.length ? 'all' : pendingIds,
@@ -416,10 +630,9 @@ async function exportBatches(eventId, locale, work, flags) {
     });
   }
 
-  const dir = join(book.paths.translation, locale);
   await mkdir(dir, { recursive: true });
   const manifest = {
-    schema_version: 1,
+    schema_version: 2,
     event_id: numericEventId(eventId),
     chapter_id: book.paths.id,
     story_library_id: book.paths.id,
@@ -433,8 +646,11 @@ async function exportBatches(eventId, locale, work, flags) {
     choice_rows: rows.filter((row) => row[TYPE] === 'choice').length,
     pending_rows: pending,
     batch_align: 'script',
-    batch_max_rows: MAX_BATCH_SIZE,
+    batch_max_rows: maxRows,
+    batch_format: flags.compact ? 'compact-v1' : BATCH_FORMAT,
     batch_count: batches.length,
+    chapter_sheet_present: Boolean(sheet),
+    repeat_rows_detected: repeatMap.size,
     glossary: {
       terms: glossary.terms.rows.length,
       character_names: glossary.names.rows.length,
@@ -446,6 +662,7 @@ async function exportBatches(eventId, locale, work, flags) {
     },
     created_at_utc: new Date().toISOString(),
   };
+
   const names = [];
   for (let index = 0; index < batches.length; index++) {
     const name = 'batch-' + String(index + 1).padStart(3, '0') + '.json';
@@ -458,24 +675,30 @@ async function exportBatches(eventId, locale, work, flags) {
       batch: index + 1,
       batch_count: batches.length,
       source_tsv_sha256: manifest.source_tsv_sha256,
-      format: BATCH_FORMAT,
-      fields: ['entry_id', 'type', 'jp_name', 'jp_dialog', 'glossary_indexes'],
+      format: manifest.batch_format,
+      fields: ['entry_id', 'type', 'jp_name', 'jp_dialog', 'glossary_indexes', 'meta?'],
       scripts: batch.scripts,
       ...(batch.script_part ? { script_part: batch.script_part } : {}),
       scenes: batch.scenes,
       pending: batch.pending,
       ...(Object.keys(batch.controls).length ? { controls: batch.controls } : {}),
+      ...(batch.chapter_sheet ? { chapter_sheet: batch.chapter_sheet } : {}),
       glossary: batch.glossary,
       ...(batch.character_context.length ? { character_context: batch.character_context } : {}),
       previous_context: batch.previous_context,
       ...(Object.keys(batch.existing).length ? { existing: batch.existing } : {}),
       entries: batch.entries,
     };
-    await writeFile(join(dir, name), flags.pretty ? json(body) : JSON.stringify(body) + '\n');
+    const serialized = flags.compact
+      ? JSON.stringify(body) + '\n'
+      : flags.pretty
+        ? json(body)
+        : formatReadableBatch(body);
+    await writeFile(join(dir, name), serialized, 'utf8');
     names.push(name);
   }
   manifest.batches = names;
-  await writeFile(join(dir, 'manifest.json'), json(manifest));
+  await writeFile(join(dir, 'manifest.json'), json(manifest), 'utf8');
   return {
     story_library_id: book.paths.id,
     locale,
@@ -484,17 +707,161 @@ async function exportBatches(eventId, locale, work, flags) {
     rows: manifest.rows,
     pending_rows: pending,
     batch_count: manifest.batch_count,
+    batch_max_rows: maxRows,
+    batch_format: manifest.batch_format,
+    chapter_sheet_present: manifest.chapter_sheet_present,
     chapter_ledger: manifest.glossary.chapter_ledger,
+    repeat_rows_detected: manifest.repeat_rows_detected,
     agent_playbook: config.playbook,
     source_tsv_sha256: manifest.source_tsv_sha256,
   };
 }
 
-// ─── Apply ───────────────────────────────────────────────────────────────────
+// ─── Repeat Propagation & Resumable Wave Relay ───────────────────────────────
+
+async function propagateRepeats(eventId, locale, work) {
+  const config = LOCALES[locale];
+  const book = await readChapter(work, eventId);
+  const rows = book.chapter.rows;
+  const dir = join(book.paths.translation, locale);
+  const responsesDir = join(dir, 'responses');
+  const existingResp = await loadExistingResponses(responsesDir);
+  const repeatMap = buildRepeatMap(rows, book.entries);
+  const byEntryIndex = new Map(book.entries.map((e, i) => [e.entry_id, i]));
+
+  const lookupTranslation = (entryId) => {
+    const resp = existingResp.byEntry.get(entryId);
+    if (resp && resp.dialog?.trim()) return { name: resp.name ?? '', dialog: resp.dialog };
+    const idx = byEntryIndex.get(entryId);
+    if (idx !== undefined && (rows[idx][config.dialog] ?? '').trim()) {
+      return { name: rows[idx][config.name] ?? '', dialog: rows[idx][config.dialog] ?? '' };
+    }
+    return null;
+  };
+
+  // Load existing repeats.json if present so propagation is additive & idempotent.
+  const repeatsPath = join(responsesDir, 'repeats.json');
+  let existingRepeats = [];
+  try {
+    const raw = JSON.parse(await readFile(repeatsPath, 'utf8'));
+    if (Array.isArray(raw?.translations)) existingRepeats = raw.translations;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const repeatsById = new Map(existingRepeats.map((t) => [t.entry_id, t]));
+
+  let added = 0;
+  for (const [rowIdx, firstEntryId] of repeatMap.entries()) {
+    const entryId = book.entries[rowIdx].entry_id;
+    // Never overwrite a row that already has a translation in responses or TSV.
+    if (existingResp.byEntry.has(entryId) || (rows[rowIdx][config.dialog] ?? '').trim()) continue;
+    const sourceTr = lookupTranslation(firstEntryId);
+    if (!sourceTr) continue;
+    repeatsById.set(entryId, {
+      entry_id: entryId,
+      name: sourceTr.name,
+      dialog: sourceTr.dialog,
+    });
+    added++;
+  }
+
+  if (repeatsById.size > 0 && added > 0) {
+    await mkdir(responsesDir, { recursive: true });
+    const payload = {
+      event_id: numericEventId(eventId),
+      chapter_id: book.paths.id,
+      locale,
+      provenance: { source: 'exact_repeat_propagation' },
+      translations: [...repeatsById.values()],
+      term_proposals: [],
+    };
+    await writeFile(repeatsPath, json(payload), 'utf8');
+  }
+
+  return {
+    chapter_id: book.paths.id,
+    locale,
+    total_repeat_rows: repeatMap.size,
+    newly_propagated: added,
+    total_propagated: repeatsById.size,
+    repeats_path: repeatsById.size ? repeatsPath : null,
+  };
+}
+
+/**
+ * Sync rolling `terms.json` from completed responses, propagate exact repeats,
+ * re-export batches with live translated `previous_context` and updated ledger,
+ * and return the next wave of up to `waveSize` unfinished batches.
+ *
+ * Built for 5h-limited subscriptions (Google AI Pro / GPT Plus): each wave is a
+ * clean, self-contained chunk of ~6-10 batches with zero lost continuity across
+ * session or quota-window resets.
+ */
+async function nextWave(eventId, locale, work, flags) {
+  const config = LOCALES[locale];
+  const book = await readChapter(work, eventId);
+  const dir = join(book.paths.translation, locale);
+  const responsesDir = join(dir, 'responses');
+  const existingResp = await loadExistingResponses(responsesDir);
+
+  // Roll accepted proposals from completed responses into terms.json.
+  const ledgerUpdate = await updateLedger(dir, existingResp.proposals);
+  // Propagate exact repeats from already-translated rows.
+  const repeats = await propagateRepeats(eventId, locale, work);
+  // Re-export batches so the next wave gets fresh translated previous_context + terms.json.
+  const exported = await exportBatches(eventId, locale, work, flags);
+
+  // Re-read responses (including any newly propagated repeats).
+  const latestResp = await loadExistingResponses(responsesDir);
+  const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
+  const indexByEntryId = new Map(book.entries.map((e, i) => [e.entry_id, i]));
+  const pendingBatches = [];
+  let completedBatches = 0;
+
+  for (const batchFile of manifest.batches) {
+    const batchData = JSON.parse(await readFile(join(dir, batchFile), 'utf8'));
+    const entryIds = batchData.entries.map((e) => e[0]);
+    const stillMissing = entryIds.filter((id) => {
+      if (latestResp.byEntry.has(id)) return false;
+      const entryIdx = indexByEntryId.get(id);
+      if (entryIdx !== undefined && (book.chapter.rows[entryIdx][config.dialog] ?? '').trim()) return false;
+      return true;
+    });
+    if (stillMissing.length === 0) {
+      completedBatches++;
+    } else {
+      pendingBatches.push({
+        batch_file: join(dir, batchFile),
+        response_file: join(responsesDir, batchFile),
+        script: batchData.scripts[0],
+        script_part: batchData.script_part ?? [1, 1],
+        rows: entryIds.length,
+        pending_in_batch: stillMissing.length,
+      });
+    }
+  }
+
+  const waveSize = flags.size > 0 ? flags.size : 8;
+  const wave = pendingBatches.slice(0, waveSize);
+  return {
+    chapter_id: book.paths.id,
+    locale,
+    batch_count: manifest.batch_count,
+    completed_batches: completedBatches,
+    remaining_batches: pendingBatches.length,
+    done: pendingBatches.length === 0,
+    ledger_synced: ledgerUpdate,
+    repeats_propagated: repeats.newly_propagated,
+    chapter_sheet: book.paths.sheet,
+    chapter_sheet_present: exported.chapter_sheet_present,
+    wave_size: wave.length,
+    wave,
+  };
+}
+
+// ─── Validation (Shared by check & apply) ────────────────────────────────────
 
 const masterNameToken = /\[%\d+\]/g;
-const genderControlToken = /\[&[^:\]]+:[^\]]+\]/g;
-const genderControlShape = /^\[&([^:\]]+):([^:\]]+)\]$/;
 const brackets = /[\[\]]/g;
 const kana = /[\u3040-\u30FF\u31F0-\u31FF\uFF66-\uFF9D]/;
 const han = /[\u3400-\u9FFF\uF900-\uFAFF]/;
@@ -514,30 +881,89 @@ function masterNameTokens(value) {
   return (value.match(masterNameToken) ?? []).sort();
 }
 
-function genderControlTokens(value) {
-  return value.match(genderControlToken) ?? [];
-}
-
 // Visible text with controls stripped to their content: [%1] disappears, while
-// the two [&male:female] variants stay so untranslated variants are detected.
-function visibleControlText(value) {
-  return value
+// both [&male:female] variants (including empty-side [&:female] / [&male:]) stay
+// so untranslated variants are detected without leaking raw `:`.
+export function visibleControlText(value) {
+  return String(value ?? '')
     .replace(masterNameToken, '')
-    .replace(genderControlToken, (token) => {
-      const match = genderControlShape.exec(token);
-      return match ? match[1] + ' ' + match[2] : token;
+    .replace(GENDER_CONTROL_RE, (token) => {
+      const match = GENDER_CONTROL_SHAPE.exec(token);
+      if (!match) return token;
+      return [match[1], match[2]].filter(Boolean).join(' ');
     })
     .replace(brackets, '');
 }
 
-function validateTranslation(row, config, translation, officialNames) {
+// Plural alternatives for hostile second-person pronouns (`貴様ら` / `てめえら`)
+// where natural Chinese pluralizes `你这…` into `你们这些…` / `你们这帮…` / `你们这群…`.
+// Accepted ONLY when every occurrence of the source pronoun in the row carries a
+// Japanese plural suffix (`ら`/`ラ`/`等`/`たち`/`タチ`/`達`), keeping singular
+// enforcement strict.
+const PLURAL_PERSON_ALTERNATIVES = {
+  'second_person.kisama': {
+    cn: ['你们这些家伙', '你们这帮家伙', '你们这群家伙', '你们几个家伙'],
+    tw: ['你們這些傢伙', '你們這幫傢伙', '你們這群傢伙', '你們幾個傢伙'],
+  },
+  'second_person.temee': {
+    cn: ['你们这些混蛋', '你们这帮混蛋', '你们这群混蛋', '你们几个混蛋'],
+    tw: ['你們這些混蛋', '你們這幫混蛋', '你們這群混蛋', '你們幾個混蛋'],
+  },
+};
+
+function hasOnlyPluralOccurrences(sourceDialog, sourceForm) {
+  const pluralSuffix = /^(?:ら|ラ|等|たち|タチ|達)/;
+  let pos = sourceDialog.indexOf(sourceForm);
+  let found = false;
+  while (pos >= 0) {
+    found = true;
+    if (!pluralSuffix.test(sourceDialog.slice(pos + sourceForm.length))) return false;
+    pos = sourceDialog.indexOf(sourceForm, pos + 1);
+  }
+  return found;
+}
+
+function personMappingSatisfied(sourceDialog, targetVisible, mapping, locale) {
+  if (targetVisible.includes(mapping.target)) return true;
+  const pluralAlts = PLURAL_PERSON_ALTERNATIVES[mapping.policy_id]?.[locale];
+  if (pluralAlts && hasOnlyPluralOccurrences(sourceDialog, mapping.source)) {
+    return pluralAlts.some((alt) => targetVisible.includes(alt));
+  }
+  return false;
+}
+
+function findUngenderedHonorific(targetText, locale, ungenderedNames) {
+  if (!ungenderedNames?.size || !targetText) return null;
+  if (locale === 'cn' || locale === 'tw') {
+    for (const name of ungenderedNames) {
+      if (!targetText.includes(name)) continue;
+      for (const suffix of ['先生', '小姐', '女士']) {
+        if (targetText.includes(name + suffix)) return name + suffix;
+      }
+    }
+  } else if (locale === 'en') {
+    for (const name of ungenderedNames) {
+      if (!targetText.includes(name)) continue;
+      for (const prefix of ['Mr. ', 'Ms. ', 'Mrs. ', 'Miss ']) {
+        if (targetText.includes(prefix + name)) return prefix + name;
+      }
+    }
+  }
+  return null;
+}
+
+export function validateTranslation(row, config, translation, glossaryIndex, sheet = null) {
   const errors = [];
   const warnings = [];
+  const stats = { furiganaDropped: 0, semanticRubyDropped: 0 };
   const source = { name: row[JP_NAME], dialog: stripDialogueMarker(row[JP_DIALOG] ?? '') };
   const target = { name: translation.name ?? '', dialog: translation.dialog ?? '' };
   const type = row[TYPE];
   const sourceText = source.name + '\n' + source.dialog;
   const targetText = target.name + '\n' + target.dialog;
+  const locale = config.label === 'English'
+    ? 'en'
+    : config.label === 'Traditional Chinese' ? 'tw' : 'cn';
 
   for (const field of ['name', 'dialog']) {
     if (target[field] !== target[field].trim()) errors.push(field + '-has-edge-whitespace');
@@ -549,74 +975,112 @@ function validateTranslation(row, config, translation, officialNames) {
     errors.push(source.name.trim() ? 'missing-translated-name' : 'name-added-for-unnamed-row');
   }
 
-  // [%1] is the in-game Master name, so it must survive unchanged. The
-  // [&male:female] gender control keeps its wrapper but both variants are
-  // translated, so it is validated structurally instead of byte-for-byte.
+  // [%1] Master-name placeholders must survive byte-identical.
   if (JSON.stringify(masterNameTokens(sourceText)) !== JSON.stringify(masterNameTokens(targetText))) {
     errors.push('master-name-placeholder-changed');
   }
+
+  // [&male:female] gender controls (including valid Atlas empty-side forms such
+  // as `[&:よ]`, `[&:さん]`, `[&だ:]`; `[&:]` with both sides empty is rejected).
   const sourceGender = genderControlTokens(sourceText);
   const targetGender = genderControlTokens(targetText);
   if (sourceGender.length !== targetGender.length) errors.push('gender-controls-changed');
   for (const token of targetGender) {
-    const match = genderControlShape.exec(token);
-    if (!match || !match[1].trim() || !match[2].trim()) {
+    if (!isValidGenderControl(token)) {
       errors.push('gender-control-malformed');
       break;
     }
   }
+
   const kanaTarget = visibleControlText(target.name) + '\n' + visibleControlText(target.dialog);
   if (kana.test(kanaTarget)) errors.push('untranslated-kana-remains');
+
   for (const field of ['name', 'dialog']) {
     const open = countMatches(target[field], /〈/g);
     const close = countMatches(target[field], /〉/g);
     if (open !== close) errors.push(field + '-unbalanced-ruby');
     const sourceOpen = countMatches(source[field], /〈/g);
     if (open > sourceOpen) warnings.push(field + '-invented-ruby');
-    if (open < sourceOpen) warnings.push(field + '-ruby-dropped');
+    if (open < sourceOpen) {
+      const { ordinary, semantic } = classifyRubySpans(source[field]);
+      if (semantic.length > 0 && open < semantic.length) {
+        stats.semanticRubyDropped += semantic.length - Math.min(open, semantic.length);
+        warnings.push(field + '-semantic-ruby-dropped');
+      } else {
+        // Pure furigana drop is expected per policy — track count without flooding warnings.
+        stats.furiganaDropped += Math.max(1, ordinary.length);
+      }
+    }
     const markOpen = countMatches(target[field], /⟦/g);
     const markClose = countMatches(target[field], /⟧/g);
     if (markOpen !== markClose) errors.push(field + '-unbalanced-emphasis');
     const sourceMark = countMatches(source[field], /⟦/g);
     if (markOpen !== sourceMark) warnings.push(field + '-emphasis-changed');
   }
+
   if (target.dialog === source.dialog && kana.test(source.dialog)) errors.push('dialog-not-translated');
   const targetVisible = visibleControlText(target.dialog);
   const targetVisibleAll = visibleControlText(target.name) + '\n' + visibleControlText(target.dialog);
-  const locale = config.label === 'English'
-    ? 'en'
-    : config.label === 'Traditional Chinese' ? 'tw' : 'cn';
   const punctuation = punctuationProblems(locale, sourceText, targetVisibleAll);
   errors.push(...punctuation.errors);
   warnings.push(...punctuation.warnings);
-  if (config.label === 'English') {
+
+  if (locale === 'en') {
     if (han.test(targetVisible)) warnings.push('han-remains-in-english');
   } else if (!han.test(targetVisible) && han.test(source.dialog)) {
     warnings.push('no-han-in-chinese');
   }
-  // Official-server fit: CN must be Simplified with mainland official terms,
-  // TW must be Traditional with Taiwan official terms. Mixing scripts or the
-  // other server's reviewed name forms is a server-fit defect.
-  if (config.label === 'Traditional Chinese') {
+
+  // Official-server fit: check script AND genuine cross-server divergent names
+  // (from traditional_glossary_overrides.tsv only — zero false positives on
+  // names identical in CN and TW, while catching S2T mainland leaks like 阿爾托莉雅).
+  if (locale === 'tw') {
     if (cnOnlyChars.test(targetVisibleAll)) errors.push('simplified-chars-in-tw');
-    for (const name of officialNames.cnNames) {
-      if (targetVisibleAll.includes(name)) {
-        warnings.push('cn-name-form-in-tw: ' + name);
+    for (const [badForm, info] of glossaryIndex?.crossServer?.cnOnlyFormsInTw ?? []) {
+      if (targetVisibleAll.includes(badForm)) {
+        warnings.push(`cn-name-form-in-tw: ${badForm} (expected ${info.expected})`);
         break;
       }
     }
-  } else if (config.label === 'Simplified Chinese') {
+  } else if (locale === 'cn') {
     if (twOnlyChars.test(targetVisibleAll)) errors.push('traditional-chars-in-cn');
-    for (const name of officialNames.twNames) {
-      if (targetVisibleAll.includes(name)) {
-        warnings.push('tw-name-form-in-cn: ' + name);
+    for (const [badForm, info] of glossaryIndex?.crossServer?.twOnlyFormsInCn ?? []) {
+      if (targetVisibleAll.includes(badForm)) {
+        warnings.push(`tw-name-form-in-cn: ${badForm} (expected ${info.expected})`);
         break;
       }
     }
   }
+
+  // First/second-person fixed mapping compliance (CN/TW).
+  if (locale === 'cn' || locale === 'tw') {
+    for (const mapping of personMappingsFor(source.dialog, locale)) {
+      if (!personMappingSatisfied(source.dialog, targetVisible, mapping, locale)) {
+        warnings.push(`person-mapping-missed: ${mapping.source} -> ${mapping.target}`);
+      }
+    }
+  }
+
+  // Ungendered / 性別不明 character must not receive gendered honorifics (先生/小姐/Mr./Ms.).
+  const ungenderedSet = new Set(glossaryIndex?.ungenderedTargets?.[locale] ?? []);
+  for (const ch of sheet?.characters ?? []) {
+    if (ch?.no_gendered_honorific && ch[locale]) ungenderedSet.add(ch[locale]);
+  }
+  const badHonorific = findUngenderedHonorific(targetVisibleAll, locale, ungenderedSet);
+  if (badHonorific) warnings.push('ungendered-honorific: ' + badHonorific);
+
+  // Chapter-sheet locked speaker-name verification.
+  if (sheet) {
+    const sheetMismatches = validateRowAgainstSheet(sheet, source.name, target.name, locale);
+    if (sheetMismatches.length) {
+      if (sheet.status === 'locked') errors.push(...sheetMismatches);
+      else warnings.push(...sheetMismatches);
+    }
+  }
+
   if (target.name === source.name && kana.test(source.name)) errors.push('name-not-translated');
   if (target.dialog.length > source.dialog.length * 3 + 40) warnings.push('dialog-suspiciously-long');
-  return { errors, warnings };
+  return { errors, warnings, stats };
 }
 
 async function readResponses(input) {
@@ -662,12 +1126,16 @@ function batchLabel(file) {
 // Shared validation used by both `check` (read-only) and `apply` (writes TSV).
 async function collectResponses(book, config, input, locale) {
   const rows = book.chapter.rows;
-  const officialNames = await loadOfficialNames();
+  const sheet = await loadChapterSheet(book.paths.sheet);
+  const glossary = await loadGlossary(join(book.paths.translation, locale, 'terms.json'), sheet);
   const byEntry = new Map(book.entries.map((entry, index) => [entry.entry_id, { entry, index }]));
   const { translations: responses, proposals } = await readResponses(input);
   const errors = [];
   const warnings = [];
   const chosen = new Map();
+  let furiganaDropped = 0;
+  let semanticRubyDropped = 0;
+
   for (const translation of responses) {
     const batch = batchLabel(translation.response_file);
     if (translation.locale && translation.locale !== locale) {
@@ -683,7 +1151,9 @@ async function collectResponses(book, config, input, locale) {
       errors.push({ entry_id: translation.entry_id, problems: ['duplicate-entry-id'], batch });
       continue;
     }
-    const result = validateTranslation(rows[known.index], config, translation, officialNames);
+    const result = validateTranslation(rows[known.index], config, translation, glossary.index, sheet);
+    furiganaDropped += result.stats.furiganaDropped;
+    semanticRubyDropped += result.stats.semanticRubyDropped;
     if (result.errors.length) {
       errors.push({ entry_id: translation.entry_id, problems: result.errors, batch });
       continue;
@@ -699,11 +1169,11 @@ async function collectResponses(book, config, input, locale) {
       (!!row[JP_NAME].trim() && !row[config.name].trim()))
     .map(({ index }) => book.entries[index].entry_id);
   const missing = required.filter((entryId) => !chosen.has(entryId));
-  return { chosen, errors, warnings, missing, proposals, responses };
+  return { chosen, errors, warnings, missing, proposals, responses, furiganaDropped, semanticRubyDropped };
 }
 
 // Check a response set without touching the TSV: per-entry validation, coverage,
-// cross-batch term/speaker consistency, and source anomalies.
+// cross-batch term/speaker/duplicate-JP consistency, and source anomalies.
 async function checkResponses(eventId, locale, input, work) {
   const config = LOCALES[locale];
   const book = await readChapter(work, eventId);
@@ -747,6 +1217,35 @@ async function checkResponses(eventId, locale, input, work) {
     });
   }
 
+  // Cross-batch exact duplicate JP consistency check (>= 8 chars, same speaker & type).
+  const byExactJp = new Map();
+  for (const [entryId, { translation, index }] of collected.chosen.entries()) {
+    const jpName = rows[index][JP_NAME].trim();
+    const jpDialog = stripDialogueMarker(rows[index][JP_DIALOG] ?? '');
+    if (jpDialog.length < MIN_REPEAT_DIALOG_LEN) continue;
+    const key = `${rows[index][TYPE]}\u0000${jpName}\u0000${jpDialog}`;
+    if (!byExactJp.has(key)) byExactJp.set(key, []);
+    byExactJp.get(key).push({ entry_id: entryId, dialog: (translation.dialog ?? '').trim() });
+  }
+  const duplicateJpDrifts = [];
+  for (const items of byExactJp.values()) {
+    if (items.length < 2) continue;
+    const distinct = new Set(items.map((x) => x.dialog));
+    if (distinct.size > 1) {
+      duplicateJpDrifts.push({
+        entry_ids: items.map((x) => x.entry_id),
+        variants: distinct.size,
+      });
+    }
+  }
+  for (const drift of duplicateJpDrifts.slice(0, 20)) {
+    warnings.push({
+      entry_id: drift.entry_ids[0],
+      problems: [`duplicate-jp-drift (${drift.variants} variants across ${drift.entry_ids.length} rows)`],
+      batch: null,
+    });
+  }
+
   let sourceAnomalies = 0;
   for (const [entryId, { index }] of collected.chosen) {
     const row = rows[index];
@@ -776,6 +1275,9 @@ async function checkResponses(eventId, locale, input, work) {
     missing_from_required: collected.missing.length,
     error_count: errors.length,
     warning_count: warnings.length,
+    furigana_dropped_count: collected.furiganaDropped,
+    semantic_ruby_dropped_count: collected.semanticRubyDropped,
+    duplicate_jp_drift_count: duplicateJpDrifts.length,
     term_conflicts: termConflicts,
     speaker_name_conflicts: speakerNameConflicts,
     source_anomalies: sourceAnomalies,
@@ -784,6 +1286,244 @@ async function checkResponses(eventId, locale, input, work) {
     warnings: warnings.slice(0, 50),
   };
 }
+
+// ─── Official Atlas Pre-Fill (Option A) ──────────────────────────────────────
+
+async function runOfficialPrefill(eventId, localeArg, work, flags) {
+  const book = await readChapter(work, eventId);
+  const sheet = await loadChapterSheet(book.paths.sheet);
+  const locales = localeArg === 'all' ? ['cn', 'tw', 'en'] : [localeArg];
+  const results = {};
+  for (const locale of locales) {
+    const config = LOCALES[locale];
+    const glossary = await loadGlossary(join(book.paths.translation, locale, 'terms.json'), sheet);
+    results[locale] = await prefillOfficialLocale({
+      chapterId: book.paths.id,
+      eventId: numericEventId(eventId),
+      locale,
+      rows: book.chapter.rows,
+      entries: book.entries,
+      inventory: book.inventory,
+      workDir: work,
+      validateRow: (row, item) => validateTranslation(row, config, item, glossary.index, sheet),
+      refresh: flags.refresh,
+      dryRun: flags.dryRun,
+    });
+  }
+  const officialReady = Object.entries(results).filter(([, r]) => r.ok).map(([l]) => l);
+  const officialWithFixups = Object.entries(results).filter(([, r]) => r.usable_with_fixups).map(([l]) => l);
+  const needsAi = Object.entries(results).filter(([, r]) => !r.ok && !r.usable_with_fixups).map(([l]) => l);
+  return {
+    chapter_id: book.paths.id,
+    dry_run: flags.dryRun,
+    official_ready: officialReady,
+    official_with_fixups: officialWithFixups,
+    needs_ai_translation: needsAi,
+    locales: results,
+  };
+}
+
+// ─── Stage-3 High-Risk QA Extract & Patch Apply ──────────────────────────────
+
+export async function qaExtract(eventId, locale, work, flags = {}) {
+  const config = LOCALES[locale];
+  const book = await readChapter(work, eventId);
+  const rows = book.chapter.rows;
+  const dir = join(book.paths.translation, locale);
+  const responsesDir = join(dir, 'responses');
+  const sheet = await loadChapterSheet(book.paths.sheet);
+  const charCtx = await loadCharacterContexts();
+  const collected = await collectResponses(book, config, responsesDir, locale);
+
+  const warningsById = new Map();
+  for (const w of collected.warnings) {
+    warningsById.set(w.entry_id, w.problems);
+  }
+
+  // Collect locked/annotated wordplay rows from chapter-sheet.json (by entry_id
+  // and/or JP key phrases, including slash-separated alternatives like "A / B").
+  const wordplayEntryIds = new Set();
+  const wordplayJpNeedles = [];
+  for (const item of sheet?.wordplay ?? []) {
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.entry_id === 'string' && item.entry_id.trim()) {
+      wordplayEntryIds.add(item.entry_id.trim());
+    }
+    if (Array.isArray(item.entry_ids)) {
+      for (const id of item.entry_ids) {
+        if (typeof id === 'string' && id.trim()) wordplayEntryIds.add(id.trim());
+      }
+    }
+    if (typeof item.jp === 'string' && item.jp.trim()) {
+      const parts = item.jp.split(/\s*\/\s*/).map((s) => s.trim()).filter(Boolean);
+      for (const part of parts) {
+        if (part.length >= 2 || parts.length === 1) wordplayJpNeedles.push(part);
+      }
+    }
+  }
+
+  // Identify duplicate JP drifts.
+  const byExactJp = new Map();
+  for (const [entryId, { translation, index }] of collected.chosen.entries()) {
+    const jpDialog = stripDialogueMarker(rows[index][JP_DIALOG] ?? '');
+    if (jpDialog.length < MIN_REPEAT_DIALOG_LEN) continue;
+    const key = `${rows[index][TYPE]}\u0000${rows[index][JP_NAME].trim()}\u0000${jpDialog}`;
+    if (!byExactJp.has(key)) byExactJp.set(key, []);
+    byExactJp.get(key).push({ entryId, dialog: (translation.dialog ?? '').trim() });
+  }
+  const driftEntryIds = new Set();
+  for (const items of byExactJp.values()) {
+    if (items.length >= 2 && new Set(items.map((x) => x.dialog)).size > 1) {
+      for (const item of items) driftEntryIds.add(item.entryId);
+    }
+  }
+
+  const spotRate = flags.spotRate > 0 ? flags.spotRate : 0.03;
+  const spotStride = Math.max(10, Math.round(1 / spotRate));
+  const candidates = [];
+  const reasonCounts = {};
+  const addReason = (reasons, tag) => {
+    reasons.push(tag);
+    reasonCounts[tag] = (reasonCounts[tag] ?? 0) + 1;
+  };
+
+  for (const [entryId, { translation, index }] of collected.chosen.entries()) {
+    const row = rows[index];
+    const jpName = row[JP_NAME] ?? '';
+    const jpDialog = stripDialogueMarker(row[JP_DIALOG] ?? '');
+    const sourceText = jpName + '\n' + jpDialog;
+    const targetName = translation.name ?? '';
+    const targetDialog = translation.dialog ?? '';
+    const targetText = targetName + '\n' + targetDialog;
+    const reasons = [];
+
+    if (warningsById.has(entryId)) addReason(reasons, 'validator_warning:' + warningsById.get(entryId).join(','));
+    if (driftEntryIds.has(entryId)) addReason(reasons, 'duplicate_jp_drift');
+    if (genderControlTokens(sourceText).length) addReason(reasons, 'gender_control');
+    const { semantic } = classifyRubySpans(sourceText);
+    if (semantic.length) addReason(reasons, 'semantic_ruby');
+    if (wordplayEntryIds.has(entryId) || wordplayJpNeedles.some((needle) => jpDialog.includes(needle))) {
+      addReason(reasons, 'sheet_wordplay');
+    }
+    const size = dialogueSizeOf(row[JP_DIALOG] ?? '');
+    if (size !== 'normal') addReason(reasons, 'tone_size:' + size);
+    if (/[—―]{4,}/.test(targetDialog)) addReason(reasons, 'long_em_dash');
+    if (personMappingsFor(jpDialog, locale).length) addReason(reasons, 'person_mapping');
+    if (jpName && characterContextsForSpeakers(charCtx, [jpName]).length) {
+      addReason(reasons, 'character_context');
+    }
+    if (locale === 'tw') {
+      const hit = TW_MAINLAND_LEXICON_WATCH.find((word) => targetText.includes(word));
+      if (hit) addReason(reasons, 'tw_mainland_watchlist:' + hit);
+    }
+    if (!reasons.length && index % spotStride === 0) {
+      addReason(reasons, 'spot_check');
+    }
+    if (!reasons.length) continue;
+
+    const prevIdx = index > 0 && book.entries[index - 1].script_id === book.entries[index].script_id
+      ? index - 1 : -1;
+    const nextIdx = index + 1 < rows.length && book.entries[index + 1].script_id === book.entries[index].script_id
+      ? index + 1 : -1;
+
+    candidates.push({
+      entry_id: entryId,
+      batch: batchLabel(translation.response_file),
+      type: row[TYPE],
+      reasons,
+      jp_name: jpName,
+      jp_dialog: jpDialog,
+      current_name: targetName,
+      current_dialog: targetDialog,
+      ...(prevIdx >= 0 ? { prev_jp: [rows[prevIdx][JP_NAME], stripDialogueMarker(rows[prevIdx][JP_DIALOG])] } : {}),
+      ...(nextIdx >= 0 ? { next_jp: [rows[nextIdx][JP_NAME], stripDialogueMarker(rows[nextIdx][JP_DIALOG])] } : {}),
+    });
+  }
+
+  const outPath = join(dir, 'qa-candidates.json');
+  const payload = {
+    chapter_id: book.paths.id,
+    locale,
+    total_rows: collected.chosen.size,
+    candidate_count: candidates.length,
+    candidate_ratio: collected.chosen.size ? +(candidates.length / collected.chosen.size).toFixed(4) : 0,
+    reason_counts: reasonCounts,
+    instructions: 'Review each candidate for FGO voice, honorifics, semantic ruby, [&male:female], and locale fit. Write ONLY changed rows to qa-patch.json as {"locale":"' + locale + '","fixes":[{"entry_id":"...","name":"...","dialog":"...","reason":"..."}]}.',
+    candidates,
+  };
+  await writeFile(outPath, json(payload), 'utf8');
+  return {
+    chapter_id: book.paths.id,
+    locale,
+    total_rows: payload.total_rows,
+    candidate_count: payload.candidate_count,
+    candidate_ratio: payload.candidate_ratio,
+    reason_counts: reasonCounts,
+    qa_candidates_path: outPath,
+  };
+}
+
+async function qaApply(eventId, locale, patchPath, work) {
+  const book = await readChapter(work, eventId);
+  const dir = join(book.paths.translation, locale);
+  const responsesDir = join(dir, 'responses');
+  const patch = JSON.parse(await readFile(patchPath, 'utf8'));
+  if (patch.locale && patch.locale !== locale) {
+    throw new Error(`QA patch locale ${patch.locale} != ${locale}`);
+  }
+  const fixes = patch.fixes ?? patch.translations ?? [];
+  if (!Array.isArray(fixes)) throw new Error('QA patch needs a "fixes" or "translations" array');
+
+  const fixById = new Map();
+  for (const fix of fixes) {
+    if (!fix?.entry_id || typeof fix.dialog !== 'string') {
+      throw new Error('QA fix entry requires "entry_id" and "dialog"');
+    }
+    fixById.set(fix.entry_id, fix);
+  }
+
+  const files = (await readdir(responsesDir))
+    .filter((name) => name.endsWith('.json'))
+    .sort()
+    .map((name) => join(responsesDir, name));
+
+  let patched = 0;
+  const touchedFiles = [];
+  for (const file of files) {
+    const payload = JSON.parse(await readFile(file, 'utf8'));
+    const items = Array.isArray(payload) ? payload : payload.translations ?? payload.entries;
+    if (!Array.isArray(items)) continue;
+    let changed = false;
+    for (const item of items) {
+      const fix = fixById.get(item.entry_id);
+      if (!fix) continue;
+      if (fix.name !== undefined) item.name = fix.name;
+      item.dialog = fix.dialog;
+      changed = true;
+      patched++;
+      fixById.delete(item.entry_id);
+    }
+    if (changed) {
+      const tmp = file + '.tmp-' + process.pid;
+      await writeFile(tmp, json(payload), 'utf8');
+      await rename(tmp, file);
+      touchedFiles.push(batchLabel(file));
+    }
+  }
+  const checkReport = await checkResponses(eventId, locale, responsesDir, work);
+  return {
+    chapter_id: book.paths.id,
+    locale,
+    patched_rows: patched,
+    unmatched_fix_ids: [...fixById.keys()],
+    touched_files: touchedFiles,
+    check_ok: checkReport.ok,
+    error_count: checkReport.error_count,
+    warning_count: checkReport.warning_count,
+  };
+}
+
+// ─── Apply & Ledger ──────────────────────────────────────────────────────────
 
 async function refreshManifests(work, eventId, tsvText, rows) {
   const refreshed = [];
@@ -845,6 +1585,7 @@ async function updateLedger(dir, proposals) {
     bySource.set(source, entry);
     added++;
   }
+  await mkdir(dir, { recursive: true });
   const temporary = ledgerPath + '.tmp-' + process.pid;
   await writeFile(temporary, json(ledger));
   await rename(temporary, ledgerPath);
@@ -856,9 +1597,15 @@ async function applyResponses(eventId, locale, input, work, flags) {
   const book = await readChapter(work, eventId);
   const rows = book.chapter.rows;
   const dir = join(book.paths.translation, locale);
-  const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
+  // Manifest is optional when applying an official-prefill directly before export.
+  let manifest = null;
+  try {
+    manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
   const currentHash = sha256(book.chapter.text);
-  if (manifest.source_tsv_sha256 !== currentHash && !flags.replace) {
+  if (manifest && manifest.source_tsv_sha256 !== currentHash && !flags.replace) {
     throw new Error('TSV changed since export; re-run export before apply');
   }
   const collected = await collectResponses(book, config, input, locale);
@@ -909,6 +1656,7 @@ async function applyResponses(eventId, locale, input, work, flags) {
     (!!row[JP_NAME].trim() && !row[config.name].trim())).length;
   const refreshedManifests = await refreshManifests(work, eventId, nextTsv, rows);
 
+  await mkdir(dir, { recursive: true });
   const appliedPath = join(dir, 'applied.json');
   let state = { locale, status: 'ai_draft', entries: {} };
   try {
@@ -988,11 +1736,13 @@ async function applyResponses(eventId, locale, input, work, flags) {
 async function reportStatus(eventId, work) {
   const book = await readChapter(work, eventId);
   const rows = book.chapter.rows;
+  const sheet = await loadChapterSheet(book.paths.sheet);
   const locales = {};
   for (const [locale, config] of Object.entries(LOCALES)) {
     const verified = rows.filter((row) => row[config.dialog].trim()).length;
     const named = rows.filter((row) => row[JP_NAME].trim());
     const namedDone = named.filter((row) => row[config.name].trim()).length;
+    const resp = await loadExistingResponses(join(book.paths.translation, locale, 'responses'));
     let applied = null;
     try {
       const state = JSON.parse(await readFile(
@@ -1014,6 +1764,7 @@ async function reportStatus(eventId, work) {
       choice_rows: rows.filter((row) => row[TYPE] === 'choice').length,
       translated_dialogs: verified,
       pending_dialogs: rows.length - verified,
+      staged_response_rows: resp.byEntry.size,
       named_rows: named.length,
       translated_names: namedDone,
       pending_names: named.length - namedDone,
@@ -1023,6 +1774,7 @@ async function reportStatus(eventId, work) {
   return {
     story_library_id: book.paths.id,
     tsv_path: book.paths.tsv,
+    chapter_sheet: sheet ? { present: true, status: sheet.status ?? 'draft' } : { present: false },
     locales,
   };
 }
@@ -1031,14 +1783,34 @@ async function reportStatus(eventId, work) {
 
 function parseArgs(argv) {
   const positional = [];
-  const flags = { allowPartial: false, replace: false, pretty: false, model: '', harness: '' };
+  const flags = {
+    allowPartial: false,
+    replace: false,
+    pretty: false,
+    compact: false,
+    force: false,
+    refresh: false,
+    dryRun: false,
+    model: '',
+    harness: '',
+    maxRows: 0,
+    size: 0,
+    spotRate: 0,
+  };
   for (let index = 0; index < argv.length; index++) {
     const value = argv[index];
     if (value === '--allow-partial') flags.allowPartial = true;
     else if (value === '--replace') flags.replace = true;
     else if (value === '--pretty') flags.pretty = true;
+    else if (value === '--compact') flags.compact = true;
+    else if (value === '--force') flags.force = true;
+    else if (value === '--refresh') flags.refresh = true;
+    else if (value === '--dry-run') flags.dryRun = true;
     else if (value === '--model') flags.model = argv[++index] ?? '';
     else if (value === '--harness') flags.harness = argv[++index] ?? '';
+    else if (value === '--max-rows') flags.maxRows = Number(argv[++index] ?? 0);
+    else if (value === '--size') flags.size = Number(argv[++index] ?? 0);
+    else if (value === '--spot-rate') flags.spotRate = Number(argv[++index] ?? 0);
     else positional.push(value);
   }
   return { positional, flags };
@@ -1048,10 +1820,26 @@ async function main(argv) {
   const [action] = argv;
   const { positional, flags } = parseArgs(argv.slice(1));
   if (!/^(?:\d+|[a-z0-9][a-z0-9-]*)$/.test(positional[0] ?? '')) throw new Error(usage);
+
   if (action === 'status') {
     if (positional.length < 1 || positional.length > 2) throw new Error(usage);
     const work = resolve(positional[1] ?? defaultWork);
     console.log(JSON.stringify(await reportStatus(positional[0], work), null, 2));
+    return;
+  }
+  if (action === 'sheet-init') {
+    if (positional.length < 1 || positional.length > 2) throw new Error(usage);
+    const work = resolve(positional[1] ?? defaultWork);
+    console.log(JSON.stringify(await initChapterSheet(positional[0], work, flags), null, 2));
+    return;
+  }
+  if (action === 'official-prefill') {
+    if (positional.length < 1 || positional.length > 3) throw new Error(usage);
+    const maybeLocale = positional[1];
+    const isLocaleArg = maybeLocale === 'all' || Boolean(LOCALES[maybeLocale]);
+    const localeArg = isLocaleArg ? maybeLocale : 'all';
+    const work = resolve((isLocaleArg ? positional[2] : positional[1]) ?? defaultWork);
+    console.log(JSON.stringify(await runOfficialPrefill(positional[0], localeArg, work, flags), null, 2));
     return;
   }
   if (action === 'check') {
@@ -1067,6 +1855,7 @@ async function main(argv) {
     if (!report.ok) process.exitCode = 1;
     return;
   }
+
   const locale = positional[1];
   if (!LOCALES[locale]) throw new Error(usage);
 
@@ -1076,6 +1865,32 @@ async function main(argv) {
     console.log(JSON.stringify(await exportBatches(positional[0], locale, work, flags), null, 2));
     return;
   }
+  if (action === 'next-wave') {
+    if (positional.length > 3) throw new Error(usage);
+    const work = resolve(positional[2] ?? defaultWork);
+    console.log(JSON.stringify(await nextWave(positional[0], locale, work, flags), null, 2));
+    return;
+  }
+  if (action === 'propagate-repeats') {
+    if (positional.length > 3) throw new Error(usage);
+    const work = resolve(positional[2] ?? defaultWork);
+    console.log(JSON.stringify(await propagateRepeats(positional[0], locale, work), null, 2));
+    return;
+  }
+  if (action === 'qa-extract') {
+    if (positional.length > 3) throw new Error(usage);
+    const work = resolve(positional[2] ?? defaultWork);
+    console.log(JSON.stringify(await qaExtract(positional[0], locale, work, flags), null, 2));
+    return;
+  }
+  if (action === 'qa-apply') {
+    if (positional.length < 3 || positional.length > 4) throw new Error(usage);
+    const work = resolve(positional[3] ?? defaultWork);
+    const report = await qaApply(positional[0], locale, resolve(positional[2]), work);
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.check_ok) process.exitCode = 1;
+    return;
+  }
   if (action === 'apply') {
     if (positional.length < 3 || positional.length > 4) throw new Error(usage);
     const work = resolve(positional[3] ?? defaultWork);
@@ -1083,16 +1898,13 @@ async function main(argv) {
     console.log(JSON.stringify(report, null, 2));
     return;
   }
-  if (action === 'status') {
-    if (positional.length < 1 || positional.length > 2) throw new Error(usage);
-    const work = resolve(positional[1] ?? defaultWork);
-    console.log(JSON.stringify(await reportStatus(positional[0], work), null, 2));
-    return;
-  }
   throw new Error(usage);
 }
 
-main(process.argv.slice(2)).catch((error) => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+const isEntryPoint = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isEntryPoint) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

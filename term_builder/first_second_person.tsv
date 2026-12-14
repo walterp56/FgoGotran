@@ -20,7 +20,8 @@ first_person.ora	first_person	おら|オラ	咱	咱	policy	standalone_first_pers
 first_person.atai	first_person	あたい|アタイ	老娘	老娘	policy	standalone_first_person	blunt first person
 first_person.nushi	first_person	儂	老夫	老夫	policy	standalone_first_person	aged first person
 second_person.kisama	second_person	貴様|きさま|キサマ	你这家伙	你這傢伙	policy	substring	hostile second person
-second_person.temee	second_person	てめえ|てめェ|テメエ|てめー|てめ	你这混蛋	你這混蛋	policy	substring	hostile second person
-second_person.nanji	second_person	汝|なんじ	汝	汝	policy	substring	archaic second person
+second_person.temee	second_person	てめえ|てめぇ|てめェ|テメエ|テメェ|てめー|テメー	你这混蛋	你這混蛋	policy	substring	hostile second person
+second_person.nanji	second_person	汝	汝	汝	policy	substring	archaic second person
+second_person.nanji_kana	second_person	なんじ	汝	汝	policy	standalone_second_person	archaic second person
 second_person.kimi	second_person	卿	卿	卿	policy	standalone_second_person	archaic second person
-second_person.unu	second_person	うぬ	汝	汝	policy	substring	archaic second person
+second_person.unu	second_person	うぬ	汝	汝	policy	standalone_second_person	archaic second person

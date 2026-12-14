@@ -128,6 +128,15 @@ Run this together with the term audit, before writing any target text.
   Japanese marker, or the scene foregrounds it. Keep one choice per
   speaker/addressee until the relationship changes, and never stack suffixes.
   Official names and terms still win.
+- **Names with no gender never take a gendered honorific.** If a name's glossary
+  entry or chapter sheet has `gender: unknown`, `性別不明`, or no `gender:`
+  field (mascots, creatures, objects, staff roles), never add `先生／小姐／女士`
+  or `Mr./Ms./Mrs./Miss`; a Japanese `さん`/`くん` on such a name is tone, not
+  gender — render the bare name.
+- **Same source line, same rendering.** For identical Japanese lines in a
+  chapter (including repeated scripts and flashbacks), keep one consistent
+  rendering; use `propagate-repeats` / `next-wave` rather than re-translating
+  exact repeats differently across batches.
 - **Marked forms use their fixed mapping.** The batch glossary is the
   request-local source: when it contains a `first_person` or `second_person`
   entry, use that target exactly; do not override it or infer a mapping from a
@@ -234,107 +243,79 @@ Three tiers, in priority order:
      `terms.json` by `apply`, and the reviewer later promotes reviewed entries
      into `term_builder`.
 
-## Work format
+## Work format & 4-stage pipeline (quality first, quota-safe)
 
 The CLI is `story_builder/story-translation.mjs`. Run it from the FgoGotran root.
 
-When one locale is translated by several workers in parallel (chunks of batches
-handed to sub-agents), the orchestrator reads the full playbooks and every
-worker reads this file's markup contract plus
-[translation-worker-brief.md](translation-worker-brief.md) — the brief is a
-compact restatement, not a replacement for locale policy. Before the first
-batch, the lead provides a **chapter sheet** with the full-name targets,
-speaker→addressee address choices, recurring wordplay/foreign forms, and any
-punctuation exception. Treat it as binding. If it is missing, build the sheet
-from the whole chapter and report it before translating. The orchestrator owns
-the speaker-name and term tables and merges each chunk's decisions between
-waves; workers never invent a different target for a name the table already
-fixes.
+Workers do **not** need to read this entire specification on every wave: each
+worker reads **only** [translation-worker-brief.md](translation-worker-brief.md),
+its locale card (`translation-agent-<locale>.md`), and its assigned batch JSON
+file(s) (~7.5 KB total instead of ~52 KB). This keeps quota usage low on
+5-hour-limited subscriptions (Google AI Pro / GPT Plus) and prevents context
+bloat.
+
+**Sequential wave-relay beats blind parallelism.** Do **not** spawn dozens of
+parallel workers or `/swarm` bursts — parallel workers duplicate cold-start
+tokens and contradict each other across scenes. Instead:
 
 ```powershell
-# 1. Create batches (writes work/event-<event-id>/translation/<locale>/batch-XXX.json + manifest.json)
-node story_builder/story-translation.mjs export <event-id> cn
+# Stage 0 — Check Atlas official regional scripts first (User Option A).
+# Any complete official locale (CN / TW / NA) is aligned 1-to-1, normalized to
+# our locale quote policy (e.g. CN/TW 「」→『』), and staged at zero AI cost.
+node story_builder/story-translation.mjs official-prefill <chapter-id> all
 
-# 2. Translate each batch and save one response JSON per batch under
-#    work/event-<event-id>/translation/cn/responses/
-#    (any file name ending in .json is read)
+# Stage 1 — Auto-scaffold chapter-sheet.json (all speakers, explicit genders,
+# [charaSet] cast hints, [&male:female] patterns, semantic ruby, repeated scripts).
+# Review and lock (`"status": "locked"`) BEFORE Wave 1.
+node story_builder/story-translation.mjs sheet-init <chapter-id>
 
-# 3. Self-check (read-only, no TSV write). Run it per batch while you work,
-#    and again on the whole directory before handing off.
-node story_builder/story-translation.mjs check <event-id> cn
-node story_builder/story-translation.mjs check <event-id> cn work/event-<event-id>/translation/cn/responses/batch-001.json
+# Stage 2 — Export & translate AI-needed locales sequentially in waves (~6-10 batches).
+# `next-wave` rolls new term_proposals into terms.json, propagates exact repeats,
+# re-exports batches with translated previous_context, and lists the next wave.
+node story_builder/story-translation.mjs next-wave <chapter-id> cn --size 8
 
-# 4. Validate and merge the responses into the cn columns of the TSV
-node story_builder/story-translation.mjs apply <event-id> cn story_builder/work/event-<event-id>/translation/cn/responses
+# Coordinator runs `check` after each wave (or batch), patching only failed entry_ids:
+node story_builder/story-translation.mjs check <chapter-id> cn
 
-# 5. Coverage report for all locales
-node story_builder/story-translation.mjs status <event-id>
+# Stage 3 — Focused high-risk QA pass (~5-15% of rows: warnings, [&male:female],
+# semantic ruby, first/second-person hits, TW mainland watchlist, spot checks).
+node story_builder/story-translation.mjs qa-extract <chapter-id> cn
+node story_builder/story-translation.mjs qa-apply <chapter-id> cn story_builder/work/<chapter-id>/translation/cn/qa-patch.json
+
+# Stage 4 — Apply each complete, checked locale into the TSV & verify status:
+node story_builder/story-translation.mjs apply <chapter-id> cn story_builder/work/<chapter-id>/translation/cn/responses
+node story_builder/story-translation.mjs status <chapter-id>
 ```
 
-Replace `<event-id>` with the Atlas event id for the chapter. `event-80639` in
-examples elsewhere is the first reference pack, not a fixed limit.
-
-## Self-check loop (required)
-
-`check` runs the same validator as `apply` but never writes the TSV. After
-writing a batch response file, run:
-
-```powershell
-node story_builder/story-translation.mjs check <event-id> <locale> <batch response file>
-```
-
-and fix every `error` before starting the next batch. `check` reports, per
-batch file: entries, errors, warnings, missing required rows, cross-batch
-term conflicts, speaker-name conflicts, and source anomalies (private-use
-glyphs in the Japanese source). A clean check means `apply` will not fail, so
-never hand off a response set that has not passed `check`. Warning-only results
-are acceptable but must be listed in your report (especially dropped-ruby entry
-IDs, which the reviewer samples).
-
-A batch file is **compact JSON** (`format: "compact-v1"`), about three times
-smaller than the old one-object-per-row shape, so reading a batch is cheap:
+A batch file is **line-per-row readable JSON** (`format: "readable-v2"`,
+default max **85 rows** within a single `script_id`), so every agent `read` tool
+reads it directly with zero helper scripts (`pretty.mjs` / `dump.mjs` are
+forbidden):
 
 ```text
 {event_id, chapter_id, story_library_id, locale, batch, batch_count, source_tsv_sha256,
- format, fields, scripts, script_part?, scenes, pending, controls?, glossary,
- character_context?, previous_context, existing?, entries}
+ format, fields, scripts, script_part?, scenes, pending, controls?, chapter_sheet?,
+ glossary, character_context?, previous_context, existing?, entries}
 ```
 
-- `chapter_id` is the stable Story Library identity (`event-<event-id>`,
-  `main-<war-id>`, `interlude-<quest-id>`, or `chocolate-<servantId>`). On a
-  Main Story, interlude, or Chocolate chapter `event_id` is `null`; do not
-  invent one.
-- `character_context` appears only when a speaker in this batch has a profile in
-  `term_builder/character_context_prompts.tsv`. Each entry has
-  `speaker`, `aliases`, `base_general`, `base_english`, `source_pattern`,
-  `conditional_general`, and `conditional_english`. Use it only for that speaker;
-  never apply one character's voice or verbal tic to another character. Follow
-  `conditional_*` only when the Japanese actually matches `source_pattern`.
-- `entries` holds one row per box/button in story order, a 5-tuple in `fields`
-  order: `[entry_id, type, jp_name, jp_dialog, glossary_indexes]`.
-  `glossary_indexes` point into the batch-level `glossary` array
-  (`{source, target, category, note}`); a term is listed once per batch, not once
-  per row, and still means "use this target when the source carries the meaning".
-- `pending` is `"all"` when every row still needs both fields; otherwise it is
-  the list of `entry_id`s that need work. Do not rewrite a filled field.
-- `existing` appears only on a resumed or partially filled chapter and holds the
-  already translated `{name, dialog}` per entry.
-- `scripts` is the subchapter id (one Atlas 劇情文本, e.g. `9416400221`) this
-  batch belongs to — a batch never mixes two, so the batch is one scene.
-- `script_part` appears only when the scene needed more than one batch, as
-  `[part, parts]`; translate it as part of that scene, not as a standalone scene.
-- `scenes` gives scene ranges as `[scene_id, first_entry_number,
-  last_entry_number]`, 1-based inside the batch.
-- `controls` appears only when the batch contains control tokens, as counts such
-  as `{"master_name": 2, "gender_control": 1, "ruby": 5}`; handle them with the
-  hard markup rules below.
-- `previous_context` is the last six rows of the **same scene**, as
-  `[entry_id, jp_name, jp_dialog]`, for continuity only; it is empty when the
-  batch opens the scene.
-- Earlier and later entries in the batch are scene context. Do not import
-  content from other batches.
-- `--pretty` re-emits the same fields indented for human reading; agents do not
-  need it.
+- `entries` tuples follow `fields`:
+  `[entry_id, type, jp_name, jp_dialog, glossary_indexes, meta?]`.
+  The optional 6th element `meta` carries read-only FGO cues (`branch`,
+  `choice`, `scene_cut`, `tone: "shout"|"whisper"`, `ruby_keep`, `repeat_of`) —
+  never copy `meta` into target text.
+- `chapter_sheet` holds only the locked addresses, `[&male:female]` rules,
+  wordplay, punctuation exceptions, and non-spoiler `cast_hint_do_not_reveal_name`
+  relevant to this batch.
+- `glossary` guarantees speaker names, `chapter-sheet.json` locks, chapter
+  ledger (`terms.json`), `first_person`/`second_person` mappings, and direct TW
+  overrides (`traditional_glossary_overrides.tsv`) are never evicted by the
+  shipped-glossary cap, and explicitly labels empty genders as
+  `gender: unknown (no gendered honorific)`.
+- `previous_context` carries the last 6 rows of the **same scene**, including
+  already-translated `[entry_id, jp_name, jp_dialog, target_name, target_dialog]`
+  when previous batches/waves are present.
+- `--compact` still emits single-line `compact-v1` JSON if ever needed;
+  `--max-rows N` overrides the default 85-row cap.
 
 Response file for one batch:
 
@@ -501,26 +482,26 @@ response file:
 
 ## Validation is authoritative
 
-`check` and `apply` share one validator. `check` never writes the TSV, so use it
-after every batch; `apply` (lead only) is all-or-nothing per locale: a single
-invalid row rejects the whole response set, exactly as one unbalanced ruby pair
-once blocked an entire locale. Both reject: unknown or duplicate entry IDs,
-locale mismatch, missing/empty dialogue, choice with a name, changed `[%N]`
-Master-name tokens (`master-name-placeholder-changed`), malformed or missing
-`[&…:…]` gender controls (`gender-controls-changed`,
-`gender-control-malformed`), unbalanced ruby or emphasis markers, remaining kana
-(including untranslated gender variants), using the wrong official server's
-script (`traditional-chars-in-cn`, `simplified-chars-in-tw`), or an untranslated
-row. They warn on dropped/invented ruby, changed emphasis count, suspiciously
-long dialogue, Han characters in English, Chinese dialogue with no Han, and the
-other server's reviewed name forms (`tw-name-form-in-cn`, `cn-name-form-in-tw`).
-Punctuation/quote checks add errors `japanese-corner-quote-in-cn|tw|en` and
-warnings `unbalanced-corner-quote`, `ascii-ellipsis-in-chinese`,
-`ascii-punctuation-in-chinese`, `fullwidth-punctuation-in-english`, and
-`line-rule-bars-changed`. `check` additionally flags cross-batch term conflicts,
-speaker-name conflicts, and `source-private-use-glyph` anomalies; the
-term/speaker conflicts are errors, so resolve them (use the first accepted
-target, or record a reviewer correction) before handing off.
+`check` and `apply` share one validator. The coordinator runs `check` after each
+wave (or pilot batch) without modifying the TSV; `apply` is all-or-nothing per
+locale. Both reject: unknown or duplicate entry IDs, locale mismatch,
+missing/empty dialogue, choice with a name, changed `[%N]` Master-name tokens
+(`master-name-placeholder-changed`), malformed or missing `[&…:…]` gender
+controls (empty-side Atlas forms like `[&:よ]` / `[&:さん]` / `[&だ:]` are
+accepted, while `[&:]` is rejected), unbalanced ruby or emphasis markers,
+remaining kana (including inside gender variants), wrong official server script
+(`traditional-chars-in-cn`, `simplified-chars-in-tw`), locked `chapter-sheet`
+speaker mismatches, Japanese corner quotes (`japanese-corner-quote-in-cn|tw|en`),
+or an untranslated row.
+
+Warnings focus on real quality signals (ordinary unspaced furigana drops are
+counted in `furigana_dropped_count` without flooding the 50-warning list):
+`dialog-semantic-ruby-dropped`, `invented-ruby`, `emphasis-changed`,
+`person-mapping-missed`, `ungendered-honorific`, `duplicate-jp-drift`, genuine
+divergent cross-server name forms (`cn-name-form-in-tw` including S2T mainland
+forms like `阿爾托莉雅`, and `tw-name-form-in-cn`), punctuation/line-bar warnings,
+and `source-private-use-glyph`. `check` also enforces zero cross-batch
+`term-target-conflict` and `speaker-name-conflict` errors.
 
 Fix the response and re-run `check`. Never edit the TSV by hand. If a batch is
 ambiguous, translate what is clear, report the affected `entry_id` values, and

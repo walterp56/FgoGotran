@@ -1,0 +1,335 @@
+// Chapter sheet scaffolding, batch slicing, and validation for Story Library.
+//
+// `chapter-sheet.json` is the chapter-local source of truth for:
+// - character names + explicit gender (`男性` / `女性` / `性別不明` / `unknown`)
+// - speaker -> addressee honorific/address choices
+// - locked `[&male:female]` player-gender control renderings
+// - chapter-specific terms, semantic ruby/wordplay, and punctuation exceptions
+// - optional non-spoiler `[charaSet]` cast hints for `？？？` voice inference
+
+import { readFile } from 'node:fs/promises';
+import { stripDialogueMarker } from './dialogue-size.mjs';
+import { classifyRubySpans, genderControlTokens } from './fgo-script-meta.mjs';
+import { approxS2T } from './glossary-matcher.mjs';
+
+const KATAKANA_PROPER = /[ァ-ヴー]{3,}(?:[・＝=][ァ-ヴーA-Za-z0-9]{2,})*/g;
+const HONORIFIC_AFTER_NAME = /([^\s「」『』（）()、。！？…―\n]{2,12})(さん|くん|クン|ちゃん|チャン|殿|様|さま)/g;
+const COMMON_KATAKANA_STOP = new Set([
+  'マスター', 'サーヴァント', 'カルデア', 'シミュレーター', 'クラス', 'スキル',
+  'バトル', 'ダメージ', 'エネルギー', 'システム', 'データ', 'ポイント',
+  'タイミング', 'バランス', 'パターン', 'チャンス', 'メッセージ', 'イメージ',
+  'レベル', 'タイプ', 'モード', 'ケース', 'ルート', 'ベース', 'エリア',
+  'チェック', 'テスト', 'クリア', 'スタート', 'ストップ', 'リセット',
+  'バレンタイン', 'チョコレート', 'チョコ', 'プレゼント',
+]);
+
+export async function loadChapterSheet(sheetPath) {
+  try {
+    const raw = JSON.parse(await readFile(sheetPath, 'utf8'));
+    if (!raw || typeof raw !== 'object') return null;
+    return raw;
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function defaultGenderControlLock(token) {
+  if (token === '[&彼:彼女]') {
+    return { cn: '[&他:她]', tw: '[&他:她]', en: '[&he:she] (or [&He:She])' };
+  }
+  if (token === '[&貴方:貴女]') {
+    return { cn: '[&你:你]', tw: '[&你:妳]', en: '[&you:you]' };
+  }
+  return { cn: '', tw: '', en: '' };
+}
+
+/**
+ * Deterministically scaffold `chapter-sheet.json` from a prepared chapter TSV,
+ * `source-inventory.json`, glossary index, and optional raw script metadata.
+ */
+export function scaffoldChapterSheet({
+  chapterId,
+  rows,
+  entries,
+  inventory,
+  rawMetaByScript = new Map(),
+  glossaryIndex,
+}) {
+  const speakerCounts = new Map();
+  const genderControlCounts = new Map();
+  const semanticRubyCounts = new Map();
+  const katakanaCounts = new Map();
+  const honorificRefs = new Map();
+
+  // Track exact repeated scripts and repeated long lines (>= 8 chars).
+  const scriptRunCounts = new Map();
+  let lastScript = null;
+  for (const entry of entries) {
+    if (entry.script_id !== lastScript) {
+      scriptRunCounts.set(entry.script_id, (scriptRunCounts.get(entry.script_id) ?? 0) + 1);
+      lastScript = entry.script_id;
+    }
+  }
+  const repeatedScripts = [...scriptRunCounts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([script_id, occurrences]) => ({ script_id, occurrences }));
+
+  const seenExactLines = new Set();
+  let repeatedLongLines = 0;
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const jpName = (row[0] ?? '').trim();
+    const jpDialog = stripDialogueMarker(row[1] ?? '');
+    const type = row[8] ?? 'dialogue';
+
+    if (jpName) {
+      speakerCounts.set(jpName, (speakerCounts.get(jpName) ?? 0) + 1);
+    }
+
+    if (jpDialog.length >= 8) {
+      const key = `${type}\u0000${jpName}\u0000${jpDialog}`;
+      if (seenExactLines.has(key)) repeatedLongLines++;
+      else seenExactLines.add(key);
+    }
+
+    const fullText = jpName + '\n' + jpDialog;
+    for (const token of genderControlTokens(fullText)) {
+      const key = `${jpName}\u0000${token}`;
+      genderControlCounts.set(key, (genderControlCounts.get(key) ?? 0) + 1);
+    }
+
+    const { semantic } = classifyRubySpans(fullText);
+    for (const item of semantic) {
+      semanticRubyCounts.set(item.full, (semanticRubyCounts.get(item.full) ?? 0) + 1);
+    }
+
+    for (const match of jpDialog.matchAll(KATAKANA_PROPER)) {
+      const word = match[0];
+      if (COMMON_KATAKANA_STOP.has(word)) continue;
+      if (glossaryIndex.namesByExact.has(word)) continue;
+      if (glossaryIndex.overrideBySource.has(word)) continue;
+      if (glossaryIndex.termCandidates.some((t) => t.needles.includes(word))) continue;
+      katakanaCounts.set(word, (katakanaCounts.get(word) ?? 0) + 1);
+    }
+
+    for (const match of jpDialog.matchAll(HONORIFIC_AFTER_NAME)) {
+      const target = match[1];
+      const suffix = match[2];
+      const rec = glossaryIndex.namesByExact.get(target);
+      if (rec) {
+        const key = `${rec.jp}\u0000${suffix}`;
+        honorificRefs.set(key, (honorificRefs.get(key) ?? 0) + 1);
+      }
+    }
+  }
+
+  // Characters table: every speaker in the chapter + explicit gender.
+  const characters = [...speakerCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([jp, count]) => {
+      const rec = glossaryIndex.namesByExact.get(jp);
+      const ov = glossaryIndex.overrideBySource.get(jp);
+      const isMystery = /[？?]/.test(jp);
+      const rawGender = rec?.gender ?? '';
+      const gender = rawGender || 'unknown';
+      const noGenderedHonorific = gender === 'unknown' || gender === '性別不明' || gender === '性别不明';
+      let cn = rec?.cn ?? '';
+      let tw = ov ? ov.traditional : (rec ? approxS2T(rec.cn) : '');
+      let en = rec?.en ?? '';
+      if (isMystery && !rec) {
+        cn = jp;
+        tw = jp;
+        en = jp.replace(/？/g, '?');
+      }
+      return {
+        jp,
+        cn,
+        tw,
+        en,
+        gender,
+        count,
+        ...(noGenderedHonorific ? { no_gendered_honorific: true } : {}),
+        ...(isMystery ? { mystery: true } : {}),
+        source: ov ? 'official_override' : rec ? 'glossary' : isMystery ? 'mystery_label' : 'TODO_DECIDE',
+      };
+    });
+
+  // Auto-populate addresses for ungendered names referenced with honorifics
+  // (e.g. フォウさん -> bare 芙芙 / Fou) and top speakers addressing Master [%1].
+  const addresses = [];
+  const seenAddress = new Set();
+  for (const [key, count] of [...honorificRefs.entries()].sort((a, b) => b[1] - a[1])) {
+    const [targetJp, suffix] = key.split('\u0000');
+    const rec = glossaryIndex.namesByExact.get(targetJp);
+    if (!rec) continue;
+    const gender = rec.gender || 'unknown';
+    const isUngendered = gender === 'unknown' || gender === '性別不明' || gender === '性别不明';
+    const ov = glossaryIndex.overrideBySource.get(targetJp);
+    const twTarget = ov ? ov.traditional : approxS2T(rec.cn);
+    const addrKey = `*->${targetJp}`;
+    if (seenAddress.has(addrKey)) continue;
+    seenAddress.add(addrKey);
+    addresses.push({
+      speaker: '*',
+      addressee: targetJp,
+      source_pattern: targetJp + suffix,
+      count,
+      gender,
+      style: isUngendered
+        ? 'bare name (no gendered honorific: never 先生/小姐/Mr./Ms.)'
+        : 'review relationship tone (keep consistent across chapter)',
+      cn: isUngendered ? rec.cn : '',
+      tw: isUngendered ? twTarget : '',
+      en: isUngendered ? rec.en : '',
+    });
+  }
+
+  // Unique [&male:female] locks per speaker.
+  const gender_controls = [...genderControlCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([key, count]) => {
+      const [speaker, token] = key.split('\u0000');
+      const defaults = defaultGenderControlLock(token);
+      return {
+        speaker: speaker || '(narration/choice)',
+        token,
+        count,
+        ...defaults,
+        note: defaults.cn ? 'standard lock' : 'TODO_LOCK before wave 1',
+      };
+    });
+
+  // Non-trivial semantic/foreign ruby candidates.
+  const wordplay = [...semanticRubyCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([jp, count]) => ({
+      jp,
+      count,
+      cn: '',
+      tw: '',
+      en: '',
+      note: 'semantic/foreign/spaced ruby — decide whether to keep 〈〉 and lock wording',
+    }));
+
+  // Recurring unmatched katakana proper-noun candidates.
+  const unmatched_candidates = [...katakanaCounts.entries()]
+    .filter(([, count]) => count >= 2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 40)
+    .map(([jp, count]) => ({ jp, count }));
+
+  // Non-spoiler cast hints from [charaSet] headers (or inventory.script_cast).
+  const cast_hints = {};
+  const castSource = rawMetaByScript.size
+    ? [...rawMetaByScript.entries()].map(([id, meta]) => [id, meta.cast])
+    : Object.entries(inventory?.script_cast ?? {});
+  for (const [scriptId, list] of castSource) {
+    if (Array.isArray(list) && list.length) {
+      cast_hints[scriptId] = list.map((c) => typeof c === 'string' ? c : c.label);
+    }
+  }
+
+  const today = new Date().toISOString().slice(0, 10).replace(/-/g, '.');
+  return {
+    schema_version: 2,
+    chapterId,
+    contentVersion: today + '.1',
+    status: 'draft',
+    summary: {
+      rows: rows.length,
+      speakers: characters.length,
+      unmatched_speakers: characters.filter((c) => c.source === 'TODO_DECIDE').length,
+      ungendered_speakers: characters.filter((c) => c.no_gendered_honorific).length,
+      gender_control_patterns: gender_controls.length,
+      semantic_ruby_patterns: wordplay.length,
+      repeated_scripts: repeatedScripts,
+      repeated_long_lines: repeatedLongLines,
+    },
+    characters,
+    addresses,
+    gender_controls,
+    terms: [],
+    wordplay,
+    punctuation: [],
+    ...(unmatched_candidates.length ? { unmatched_candidates } : {}),
+    ...(Object.keys(cast_hints).length ? { cast_hints } : {}),
+  };
+}
+
+/**
+ * Produce a compact, token-efficient slice of `chapter-sheet.json` containing
+ * ONLY the locked rules relevant to one batch (addresses, gender controls,
+ * wordplay, punctuation exceptions, and non-spoiler cast hints for `？？？`).
+ */
+export function sheetSliceForBatch(sheet, { speakers, text, scriptId, locale }) {
+  if (!sheet || typeof sheet !== 'object') return null;
+  const speakerSet = new Set(speakers);
+  const hasMystery = [...speakerSet].some((s) => /[？?]/.test(s));
+
+  const addresses = (sheet.addresses ?? [])
+    .filter((a) => {
+      if (!a) return false;
+      const spMatch = a.speaker === '*' || !a.speaker || speakerSet.has(a.speaker);
+      const adMatch = !a.addressee || a.addressee === '[%1]' ||
+        speakerSet.has(a.addressee) || text.includes(a.addressee);
+      return spMatch && adMatch;
+    })
+    .map((a) => ({
+      speaker: a.speaker,
+      addressee: a.addressee,
+      ...(a.style ? { style: a.style } : {}),
+      ...(a[locale] ? { target: a[locale] } : {}),
+      ...(a.note ? { note: a.note } : {}),
+    }));
+
+  const gender_controls = (sheet.gender_controls ?? [])
+    .filter((g) => g?.token && g?.[locale] && text.includes(g.token))
+    .map((g) => ({
+      speaker: g.speaker,
+      token: g.token,
+      target: g[locale],
+    }));
+
+  const wordplay = (sheet.wordplay ?? [])
+    .filter((w) => w?.jp && text.includes(w.jp) && (w[locale] || w.decision))
+    .map((w) => ({
+      jp: w.jp,
+      target: w[locale] || w.decision,
+      ...(w.note ? { note: w.note } : {}),
+    }));
+
+  const punctuation = (sheet.punctuation ?? []).filter(Boolean);
+  const cast_hint = hasMystery && scriptId && sheet.cast_hints?.[scriptId]
+    ? sheet.cast_hints[scriptId]
+    : null;
+
+  const slice = {
+    ...(addresses.length ? { addresses } : {}),
+    ...(gender_controls.length ? { gender_controls } : {}),
+    ...(wordplay.length ? { wordplay } : {}),
+    ...(punctuation.length ? { punctuation } : {}),
+    ...(cast_hint ? { cast_hint_do_not_reveal_name: cast_hint } : {}),
+  };
+  return Object.keys(slice).length ? slice : null;
+}
+
+/**
+ * Validate a translated row against locked speaker names in `chapter-sheet.json`.
+ */
+export function validateRowAgainstSheet(sheet, jpName, targetName, locale) {
+  const errors = [];
+  if (!sheet || !jpName) return errors;
+  const cleanJp = jpName.trim();
+  const cleanTarget = String(targetName ?? '').trim();
+  for (const ch of sheet.characters ?? []) {
+    if (ch?.jp?.trim() === cleanJp && ch[locale] && ch[locale].trim()) {
+      if (cleanTarget !== ch[locale].trim()) {
+        errors.push(`sheet-speaker-mismatch: expected ${ch[locale].trim()}`);
+      }
+      break;
+    }
+  }
+  return errors;
+}

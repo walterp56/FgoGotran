@@ -1,183 +1,120 @@
-# Translation worker brief (`compact-v1` batches)
+# Translation worker brief (`readable-v2` batches)
 
-A compact restatement for a worker that translates a **range of batches** for one
-locale. Read it together with the locale playbook
-([cn](translation-agent-cn.md), [tw](translation-agent-tw.md),
-[en](translation-agent-en.md)); the full shared workflow is
-[translation-agent.md](translation-agent.md). If this brief and a playbook
-disagree, the playbook wins — and tell the orchestrator.
+Read **only** this file, your locale card (`translation-agent-<locale>.md`), and
+the assigned batch JSON file(s). The coordinator owns the full spec
+(`translation-agent.md`), `chapter-sheet.json`, `check`, `next-wave`, and
+`apply`. If this brief and your locale card ever disagree, the locale card wins.
 
-## The job
+## Strict low-step discipline (quality first, zero quota waste)
 
-One response JSON per batch, written to
-`work/event-<id>/translation/<locale>/responses/batch-XXX.json`, and every batch
-must pass `check` before you start the next one. `apply` belongs to the lead:
-never run it.
+- **Translate directly — never run exploration or helper scripts.** Batch files
+  are already line-per-row readable JSON (`readable-v2`) with your `glossary`,
+  relevant `chapter_sheet` locks, `character_context`, and translated
+  `previous_context` pre-injected.
+- **Do NOT** run shell scripts to pretty-print/unpack batches, do NOT read
+  `story_builder/*.mjs` or `app/src/**`, and do NOT read other chapters or old
+  responses.
+- **One clean pass per batch**: read the batch JSON → analyze scene, branches,
+  speakers, tone, and terms internally → write one valid UTF-8 (no BOM) response
+  JSON to `work/<chapter-id>/translation/<locale>/responses/batch-XXX.json`.
+- If the coordinator runs `check` and returns specific errors, patch only those
+  `entry_id`s rather than re-translating the whole batch.
 
-For a day-by-day re-release, translate only the added/changed `entry_id`s from
-the new inventory; do not rewrite already accepted rows.
+## Input batch (`format: "readable-v2"`)
 
-```powershell
-node story_builder/story-translation.mjs check <event> <locale> <response file>
-```
+`entries` rows are tuples in `fields` order:
+`[entry_id, type, jp_name, jp_dialog, glossary_indexes, meta?]`
 
-## Batch format (`format: "compact-v1"`)
+- `glossary`: request-local binding entries. `chapter sheet`, `chapter glossary`,
+  `reviewed zh-Hant override`, and `first_person` / `second_person` entries are
+  mandatory when that source meaning occurs. Notice `gender:` notes —
+  `gender: unknown` or `性別不明` means **no gendered honorific**.
+- `chapter_sheet`: locked addresses, `[&male:female]` pairs, wordplay, and
+  punctuation rules for this batch (binding). If `cast_hint_do_not_reveal_name`
+  appears for a `？？？` speaker, use it **only** for voice/register/gender —
+  **never** replace `？？？` with the real name.
+- `character_context`: speaker-specific voice/tic profiles. Apply **only** to
+  the matching `speaker`, and apply `conditional_*` only when the JP matches
+  `source_pattern`.
+- `previous_context`: last 6 rows of the **same scene**, including already
+  translated `[entry_id, jp_name, jp_dialog, target_name, target_dialog]` when
+  available. Match its phrasing, tone, and address seamlessly.
+- `meta` (optional 6th element — read-only FGO cues, **never** copy into text):
+  - `branch`: choice-branch path (e.g. `"120.1"` vs `"120.2"`). Sibling branches
+    are **alternative** replies to different choices, not continuous dialogue.
+  - `choice`: `[group, slot]` for Master player choices.
+  - `scene_cut: true`: visual `[scene]` / `[fadeout]` cut right before this box;
+    expect a time/place/mood shift.
+  - `tone`: `"shout"` (`[f large/x-large]`) or `"whisper"` (`[f small]`).
+  - `ruby_keep`: non-trivial semantic, foreign, or spaced-out ruby spans
+    (e.g. `再起動〈い　け　る〉`, `剣士〈セイバー〉`). Preserve `〈〉` unless
+    base and reading collapse to the exact same wording.
+  - `repeat_of`: earlier `entry_id` with identical JP; keep identical wording
+    unless branch context requires otherwise.
 
-```text
-{event_id, chapter_id, story_library_id, locale, batch, batch_count, source_tsv_sha256,
- format, fields, scripts, script_part?, scenes, pending, controls?, glossary,
- character_context?, previous_context, existing?, entries}
-```
-
-- `chapter_id` is the stable identity (`event-<event-id>`, `main-<war-id>`,
-  `interlude-<quest-id>`, or `chocolate-<servantId>`); `event_id` is `null`
-  outside Events (including Chocolate).
-- `glossary`: request-local terms/names. A `first_person` or `second_person`
-  entry is binding; use its target exactly rather than inferring another form.
-- `character_context`: speaker-specific profiles injected automatically for
-  speakers in this batch. Use the matching `speaker` only; never apply one
-  character's voice or verbal tic to another. Follow `conditional_*` only when
-  the Japanese matches `source_pattern`.
-- `entries`: story-order rows, a 5-tuple in `fields` order —
-  `[entry_id, type, jp_name, jp_dialog, glossary_indexes]`.
-- `glossary_indexes` point into the batch-level `glossary`
-  (`{source, target, category, note}`). A term appears once per batch; use the
-  target when the Japanese row carries that meaning.
-- `pending`: `"all"` when every row needs both fields, else the `entry_id`s that
-  need work. Never rewrite a filled field; on a resumed chapter `existing` shows
-  what is already there.
-- `scripts`: the subchapter id this batch belongs to — always exactly one.
-- `script_part`: present only when the scene is longer than one batch, as
-  `[part, parts]`; the parts together are the complete scene.
-- `scenes`: `[scene_id, first_entry_number, last_entry_number]`, 1-based in the
-  batch.
-- `controls`: present only when tokens exist, as counts — handle them with the
-  markup contract below.
-- `previous_context`: last six rows of the same scene, for continuity only. A
-  batch that opens a scene starts with an empty array.
-
-## Response file
+## Response file contract
 
 ```json
 {
-  "event_id": 80639,
+  "event_id": null,
   "locale": "cn",
   "translations": [
-    { "entry_id": "<exact id from the batch>", "name": "<target name>", "dialog": "<target text>" }
+    { "entry_id": "<exact id>", "name": "<target name or empty>", "dialog": "<target text>" }
   ],
   "term_proposals": [
-    { "source": "<JP term>", "target": "<your target>", "category": "character|place|item|game_term|organization", "note": "<why>" }
+    { "source": "<new JP term/name>", "target": "<target>", "category": "character|place|item|game_term|wordplay", "note": "<short reason>" }
   ]
 }
 ```
 
-- One item per `entry_id` you translated; no invented IDs, no duplicates, no
-  extra keys needed.
-- `event_id` must equal the batch's event id; `80639` above is only an example.
-- `name` is non-empty exactly when `jp_name` is non-empty; choices never get a
-  name. `dialog` is one complete box or choice button.
-- Fields hold the translation only — no notes, labels, romaji, or explanations.
+- Copy `event_id` directly from the batch (`null` on main/interlude/chocolate).
+- Translate every `pending` row (keep existing filled rows untouched). No
+  duplicate or invented IDs, no trailing/leading whitespace, no notes inside
+  `name`/`dialog`.
+- `name` is non-empty **iff** `jp_name` is non-empty; choices never get a name.
+- Record every new or newly decided proper noun, NP/skill, or recurring wordplay
+  in `term_proposals` so the coordinator rolls it into `terms.json` for the next
+  wave.
 
-## Markup contract (a violation rejects the whole locale)
+## FGO markup & quality contract (errors reject the whole locale)
 
-- `[%N]`: in-game Master name. Byte-identical, same count. Never 御主 / 藤丸立香 /
-  Master / Fujimaru.
-- `[&male:female]`: player-gender control, resolved from the player's gender.
-  First side masculine, second feminine. It is **not only pronouns**: it also
-  wraps the player's nickname plus an honorific (the honorific follows the
-  *player's* gender, not the speaker's; use the shared natural-address rule, not
-  a forced suffix), the player's speech style in a Master line (`ああ/ええ`,
-  `だ/の`), and gendered verb forms. Keep the wrapper from growing: plural
-  markers, particles, and trailing words stay outside exactly as in the source.
-- Ruby `base〈reading〉`: use `〈〉` only for ruby, never invent it. Most ruby is
-  furigana on an ordinary word (`私〈わたくし〉`, `埴輪〈はにわ〉`) — translate the
-  word and drop the pair. Keep it only when the reading adds a meaning
-  (`県〈エリア〉`, `天使〈天子〉`). A foreign-language proper-name ruby is kept
-  with its natural source spelling; do not drop it as ordinary furigana. An
-  identity homophone (`忌与〈イヨ〉` for 壱与) is plot: keep the distinct base
-  spelling and flag it in `term_proposals`.
-- Kana used as a written object (`『ね』`) is a glyph, not a word: render the
-  glyph (`『ne』`), do not translate its meaning.
-- `⟦…⟧`: keep the emphasis pair around the emphasized word.
-- `――…` (U+2015): this is FGO's `[line N]` drawn rule; keep the exact bar
-  count and position, and never translate it.
-- `⟬L⟭` / `⟬S⟭`: a leading font-size marker on the source line, not text;
-  never translate, copy, or move it.
-- No kana anywhere in the target, including inside gender variants.
-- Never merge or split rows, invent a speaker, or change `type` / `entry_id`.
-- Keep fragments and interrupted sentences unfinished; CN/TW use `……`/`——`
-  as punctuation, EN uses `...`/`—`, and all locales preserve `───` (U+2015)
-  line bars exactly — they are layout, not punctuation.
+- **Multi-box rhythm**: FGO often splits one Japanese sentence across 2–3 boxes.
+  Read consecutive boxes together for grammar and nuance, but keep strict 1-to-1
+  box alignment — never merge, split, or complete unfinished fragments.
+- **`[%N]`** (Master name placeholder): keep byte-identical and exact count.
+  Never replace with Master / 御主 / 藤丸立香 / Fujimaru.
+- **`[&male:female]`** (player-gender control): first side masculine, second
+  feminine. Keep wrapper and single colon; translate every non-empty side.
+  Empty-side Atlas forms (`[&:よ]`, `[&:さん]`, `[&だ:]`) keep the valid wrapper
+  with the non-empty side translated (never `[&:]`). Keep particles/plurals
+  outside the wrapper (`[&…]たち` → `[&…]他们` / `[&…] and the others`). Follow
+  `chapter_sheet.gender_controls` locks whenever present.
+- **Ruby `base〈reading〉`**:
+  - Ordinary unspaced hiragana furigana (`諫〈いさ〉`, `佇〈たたず〉む`):
+    translate normally and drop `〈〉`.
+  - Semantic double-meaning, spaced-out, katakana, or foreign-title ruby
+    (listed in `meta.ruby_keep`): keep both layers with `〈〉`; keep foreign
+    proper-name/title rubies in their natural source spelling. Drop `〈〉` only
+    if base and reading translate identically. Never invent ruby.
+- **Emphasis `⟦…⟧`**: keep the pair around the emphasized target word(s).
+- **Line rule bars `―――` (U+2015)**: exact same bar count and position as JP
+  (layout, not punctuation — never convert to `——` or `—`).
+- **Size markers `⟬L⟭` / `⟬XL⟭` / `⟬S⟭`**: stripped on export; never write
+  them into target text.
+- **No Japanese kana** anywhere in target text (including inside `[&…:…]`). For
+  a kana discussed as a literal glyph (`『ね』`), render the glyph (`『ne』`).
+- **Honorifics & ungendered names**: keep relationship and tone, not forced
+  suffixes. **Names with `gender: unknown`, `性別不明`, or no gender (mascots,
+  creatures, objects, staff roles) NEVER take gendered honorifics (`先生/小姐/女士`,
+  `Mr./Ms./Mrs.`)** — render the bare name. Keep one speaker→addressee choice
+  consistently across the entire chapter.
+- **Foreign katakana**: genuine foreign phrases/chants keep natural source
+  spelling and diacritics; naturalized Japanese loanwords translate by their
+  Japanese meaning; official glossary targets always win.
+- **Choices**: elliptical Master replies; never add a first-person pronoun the
+  source does not license; never expand into narration.
 
-## Locale alignment
+## Report back (summary only — no dialogue text)
 
-- **cn**: Simplified only, mainland official terms (御主, 从者, 宝具, 令咒,
-  迦勒底, 特异点, 异闻带), `·` between foreign-name parts, official name forms
-  such as 玛修·基列莱特, 松永弹正. Traditional characters are an error. Never
-  use `「」`; use `『』` for quotes.
-- **tw**: Traditional (zh-Hant) only, official zh-Hant terms and the reviewed
-  spellings in `term_builder/traditional_glossary_overrides.tsv`
-  (`reviewed zh-Hant override` in a glossary note means copy it exactly); never
-  mainland 中國用語 or Simplified forms. Simplified characters are an error.
-  Never use `「」`; use `『』` for quotes.
-- **en**: NA official spellings — `Altria` (never Artoria), `Mash Kyrielight`,
-  `Chaldea`; Title Case for Noble Phantasms and skills, sentence case dialogue;
-  `「」` and `『』` → `"..."` with nested `'...'`; no kana and no Han characters.
-
-## Address, foreign text, and punctuation
-
-- Follow the shared **Name and wordplay audit** and **Person and address**
-  sections. Do not hardcode an honorific suffix: keep the relationship and tone,
-  and keep one choice per speaker/addressee.
-- A genuine foreign-language word or phrase keeps its natural source spelling;
-  a loanword naturalized in Japanese is translated by its Japanese meaning.
-- Official names/terms always win. Foreign spans keep their own punctuation.
-- Never use `「」` in CN/TW. Use `『』`; for nesting use `“…”` outside and
-  `『…』` inside. EN converts both corner-quote forms to ASCII quotes.
-- `───` (U+2015) is a layout line rule, never punctuation: preserve it exactly.
-
-## Names and terms
-
-- The authoritative files are `term_builder/character_names.tsv`
-  (`jp_name`, `cn_name`, `en_name`, `gender`, `aliases`), `term_builder/term.tsv`,
-  and the zh-Hant overrides above. The batch glossary only carries rows that
-  matched that row and is capped, so a missing target is not proof the term is
-  new.
-- If the orchestrator gives you a speaker-name table or a chapter term table,
-  they are **binding**: use those targets exactly.
-- A name or term you must decide: pick one target in the locale's official
-  convention, record it in `term_proposals`, and say so in your report. The first
-  accepted target is the chapter default; only the lead/reviewer may correct it
-  with a written reason.
-- Do not trust a glossary row blindly: mixed scripts, machine-like wording, or
-  a form that contradicts the official server gets the official form plus a
-  `term_proposals` correction. Community slang is never official wording.
-
-## File hygiene (Windows)
-
-- Write response JSON as UTF-8 without BOM. Do **not** create it with PowerShell
-  `>`, `Out-File`, or `Set-Content`: those write UTF-16LE with a BOM and
-  `JSON.parse` fails in `check`.
-- `Get-Content`, `Select-String`, and echoes can show mojibake for a valid file
-  (console code page). Read with a UTF-8 aware tool; run analysis with a `node`
-  script that names `utf8`.
-- Keep scratch files out of `responses/`: the validator reads every `*.json`
-  there.
-
-## Boundaries
-
-- Never run `apply`, `export`, `prepare`, `stage`, or `build`.
-- Never edit the chapter TSV, `source-inventory.json`, batch files, manifests, or
-  another locale's folder. Write only under
-  `work/event-<id>/translation/<locale>/`.
-- `check` truncates its error/warning arrays at 50 and reports
-  `missing_from_required` for the whole chapter — a single-batch check is still
-  `ok: true` with thousands "missing".
-
-## Report back (summary only, no dialogue text)
-
-- batches completed and the `check` result per batch (`ok`, errors, warnings);
-- `term_proposals` you added (source → target @ category);
-- kept-ruby and dropped-ruby counts, plus the kept `entry_id`s;
-- open, ambiguous, or blocked `entry_id`s and why;
-- anything unfinished.
+Report only: completed batch numbers, new `term_proposals` (`source → target`),
+kept semantic ruby `entry_id`s, and any ambiguous `entry_id`s for Stage-3 QA.

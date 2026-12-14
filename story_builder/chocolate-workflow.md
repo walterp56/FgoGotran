@@ -64,15 +64,20 @@ Before building real chapters, compare visible dialogue across variants:
 Do not copy an old translation onto a changed canonical script without checking
 the diff.
 
-### 4. Build status
+### 4. Per-servant lookup, prepare, and build
 
-Metadata discovery/audit is implemented. One pilot chapter,
-`chocolate-705100` (Berserker リリス, CE `9809630`, script `9403358310`), has been
-built through the normal translation/build/package pipeline with 86 rows and
-CN/TW/EN coverage 1.0.
+Per-servant lookup and TSV preparation are built into `story-library.mjs`:
 
-Per-servant prepare/build automation is still pending. The target output remains
-one small DB per servant:
+```powershell
+node story_builder/story-library.mjs lookup --chocolate "<servant or CE name>"
+node story_builder/story-library.mjs prepare --chocolate <servant-id>
+```
+
+After `prepare --chocolate <servant-id>`, the chapter follows the standard
+translation (`official-prefill` → `sheet-init` → `next-wave` → `qa-extract` →
+`apply`), DB build (`build-story-db.mjs chocolate-<servantId>`), and package
+(`package-story-release.mjs chocolate-<servantId>`) pipeline, producing one
+small DB per servant:
 
 ```text
 work/chocolate-<servantId>/chocolate-<servantId>.tsv

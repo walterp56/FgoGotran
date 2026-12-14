@@ -50,10 +50,11 @@ are included; free quests are excluded.
 
 ### Interlude
 
-Interludes are individual `friendship` quests:
+Interludes are individual `friendship` quests (`lookup --interlude` matches both
+quest titles and servant names, e.g. `"杉谷善住坊"` or `"限界凌駕の狙撃"`):
 
 ```powershell
-node story_builder/story-library.mjs lookup --interlude "<JP interlude title>"
+node story_builder/story-library.mjs lookup --interlude "<JP interlude or servant name>"
 node story_builder/story-library.mjs prepare --interlude <quest-id>
 ```
 
@@ -72,18 +73,18 @@ name and ` — `. Do not use a bare chapter title for an interlude.
 
 ### Chocolate servant chapters
 
-Chocolate is servant-oriented, not year-oriented:
+Chocolate is servant-oriented, not year-oriented. Ensure
+`story_builder/work/chocolate-manifest.json` is up to date (run
+`chocolate-library.mjs discover` + `audit` when a new Valentine event arrives),
+then use the standard lookup and prepare commands:
 
 ```powershell
-node story_builder/chocolate-library.mjs discover --event <event-id>
-node story_builder/chocolate-library.mjs audit
+node story_builder/story-library.mjs lookup --chocolate "<JP servant or CE name>"
+node story_builder/story-library.mjs prepare --chocolate <servant-id>
 ```
 
-Resolve the shop CE through `valentineEquipOwner`; the chapter ID is
-`chocolate-<servantId>`. The metadata workflow is in
-[chocolate-workflow.md](chocolate-workflow.md). Per-servant TSV/DB automation is
-not yet a generic `story-library.mjs` command; use the approved pilot flow for
-now.
+The chapter ID is `chocolate-<servantId>` (resolved through
+`valentineEquipOwner`; see [chocolate-workflow.md](chocolate-workflow.md)).
 
 This writes under:
 
@@ -108,131 +109,124 @@ node story_builder/story-library.mjs size-tokens <chapter-id>
 
 The work folder is ignored by Git. Do not commit story scripts or TSV content.
 
-## 2. Make the chapter sheet
+## 2. Official Atlas pre-fill (Stage 0) & chapter sheet (Stage 1)
 
-Create a private chapter sheet before translating. Keep it under the ignored work
-folder, for example:
-
-```text
-story_builder/work/<chapter-id>/translation/chapter-sheet.json
-```
-
-Suggested shape:
-
-```json
-{
-  "chapterId": "<chapter-id>",
-  "contentVersion": "YYYY.MM.DD.1",
-  "characters": [
-    {"jp": "...", "cn": "...", "tw": "...", "en": "...", "note": "speaker label"}
-  ],
-  "addresses": [
-    {"speaker": "...", "addressee": "...", "style": "natural / title / retained suffix", "note": "..."}
-  ],
-  "terms": [
-    {"jp": "...", "cn": "...", "tw": "...", "en": "...", "source": "official / evaluated"}
-  ],
-  "wordplay": [
-    {"jp": "...", "decision": "...", "note": "..."}
-  ],
-  "punctuation": [
-    {"source": "...", "target": "...", "note": "line bars / quote exception"}
-  ]
-}
-```
-
-Rules:
-
-- Names, official terms, and speaker labels are **binding** once reviewed.
-- Do not invent a chapter-wide Series Bible; this sheet is only for the current
-  chapter.
-- Do not put story content into a tracked repo file.
-
-## 3. Export translation batches
-
-For each locale, using the chapter ID (`event-12345`, `main-501`, or
-`interlude-91100102`):
+First check whether Atlas Academy already ships complete official CN / TW / NA
+scripts for this chapter (Option A: aligns 1-to-1, normalizes quotes to our
+locale policy, and stages `responses/official-<locale>.json` at zero AI cost):
 
 ```powershell
-node story_builder/story-translation.mjs export <chapter-id> cn
-node story_builder/story-translation.mjs export <chapter-id> tw
-node story_builder/story-translation.mjs export <chapter-id> en
+node story_builder/story-translation.mjs official-prefill <chapter-id> all
 ```
 
-Batches and manifests are written under:
+Only locales listed in `needs_ai_translation` need full AI translation. For any
+locale in `official_with_fixups`, patch only the few structural rows listed in
+`translation/<locale>/official-fixups.json` (preserving official wording) into
+`responses/official-fixups-<locale>.json` and run `check`. For AI locales,
+auto-scaffold the private chapter sheet before translating:
 
-```text
-story_builder/work/<chapter-id>/translation/<locale>/
+```powershell
+node story_builder/story-translation.mjs sheet-init <chapter-id>
 ```
 
-Use a fresh `responses/` directory. Do not copy responses from another chapter.
+This writes `story_builder/work/<chapter-id>/translation/chapter-sheet.json`
+pre-filled with every speaker, explicit gender (`unknown` / `性別不明` flagged
+`no_gendered_honorific: true`), `[charaSet]` cast hints for `？？？`, all
+`[&male:female]` patterns, semantic rubies, and repeated-script counts. Review
+and lock every `TODO_DECIDE` / `TODO_LOCK` item (names, speaker→addressee pairs,
+`[&male:female]` pairs, wordplay) and set `"status": "locked"` **before**
+running `next-wave` / `export` so every exported batch embeds the locked sheet.
+`check` enforces locked speaker names.
 
-Batches include a `character_context` entry automatically when a speaker in the
-batch has a profile in
-`term_builder/character_context_prompts.tsv`. The worker must
-use it only for that speaker and follow conditional guidance only when the
-Japanese matches `source_pattern`; do not copy the rules to another character.
+## 3. Sequential wave-relay export (Stage 2 — 5h-quota safe & lean coordinator)
 
-## 4. Translation-agent prompt
+Do **not** spawn dozens of parallel subagents or `/swarm` bursts — sequential
+waves of 6–10 batches keep context coherent and minimize quota burn on Google AI
+Pro / GPT Plus (and resume cleanly across 5-hour quota windows or separate quota
+pools).
 
-Give the worker this prompt, replacing `<locale>`, `<chapter-id>`, and paths.
-The worker must read the workflow files rather than the old App API prompt.
+Coordinator anti-bloat discipline:
+
+- Do **not** run manual `Import-Csv` / `Get-Content` / TSV dump scripts after
+  `prepare` and `sheet-init` — their JSON reports already give every needed
+  count and speaker summary.
+- Use **1 locale per fresh window** on 5h-limited models (especially Claude Opus
+  5.5 High and GPT-6.3).
+- After Pilot Batch 1 passes `check`, dispatch the **entire remaining wave**
+  (e.g. `batch-002`..`batch-008`) to the worker in **one** turn and run `check`
+  **once** after the whole wave finishes — never babysit 1 batch per
+  `send_message` / `check` round-trip.
+
+```powershell
+# Rolls completed term_proposals into terms.json, propagates exact repeats,
+# exports readable-v2 batches (max 85 rows/scene) with translated previous_context,
+# and prints the next wave of pending batches:
+node story_builder/story-translation.mjs next-wave <chapter-id> cn --size 8
+```
+
+Repeat per wave until `done: true`, then repeat for each remaining AI locale
+(`tw`, `en`). Use a fresh `responses/` directory for a new chapter.
+
+## 4. Lean translation-agent prompt (low-step discipline)
+
+Give the worker this prompt, replacing `<locale>`, `<chapter-id>`, and wave
+batch paths. Workers read **only** the brief, locale card, and batch JSON (~7.5
+KB overhead instead of 52 KB):
 
 ```text
 You are the <locale> translation agent for FGO Story Library.
 
-Read these files in order:
-1. story_builder/translation-agent.md
+Read ONLY these files:
+1. story_builder/translation-worker-brief.md
 2. story_builder/translation-agent-<locale>.md
-3. story_builder/translation-worker-brief.md
-4. story_builder/work/<chapter-id>/translation/chapter-sheet.json
-   (if present; it is binding)
+3. Your assigned readable-v2 batch JSON file(s) listed below (they already embed
+   chapter_sheet locks, glossary, character_context, and translated previous_context).
 
-Input batch:
-story_builder/work/<chapter-id>/translation/<locale>/batch-XXX.json
+Assigned wave batches:
+- Input:  story_builder/work/<chapter-id>/translation/<locale>/batch-XXX.json
+- Output: story_builder/work/<chapter-id>/translation/<locale>/responses/batch-XXX.json
 
-Write only the response file:
-story_builder/work/<chapter-id>/translation/<locale>/responses/batch-XXX.json
-
-Rules:
-- Translate only pending rows; preserve entry IDs, names, types, and row order.
-- Preserve [%N], [&male:female], ruby, emphasis, [line N] bars, and line shape.
-- Follow the locale punctuation/quote inventory.
-- Use the chapter sheet for names, terms, address, and wordplay.
-- If the batch glossary has a `first_person` or `second_person` entry, use that
-  target exactly; do not infer a different mapping.
-- Do not read another chapter, old responses, or private evaluation references.
-- Return JSON only: no markdown, notes, or commentary.
+Strict rules:
+- Translate directly and write valid UTF-8 (no BOM) response JSON per batch.
+- Do NOT write pretty-print/unpack scripts, do NOT read story_builder/*.mjs or
+  app/src/**, and do NOT read other chapters or old responses.
+- Preserve [%N], [&male:female] (including empty-side forms), semantic ruby
+  (meta.ruby_keep), emphasis ⟦⟧, [line N] bars, and 1-to-1 box alignment.
+- Use meta cues (branch, scene_cut, tone, ruby_keep, repeat_of) for quality only;
+  never copy metadata into target text.
+- Never add gendered honorifics (先生/小姐/女士, Mr./Ms.) to gender: unknown / 性別不明 names.
+- Record new proper nouns/terms in term_proposals. Return a short summary only (no dialogue text).
 ```
 
-For a **pilot**, translate one batch only and stop for review.
+For a **pilot**, translate batch 1 only, run `check`, and inspect before running
+the remaining waves.
 
-## 5. Check before apply
+## 5. Check & Stage-3 High-Risk QA Pass before apply
 
-Run the validator on the batch or the whole response directory:
+Run the validator after each wave (or on a single pilot batch):
 
 ```powershell
-node story_builder/story-translation.mjs check <chapter-id> cn `
-  story_builder/work/<chapter-id>/translation/cn/responses/batch-001.json
-
 node story_builder/story-translation.mjs check <chapter-id> cn `
   story_builder/work/<chapter-id>/translation/cn/responses
 ```
 
-Repeat for `tw` and `en`.
+Once all batches for an AI-translated locale pass `check` with 0 errors, run the
+focused Stage-3 QA pass on the ~5%–15% highest-risk rows (warnings,
+`[&male:female]`, semantic ruby, `chapter-sheet` wordplay, `tone_size`
+shouts/whispers, `long_em_dash`, `first_second_person` hits, TW mainland
+watchlist, and spot checks) — ideally using a second strong model for
+cross-model review:
 
-Pilot review must check:
+```powershell
+node story_builder/story-translation.mjs qa-extract <chapter-id> cn
+# Reviewer writes only changed rows to work/<chapter-id>/translation/cn/qa-patch.json
+node story_builder/story-translation.mjs qa-apply <chapter-id> cn `
+  story_builder/work/<chapter-id>/translation/cn/qa-patch.json
+```
 
-- Names and speaker labels
-- Address/honorific consistency
-- `「」` vs `『』`
-- `───` line bars
-- Ruby/emphasis/placeholders
-- Natural target language
-- Term/glossary decisions
-
-Do not apply a pilot batch as partial production without the lead's explicit
-`--allow-partial` decision.
+Repeat for `tw` and `en` (skip `qa-extract` for locales cleanly filled by
+`official-prefill`). Do not apply a pilot batch as partial production without
+the lead's explicit `--allow-partial` decision.
 
 ## 6. Apply a complete locale
 

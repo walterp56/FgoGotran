@@ -23,3 +23,14 @@ test('matches second-person forms with the table target', () => {
   const found = personMappingsFor('貴様、よくも', 'tw');
   assert.deepEqual([found[0].source, found[0].target, found[0].category], ['貴様', '你這傢伙', 'second_person']);
 });
+
+test('does not false-match なんじ in なんじゃないか or うぬ in うぬぼれ', () => {
+  assert.deepEqual(personMappingsFor('殺すつもりなんじゃないか？', 'cn'), []);
+  assert.deepEqual(personMappingsFor('なんじゃ、この曲……', 'tw'), []);
+  assert.deepEqual(personMappingsFor('うぬぼれるな', 'cn'), []);
+  assert.equal(personMappingsFor('なんじらに告ぐ', 'cn')[0]?.target, '汝');
+  assert.equal(personMappingsFor('汝らに未来はない', 'tw')[0]?.target, '汝');
+  assert.equal(personMappingsFor('馴れ馴れしいぞてめぇ！', 'cn')[0]?.target, '你这混蛋');
+  assert.equal(personMappingsFor('見てめえの顔', 'cn')[0]?.target, '你这混蛋');
+  assert.deepEqual(personMappingsFor('あてめ', 'cn'), []);
+});

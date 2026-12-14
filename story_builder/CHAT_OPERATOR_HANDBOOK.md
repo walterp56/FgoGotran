@@ -36,10 +36,11 @@ Assistant:
 
 1. For an event, runs `story-library.mjs lookup "<name>"`.
    For Main Story, runs `story-library.mjs lookup --war "<name>"`.
-   For an interlude, runs `story-library.mjs lookup --interlude "<name>"`.
-   For a chocolate servant, runs the metadata workflow in
-   [chocolate-workflow.md](chocolate-workflow.md); there is no
-   `story-library.mjs lookup --chocolate` command yet.
+   For an interlude, runs `story-library.mjs lookup --interlude "<title or servant name>"`
+   (matches both interlude titles and servant names).
+   For a chocolate servant, runs `story-library.mjs lookup --chocolate "<servant or CE name>"`
+   (reads `story_builder/work/chocolate-manifest.json`; run
+   `chocolate-library.mjs discover` first if the manifest is missing or stale).
 2. Reports the exact event ID, `main-<war-id>`, `interlude-<quest-id>`, or
    `chocolate-<servantId>`, title, script count, and any ambiguity. For an
    interlude, also reports the servant name(s) and the proposed
@@ -56,10 +57,9 @@ chooses an ID.
 On `approve tsv`, assistant:
 
 - runs `story-library.mjs prepare <event-id>` for an event,
-  `story-library.mjs prepare --war <war-id>` for Main Story, or
-  `story-library.mjs prepare --interlude <quest-id>` for an interlude
-- for `chocolate-<servantId>`, uses the metadata workflow and does not claim a
-  generic prepare command until per-servant automation exists
+  `story-library.mjs prepare --war <war-id>` for Main Story,
+  `story-library.mjs prepare --interlude <quest-id>` for an interlude, or
+  `story-library.mjs prepare --chocolate <servant-id>` for a chocolate chapter
 - keeps the chapter ID as `event-<event-id>`, `main-<war-id>`,
   `interlude-<quest-id>`, or `chocolate-<servantId>`
 - for an interlude, keeps the servant-oriented catalog title
@@ -72,18 +72,47 @@ On `approve tsv`, assistant:
 Reply `approve translation` to start translation.
 ```
 
-### Gate 2 — Translation
+### Gate 2 — Translation (quality first, quota-safe sequential waves)
 
 On `approve translation`, assistant:
 
-1. Builds/updates the chapter sheet (names, address, terms, wordplay).
-2. Exports `cn`, `tw`, and `en` batches.
-3. Translates **one pilot batch per locale** through the translation agents.
-4. Runs `check` and reviews names, quotes, bars, ruby, placeholders.
-5. If the pilot is clean, continues the remaining batches automatically.
-   If the pilot has an error or a serious quality issue, stops and asks
-   `revise: <reason>` instead of translating the rest.
-6. Runs `check` on every batch and applies each complete locale.
+1. **Stage 0 (Official Atlas pre-fill — Option A)**: runs
+   `story-translation.mjs official-prefill <chapter-id> all`. Any locale with
+   complete 1-to-1 official Atlas scripts is aligned, quote-normalized to our
+   locale policy (`「」` → `『』` in CN/TW, ASCII quotes in EN), and staged in
+   `responses/official-<locale>.json` at **zero AI token cost**. If a handful of
+   official rows lack a required `[&male:female]` wrapper (`official_with_fixups`),
+   patch only `official-fixups.json` into `responses/official-fixups-<locale>.json`
+   while preserving official wording. Only locales in `needs_ai_translation`
+   proceed to full AI translation.
+2. **Stage 1 (Mandatory chapter sheet — lock BEFORE Wave 1)**: runs
+   `story-translation.mjs sheet-init <chapter-id>`, reviews and locks all
+   speakers, genders (marking `unknown` / `性別不明` as `no_gendered_honorific`),
+   speaker→addressee pairs, `[&male:female]` pairs, semantic rubies, wordplay,
+   and new terms in `chapter-sheet.json`, and sets `"status": "locked"`
+   **before** calling `next-wave` / `export` so every exported batch embeds the
+   locked sheet from the start.
+3. **Stage 2 (Sequential wave-relay — no `/swarm`, no 1-batch babysitting)**:
+   - Works **one locale per fresh window** (especially on 5h-limited plans like
+     Claude Opus 5.5 High / GPT-6.3; never cram 3 locales into one Opus window).
+   - Runs `story-translation.mjs next-wave <chapter-id> <locale> --size 8` to
+     export readable `readable-v2` batches (max 85 rows/scene) with injected
+     `chapter_sheet`, rolling `terms.json`, exact-repeat propagation, and
+     translated `previous_context`.
+   - Translates Pilot Batch 1 first and runs `check`; once clean, dispatches
+     the **entire remaining wave** (`batch-002`..`batch-008`) in **one** worker
+     assignment and runs `check` **once** after the whole wave completes (never
+     babysit 1 batch per `send_message` / `check` round-trip, and never run
+     ad-hoc `Import-Csv` / TSV inspection scripts).
+   - Continues wave by wave with `next-wave` until `done: true`, patching only
+     failed `entry_id`s.
+4. **Stage 3 (Focused High-Risk QA Pass)**: runs
+   `story-translation.mjs qa-extract <chapter-id> <locale>` (~5%–15% high-risk
+   rows: warnings, `[&male:female]`, semantic ruby, `chapter-sheet` wordplay,
+   `tone_size` shouts/whispers, `long_em_dash`, person mappings, TW mainland
+   watchlist, spot checks), reviews them (ideally with a second strong model),
+   applies fixes via `qa-apply`, and verifies `check` passes with 0 errors.
+5. Runs `apply` for each complete locale and reports `status`.
 
 After the full chapter is translated and all locale checks pass, assistant stops
 and asks:
@@ -185,22 +214,30 @@ It contains only:
 
 It is per chapter, not a full-series bible.
 
-## Translation worker instruction
+## Translation worker instruction (lean, low-step mode)
 
-For each locale, the assistant gives the worker the prompt in
-[NEW_CHAPTER_RUNBOOK.md](NEW_CHAPTER_RUNBOOK.md), replacing locale, event ID, and
-batch paths. Speaker-specific `character_context` is injected automatically from
-`term_builder/character_context_prompts.tsv`; the worker reads
-it from the batch and applies it only to the matching speaker.
+For each wave, the worker reads **only**:
 
-The worker reads:
+1. `story_builder/translation-worker-brief.md`
+2. `story_builder/translation-agent-<locale>.md`
+3. the assigned `readable-v2` batch JSON file(s) (which already embed the
+   relevant `chapter_sheet`, `glossary`, `character_context`, and translated
+   `previous_context`)
 
-1. `translation-agent.md`
-2. `translation-agent-<locale>.md`
-3. `translation-worker-brief.md`
-4. the chapter sheet
+The worker writes **only** the response JSON files — no `pretty.mjs` scripts,
+no reading `.mjs`/`.kt` code, no snooping other chapters. The coordinator runs
+`next-wave`, `check`, `qa-extract`/`qa-apply`, and `apply` — and must also keep
+its own context lean (no manual `Import-Csv`/TSV dumps, no 1-batch-at-a-time
+`send_message`/`check` micro-loops).
 
-and writes one response JSON per batch. The assistant runs `check` and `apply`.
+## Recommended multi-model split (quality first, quota-safe)
+
+| Model | Best role | Window rule |
+|---|---|---|
+| **Gemini 4 Neon (High)** | Coordinator (`lookup`, `prepare`, `official-prefill`, `check`, `apply`, DB build/package), CN/TW waves, fast QA | Can handle coordinator + prep/build across all locales |
+| **Claude Opus 5.5 (High)** | Stage-1 `chapter-sheet.json` lock, short chapters (≤120 rows), Stage-3 cross-model QA | **1 locale per fresh window** (tight 5h/weekly pool) |
+| **GPT-6.3** (GPT Plus) | EN waves, Stage-3 cross-model QA | **1 locale per fresh window** |
+| **DeepSeek Flash (Max / High)** | Large-chapter Stage-2 sequential waves (`cn`/`tw`/`en`, no 5h cap) | Dispatch whole wave (6–8 batches) per worker turn to keep coordinator lean |
 
 ## Day-by-day chapter update
 

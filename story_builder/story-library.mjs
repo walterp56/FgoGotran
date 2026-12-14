@@ -5,10 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { japaneseTsv, parseJapaneseScript } from './japanese-script.mjs';
 import { parseTsv } from './lib/story-catalog.mjs';
 import { dialogueSizeOf, stripDialogueMarker } from './lib/dialogue-size.mjs';
+import { extractRawScriptMeta } from './lib/fgo-script-meta.mjs';
 
 const atlas = 'https://api.atlasacademy.io';
 const atlasEventIndex = atlas + '/export/JP/nice_event.json';
 const atlasWarIndex = atlas + '/export/JP/nice_war.json';
+const atlasServantIndex = atlas + '/export/JP/basic_servant.json';
 const atlasInterludeWarId = 1003;
 const atlasScriptHost = 'static.atlasacademy.io';
 const defaultWork = fileURLToPath(new URL('./work/', import.meta.url));
@@ -19,14 +21,16 @@ const validScriptId = (id) => typeof id === 'string' && /^\d{1,32}$/.test(id);
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 const usage = 'Usage: node story-library.mjs lookup "<JP chapter name>"\n' +
   '       node story-library.mjs lookup --war "<JP chapter name>"\n' +
-  '       node story-library.mjs lookup --interlude "<JP interlude name>"\n' +
+  '       node story-library.mjs lookup --interlude "<JP interlude or servant name>"\n' +
+  '       node story-library.mjs lookup --chocolate "<servant or CE name>"\n' +
   '       node story-library.mjs prepare <event-id> [work-dir]\n' +
   '       node story-library.mjs prepare --war <war-id> [work-dir]\n' +
   '       node story-library.mjs prepare --interlude <quest-id> [work-dir]\n' +
-  '       node story-library.mjs stage <event-id|main-<war-id>|interlude-<quest-id>> [work-dir]\n' +
-  '       node story-library.mjs inventory <event-id|main-<war-id>|interlude-<quest-id>> [work-dir]\n' +
-  '       node story-library.mjs build <event-id|main-<war-id>|interlude-<quest-id>> <local-source-dir> [work-dir]\n' +
-  '       node story-library.mjs size-tokens <event-id|main-<war-id>|interlude-<quest-id>> [work-dir]';
+  '       node story-library.mjs prepare --chocolate <servant-id> [work-dir]\n' +
+  '       node story-library.mjs stage <chapter-id> [work-dir]\n' +
+  '       node story-library.mjs inventory <chapter-id> [work-dir]\n' +
+  '       node story-library.mjs build <chapter-id> <local-source-dir> [work-dir]\n' +
+  '       node story-library.mjs size-tokens <chapter-id> [work-dir]';
 
 function scriptUrl(scriptId, value) {
   if (typeof value !== 'string' || !value) {
@@ -318,16 +322,67 @@ async function lookupChapter(query) {
   return { query, read_only: true, candidates };
 }
 
+async function matchingServantIds(needle) {
+  const matchedIds = new Set();
+  // Also expand CN/EN/alias queries via local term_builder/character_names.tsv so
+  // e.g. "渡边纲" or "Sugitani" resolves to JP servant names in Atlas basic_servant.
+  const expandedNeedles = new Set([needle]);
+  try {
+    const namesPath = fileURLToPath(new URL('../term_builder/character_names.tsv', import.meta.url));
+    const parsed = parseTsv(await readFile(namesPath, 'utf8')).slice(1);
+    for (const row of parsed) {
+      if (row.length < 3) continue;
+      const fields = [row[0], row[1], row[2], row[5] ?? ''].map(titleKey).filter(Boolean);
+      if (fields.some((f) => f.includes(needle) || needle.includes(f))) {
+        const jpKey = titleKey(row[0]);
+        if (jpKey) expandedNeedles.add(jpKey);
+      }
+    }
+  } catch {
+    // Optional local lookup table; ignore if absent.
+  }
+  try {
+    const response = await fetch(atlasServantIndex, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (response.ok) {
+      const servants = JSON.parse(utf8.decode(Buffer.from(await response.arrayBuffer())));
+      if (Array.isArray(servants)) {
+        for (const svt of servants) {
+          if (!positiveInteger(svt?.id)) continue;
+          const keys = [svt.name, svt.originalName].map(titleKey).filter(Boolean);
+          for (const candidateKey of keys) {
+            if ([...expandedNeedles].some((n) => candidateKey.includes(n) || n.includes(candidateKey))) {
+              matchedIds.add(svt.id);
+              break;
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: fall back to quest-title-only matching.
+  }
+  return matchedIds;
+}
+
 async function lookupInterlude(query) {
   const needle = titleKey(query);
-  if (!needle) throw new Error('A JP interlude name is required for lookup --interlude');
-  const { data: war } = await metadata('/nice/JP/war/' + atlasInterludeWarId);
+  if (!needle) throw new Error('A JP interlude or servant name is required for lookup --interlude');
+  const [{ data: war }, servantMatches] = await Promise.all([
+    metadata('/nice/JP/war/' + atlasInterludeWarId),
+    matchingServantIds(needle),
+  ]);
   const quests = war.spots.flatMap((spot) => spot.quests);
   const candidates = quests
     .filter((quest) => quest.type === 'friendship')
     .filter((quest) => {
       const title = titleKey(quest.name || quest.originalName);
-      return !!title && (title.includes(needle) || needle.includes(title));
+      const titleHit = !!title && (title.includes(needle) || needle.includes(title));
+      const svtId = interludeServantId(quest);
+      const servantHit = Boolean(svtId && servantMatches.has(svtId));
+      return titleHit || servantHit;
     })
     .map((quest) => ({
       atlas_source_kind: 'quest',
@@ -350,6 +405,133 @@ async function lookupInterlude(query) {
     candidate.servant_name = candidate.servant_names?.jp ?? null;
   }
   return { query, read_only: true, candidates };
+}
+
+async function readChocolateManifest(work = defaultWork) {
+  try {
+    const raw = JSON.parse(await readFile(join(work, 'chocolate-manifest.json'), 'utf8'));
+    return raw?.chapters ?? raw?.servants ?? [];
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+async function inventoryChocolate(servantId, work = defaultWork) {
+  const before = (await metadata('/info')).data.JP;
+  const { data: svt, ...svtSource } = await metadata('/nice/JP/svt/' + servantId);
+  if (svt.id !== servantId) throw new Error('Atlas servant ' + servantId + ' has an unexpected id');
+  const scripts = Array.isArray(svt.valentineScript) ? svt.valentineScript : [];
+  if (!scripts.length) {
+    throw new Error('Atlas servant ' + servantId + ' has no valentineScript');
+  }
+  const manifestChapters = await readChocolateManifest(work);
+  const manifestEntry = manifestChapters.find((c) => c.servant_id === servantId);
+  const canonical = manifestEntry?.canonical ?? null;
+  const eventId = canonical?.event_id ?? 80603;
+  const shopId = canonical?.shop_id ?? servantId;
+  const ceId = canonical?.ce_id ?? (Array.isArray(svt.valentineEquip) ? svt.valentineEquip[0] : null);
+  const occurrences = scripts.map((item, idx) => ({
+    source_kind: 'event_shop',
+    event_id: eventId,
+    shop_id: shopId,
+    ...(ceId ? { target_servant_ids: [ceId] } : {}),
+    slot: idx + 1,
+    ...(canonical?.priority != null ? { priority: canonical.priority } : {}),
+    script_name: String(item.scriptName ?? canonical?.script_name ?? '').trim(),
+    script_slot: idx + 1,
+    script_id: String(item.scriptId),
+    script_url: scriptUrl(String(item.scriptId), item.script),
+  }));
+  const after = (await metadata('/info')).data.JP;
+  if (!before?.hash || before.hash !== after?.hash || before.timestamp !== after?.timestamp) {
+    throw new Error('Atlas JP data changed during chocolate inventory lookup. Retry.');
+  }
+  const chapterId = 'chocolate-' + servantId;
+  const inventory = {
+    schema_version: 2,
+    story_library_id: chapterId,
+    story_kind: 'chocolate',
+    atlas_source_kind: 'event-shop',
+    atlas_source_id: eventId,
+    region: 'JP',
+    atlas_event_id: eventId,
+    atlas_servant_id: servantId,
+    ...(ceId ? { atlas_equip_id: ceId } : {}),
+    servant: {
+      id: servantId,
+      class_name: String(svt.className ?? ''),
+      names: await servantNames(servantId),
+    },
+    atlas_revision: before,
+    retrieved_at_utc: new Date().toISOString(),
+    sources: [svtSource],
+    script_occurrences: occurrences,
+  };
+  checkInventory(inventory, { kind: 'event-shop', id: eventId, chapterId });
+  return inventory;
+}
+
+async function lookupChocolate(query, work = defaultWork) {
+  const needle = titleKey(query);
+  if (!needle) throw new Error('A servant or CE name is required for lookup --chocolate');
+  const [manifestChapters, matchedIds] = await Promise.all([
+    readChocolateManifest(work),
+    matchingServantIds(needle),
+  ]);
+  const byServantId = new Map();
+  for (const ch of manifestChapters) {
+    const keys = [
+      ch.servant_name,
+      ch.canonical?.ce_name,
+      ch.canonical?.script_name,
+      ch.chapter_id,
+    ].map(titleKey).filter(Boolean);
+    const hit = matchedIds.has(ch.servant_id) ||
+      keys.some((k) => k.includes(needle) || needle.includes(k));
+    if (hit) byServantId.set(ch.servant_id, ch);
+  }
+  for (const id of matchedIds) {
+    if (!byServantId.has(id)) byServantId.set(id, null);
+  }
+  const candidates = [];
+  for (const [servantId, manifestItem] of [...byServantId.entries()].sort((a, b) => a[0] - b[0])) {
+    try {
+      const { data: svt } = await metadata('/nice/JP/svt/' + servantId);
+      const vs = Array.isArray(svt.valentineScript) ? svt.valentineScript : [];
+      if (!vs.length) continue;
+      const names = await servantNames(servantId);
+      candidates.push({
+        chapter_id: 'chocolate-' + servantId,
+        servant_id: servantId,
+        collection_no: svt.collectionNo ?? null,
+        class_name: String(svt.className ?? ''),
+        servant_name: names.jp || String(svt.name ?? ''),
+        servant_names: names,
+        ce_id: manifestItem?.canonical?.ce_id ?? (svt.valentineEquip?.[0] ?? null),
+        ce_name: manifestItem?.canonical?.ce_name ?? String(vs[0]?.scriptName ?? ''),
+        script_ids: vs.map((x) => String(x.scriptId)),
+        script_count: vs.length,
+        event_id: manifestItem?.canonical?.event_id ?? null,
+      });
+    } catch {
+      // Ignore servants without readable Atlas metadata.
+    }
+  }
+  const tokens = String(query ?? '').trim().split(/\s+/).map(titleKey).filter(Boolean);
+  const narrowed = tokens.length > 1
+    ? candidates.filter((c) => {
+      const haystack = [
+        c.servant_name,
+        ...Object.values(c.servant_names ?? {}),
+        c.class_name,
+        c.ce_name,
+        c.chapter_id,
+      ].map(titleKey).filter(Boolean).join(' ');
+      return tokens.every((t) => haystack.includes(t));
+    })
+    : candidates;
+  return { query, read_only: true, candidates: narrowed.length ? narrowed : candidates };
 }
 
 async function lookupWar(query) {
@@ -464,6 +646,13 @@ async function stageSources(work, inventory) {
 
 function chapterFiles(inventory, sources) {
   const scripts = new Map([...sources].map(([id, source]) => [id, parseJapaneseScript(id, source.text)]));
+  const script_cast = {};
+  const scene_cut_lines = {};
+  for (const [id, source] of sources) {
+    const meta = extractRawScriptMeta(source.text);
+    if (meta.cast.length) script_cast[id] = meta.cast;
+    if (meta.sceneCutLines.length) scene_cut_lines[id] = meta.sceneCutLines;
+  }
   const rows = [];
   const entries = [];
   for (const occurrence of inventory.script_occurrences) {
@@ -496,7 +685,13 @@ function chapterFiles(inventory, sources) {
   };
   const files = new Map([
     [inventory.story_library_id + '.tsv', japaneseTsv(rows)],
-    ['source-inventory.json', json({ ...inventory, local_sources: [...sources.values()].map((value) => value.metadata), entries })],
+    ['source-inventory.json', json({
+      ...inventory,
+      local_sources: [...sources.values()].map((value) => value.metadata),
+      ...(Object.keys(script_cast).length ? { script_cast } : {}),
+      ...(Object.keys(scene_cut_lines).length ? { scene_cut_lines } : {}),
+      entries,
+    })],
     ['validation.json', json(validation)],
   ]);
   return { files, validation };
@@ -655,6 +850,10 @@ function parseChapterArg(raw) {
   if (interlude) {
     return { chapterId: raw, source: { kind: 'quest', id: Number(interlude[1]), chapterId: raw } };
   }
+  const chocolate = /^chocolate-(\d+)$/.exec(raw);
+  if (chocolate) {
+    return { chapterId: raw, source: { kind: 'chocolate', id: Number(chocolate[1]), chapterId: raw } };
+  }
   if (/^valentine-\d+$/.test(raw)) throw new Error(usage);
   return { chapterId: raw, source: { kind: null, id: null, chapterId: raw } };
 }
@@ -680,7 +879,9 @@ async function inventoryFor(work, chapterId, source, { create = false } = {}) {
     ? await inventoryWar(source.id)
     : source.kind === 'quest'
       ? await inventoryInterlude(source.id)
-      : await inventoryEvent(source.id);
+      : source.kind === 'chocolate'
+        ? await inventoryChocolate(source.id, work)
+        : await inventoryEvent(source.id);
   await mkdir(work, { recursive: true });
   await writeInventory(work, 'atlas-' + chapterId + '.json', inventory);
   return inventory;
@@ -697,6 +898,11 @@ async function main(argv) {
       console.log(JSON.stringify(await lookupInterlude(rest[1]), null, 2));
       return;
     }
+    if ((rest.length === 2 || rest.length === 3) && rest[0] === '--chocolate') {
+      const work = resolve(rest[2] ?? defaultWork);
+      console.log(JSON.stringify(await lookupChocolate(rest[1], work), null, 2));
+      return;
+    }
     if (rest.length !== 1) throw new Error(usage);
     console.log(JSON.stringify(await lookupChapter(rest[0]), null, 2));
     return;
@@ -705,7 +911,8 @@ async function main(argv) {
   const isBuild = action === 'build';
   const warPrepare = action === 'prepare' && rest[0] === '--war';
   const interludePrepare = action === 'prepare' && rest[0] === '--interlude';
-  const specialPrepare = warPrepare || interludePrepare;
+  const chocolatePrepare = action === 'prepare' && rest[0] === '--chocolate';
+  const specialPrepare = warPrepare || interludePrepare || chocolatePrepare;
   if (!['inventory', 'stage', 'build', 'prepare', 'size-tokens'].includes(action) ||
     (specialPrepare ? rest.length < 2 || rest.length > 3 : rest.length < 1 ||
       rest.length > (isBuild ? 3 : 2))) {
@@ -720,11 +927,13 @@ async function main(argv) {
     if (!positiveInteger(sourceId)) throw new Error(usage);
     const chapterId = warPrepare
       ? 'main-' + sourceId
-      : 'interlude-' + sourceId;
+      : interludePrepare
+        ? 'interlude-' + sourceId
+        : 'chocolate-' + sourceId;
     chapter = {
       chapterId,
       source: {
-        kind: warPrepare ? 'war' : 'quest',
+        kind: warPrepare ? 'war' : interludePrepare ? 'quest' : 'chocolate',
         id: sourceId,
         chapterId
       },
@@ -761,10 +970,12 @@ async function main(argv) {
       ? await inventoryWar(source.id)
       : source.kind === 'quest'
         ? await inventoryInterlude(source.id)
-        : source.kind === 'event'
-          ? await inventoryEvent(source.id)
-          : null;
-    if (!inventory) throw new Error('prepare needs an event ID, --war <war-id>, or --interlude <quest-id>');
+        : source.kind === 'chocolate'
+          ? await inventoryChocolate(source.id, work)
+          : source.kind === 'event'
+            ? await inventoryEvent(source.id)
+            : null;
+    if (!inventory) throw new Error('prepare needs an event ID, --war <war-id>, --interlude <quest-id>, or --chocolate <servant-id>');
     await mkdir(work, { recursive: true });
     await writeInventory(work, 'atlas-' + chapterId + '.json', inventory);
   } else {

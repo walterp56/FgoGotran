@@ -104,9 +104,16 @@ AWS/
 /story_builder/work/
 /release/cdn/story/
 event-*.tsv
+main-*.tsv
+interlude-*.tsv
+chocolate-*.tsv
 event-*.db
 story.db
 source-inventory.json
+chapter-sheet.json
+qa-candidates.json
+qa-patch.json
+official-fixups.json
 *.db
 *.db.tmp-*
 *.sqlite
