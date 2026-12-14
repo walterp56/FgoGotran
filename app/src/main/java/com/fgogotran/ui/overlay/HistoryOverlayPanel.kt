@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredWidth
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -34,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -99,7 +99,7 @@ fun HistoryOverlayPanel(onDismiss: () -> Unit) {
                     .requiredHeight(panelHeight)
                     .clickable(enabled = true) { },
                 color = Color.Black.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(10.dp)
+                shape = RectangleShape
             ) {
                 HistoryScrollView(
                     entries = entries,
