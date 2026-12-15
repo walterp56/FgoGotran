@@ -61,6 +61,8 @@ export function scaffoldChapterSheet({
   const semanticRubyCounts = new Map();
   const katakanaCounts = new Map();
   const honorificRefs = new Map();
+  const speakerAddressesMaster = new Map();
+  const MASTER_ADDRESS_RE = /(?:あなた|アナタ|貴方|貴女|マスター|\[%1\]|先輩|キミ|君|お前|おまえ)/;
 
   // Track exact repeated scripts and repeated long lines (>= 8 chars).
   const scriptRunCounts = new Map();
@@ -86,6 +88,9 @@ export function scaffoldChapterSheet({
 
     if (jpName) {
       speakerCounts.set(jpName, (speakerCounts.get(jpName) ?? 0) + 1);
+      if (!/[？?]/.test(jpName) && MASTER_ADDRESS_RE.test(jpDialog)) {
+        speakerAddressesMaster.set(jpName, (speakerAddressesMaster.get(jpName) ?? 0) + 1);
+      }
     }
 
     if (jpDialog.length >= 8) {
@@ -183,6 +188,25 @@ export function scaffoldChapterSheet({
       cn: isUngendered ? rec.cn : '',
       tw: isUngendered ? twTarget : '',
       en: isUngendered ? rec.en : '',
+    });
+  }
+
+  // Auto-scaffold Master second-person register locks for main speakers so
+  // CN/TW never drift between 你 and 您 mid-chapter.
+  for (const [speaker, count] of [...speakerAddressesMaster.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 6)) {
+    const addrKey = `${speaker}->マスター`;
+    if (seenAddress.has(addrKey)) continue;
+    seenAddress.add(addrKey);
+    addresses.push({
+      speaker,
+      addressee: 'マスター',
+      count,
+      style: 'TODO_LOCK second-person register (CN/TW: 你 vs 您; EN: tone/title) — keep 100% consistent',
+      cn: '',
+      tw: '',
+      en: '',
     });
   }
 

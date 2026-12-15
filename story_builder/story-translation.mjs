@@ -80,6 +80,7 @@ const MIN_REPEAT_DIALOG_LEN = 8;
 const TW_MAINLAND_LEXICON_WATCH = [
   '信息', '視頻', '質量', '軟件', '默認', '聯繫', '網絡', '數據', '程序',
   '反饋', '激光', '水平', '土豆', '出租車', '公交', '地鐵', '手機', '電腦',
+  '的哦',
   '達·芬奇', '阿爾托莉雅', '瑪修·基列萊特', '奧伯龍', '庫·丘林', '梵高',
 ];
 
@@ -91,7 +92,7 @@ const usage =
   '       node story-translation.mjs export <chapter-id> <cn|tw|en> [work-dir] [--pretty] [--compact] [--max-rows N]\n' +
   '       node story-translation.mjs next-wave <chapter-id> <cn|tw|en> [work-dir] [--size N] [--max-rows N]\n' +
   '       node story-translation.mjs propagate-repeats <chapter-id> <cn|tw|en> [work-dir]\n' +
-  '       node story-translation.mjs check <chapter-id> <cn|tw|en> [response-file-or-dir] [work-dir]\n' +
+  '       node story-translation.mjs check <chapter-id> <cn|tw|en|all> [response-file-or-dir] [work-dir]\n' +
   '       node story-translation.mjs qa-extract <chapter-id> <cn|tw|en> [work-dir] [--spot-rate 0.03]\n' +
   '       node story-translation.mjs qa-apply <chapter-id> <cn|tw|en> <qa-patch.json> [work-dir]\n' +
   '       node story-translation.mjs apply <chapter-id> <cn|tw|en> <response-file-or-dir> [work-dir] [--allow-partial] [--replace] [--model <label>] [--harness <label>]\n' +
@@ -569,10 +570,12 @@ async function exportBatches(eventId, locale, work, flags) {
         }
         refs.push(at);
       }
-      if (needsTranslation(row)) pendingIds.push(entry.entry_id);
+      const resolved = resolvedTranslation(index);
+      const isPending = !resolved || (!!row[JP_NAME].trim() && !resolved.name);
+      if (isPending) pendingIds.push(entry.entry_id);
       if (row[JP_NAME].trim()) speakers.add(row[JP_NAME].trim());
-      if ((row[config.name] ?? '').trim() || (row[config.dialog] ?? '').trim()) {
-        existing[entry.entry_id] = { name: row[config.name], dialog: row[config.dialog] };
+      if (resolved) {
+        existing[entry.entry_id] = { name: resolved.name, dialog: resolved.dialog };
       }
       const last = scenes[scenes.length - 1];
       if (last && last[0] === entry.scene_id) last[2] = offset + 1;
@@ -932,6 +935,24 @@ function personMappingSatisfied(sourceDialog, targetVisible, mapping, locale) {
   return false;
 }
 
+function isRubyDroppedBySheet(span, sheet, locale) {
+  if (!sheet || !Array.isArray(sheet.wordplay) || !span?.full) return false;
+  const readingTag = `〈${span.reading}〉`;
+  for (const item of sheet.wordplay) {
+    if (!item || typeof item !== 'object' || typeof item.jp !== 'string') continue;
+    const jp = item.jp.trim();
+    if (!jp.endsWith(readingTag)) continue;
+    if (jp !== span.full && !span.full.endsWith(jp) && !jp.endsWith(span.full)) continue;
+    if (item.keep_ruby === false) return true;
+    const target = item[locale];
+    if (typeof target === 'string' && target.trim() !== '' && !target.includes('〈')) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
 function findUngenderedHonorific(targetText, locale, ungenderedNames) {
   if (!ungenderedNames?.size || !targetText) return null;
   if (locale === 'cn' || locale === 'tw') {
@@ -1003,12 +1024,13 @@ export function validateTranslation(row, config, translation, glossaryIndex, she
     if (open > sourceOpen) warnings.push(field + '-invented-ruby');
     if (open < sourceOpen) {
       const { ordinary, semantic } = classifyRubySpans(source[field]);
-      if (semantic.length > 0 && open < semantic.length) {
-        stats.semanticRubyDropped += semantic.length - Math.min(open, semantic.length);
+      const requiredSemantic = semantic.filter((span) => !isRubyDroppedBySheet(span, sheet, locale));
+      if (requiredSemantic.length > 0 && open < requiredSemantic.length) {
+        stats.semanticRubyDropped += requiredSemantic.length - Math.min(open, requiredSemantic.length);
         warnings.push(field + '-semantic-ruby-dropped');
       } else {
-        // Pure furigana drop is expected per policy — track count without flooding warnings.
-        stats.furiganaDropped += Math.max(1, ordinary.length);
+        // Pure furigana drop (or chapter-sheet-approved ruby drop) is expected per policy.
+        stats.furiganaDropped += Math.max(1, ordinary.length + (semantic.length - requiredSemantic.length));
       }
     }
     const markOpen = countMatches(target[field], /⟦/g);
@@ -1086,12 +1108,18 @@ export function validateTranslation(row, config, translation, glossaryIndex, she
 async function readResponses(input) {
   const info = await stat(input);
   const files = info.isDirectory()
-    ? (await readdir(input)).filter((name) => name.endsWith('.json')).sort().map((name) => join(input, name))
+    ? (await readdir(input))
+      .filter((name) => name.endsWith('.json'))
+      .sort((a, b) => (a === 'repeats.json') - (b === 'repeats.json') || a.localeCompare(b))
+      .map((name) => join(input, name))
     : [input];
   const translations = [];
   const proposals = [];
   for (const file of files) {
     const payload = JSON.parse(await readFile(file, 'utf8'));
+    const isAutoRepeat =
+      batchLabel(file) === 'repeats.json' ||
+      payload?.provenance?.source === 'exact_repeat_propagation';
     const items = Array.isArray(payload)
       ? payload
       : payload.translations ?? payload.entries ?? [payload];
@@ -1100,7 +1128,12 @@ async function readResponses(input) {
       if (!item || typeof item !== 'object' || typeof item.entry_id !== 'string') {
         throw new Error('Response item without entry_id in ' + file);
       }
-      translations.push({ ...item, response_file: file, locale: payload.locale });
+      translations.push({
+        ...item,
+        response_file: file,
+        locale: payload.locale,
+        is_auto_repeat: isAutoRepeat,
+      });
     }
     if (payload.term_proposals !== undefined) {
       if (!Array.isArray(payload.term_proposals)) {
@@ -1133,11 +1166,21 @@ async function collectResponses(book, config, input, locale) {
   const errors = [];
   const warnings = [];
   const chosen = new Map();
+  const seenExplicit = new Set();
   let furiganaDropped = 0;
   let semanticRubyDropped = 0;
 
   for (const translation of responses) {
     const batch = batchLabel(translation.response_file);
+    // An explicit batch/official response always supersedes auto-propagated
+    // repeats.json (even if the explicit entry failed validation, never let
+    // repeats.json silently mask it or raise a spurious duplicate-entry-id).
+    if (translation.is_auto_repeat && seenExplicit.has(translation.entry_id)) {
+      continue;
+    }
+    if (!translation.is_auto_repeat) {
+      seenExplicit.add(translation.entry_id);
+    }
     if (translation.locale && translation.locale !== locale) {
       errors.push({ entry_id: translation.entry_id, problems: ['response-locale-mismatch'], batch });
       continue;
@@ -1378,6 +1421,31 @@ export async function qaExtract(eventId, locale, work, flags = {}) {
     }
   }
 
+  // Detect per-speaker singular 你/妳 vs 您 register mixing in CN/TW (ignoring
+  // plural 你们/你們, which legitimately coexists with polite singular 您).
+  const pronounMixEntryIds = new Set();
+  if (locale === 'cn' || locale === 'tw') {
+    const bySpeakerPronoun = new Map();
+    for (const [entryId, { translation, index }] of collected.chosen.entries()) {
+      const jpName = (rows[index][JP_NAME] ?? '').trim();
+      if (!jpName || rows[index][TYPE] === 'choice') continue;
+      const dlg = translation.dialog ?? '';
+      const hasSingularNi = /(?:你|妳)(?![们們])/.test(dlg);
+      const hasNin = dlg.includes('您');
+      if (!hasSingularNi && !hasNin) continue;
+      if (!bySpeakerPronoun.has(jpName)) bySpeakerPronoun.set(jpName, { ni: [], nin: [] });
+      const bucket = bySpeakerPronoun.get(jpName);
+      if (hasSingularNi) bucket.ni.push(entryId);
+      if (hasNin) bucket.nin.push(entryId);
+    }
+    for (const { ni, nin } of bySpeakerPronoun.values()) {
+      if (ni.length > 0 && nin.length > 0) {
+        const minority = nin.length <= ni.length ? nin : ni;
+        for (const id of minority.slice(0, 12)) pronounMixEntryIds.add(id);
+      }
+    }
+  }
+
   const spotRate = flags.spotRate > 0 ? flags.spotRate : 0.03;
   const spotStride = Math.max(10, Math.round(1 / spotRate));
   const candidates = [];
@@ -1399,6 +1467,7 @@ export async function qaExtract(eventId, locale, work, flags = {}) {
 
     if (warningsById.has(entryId)) addReason(reasons, 'validator_warning:' + warningsById.get(entryId).join(','));
     if (driftEntryIds.has(entryId)) addReason(reasons, 'duplicate_jp_drift');
+    if (pronounMixEntryIds.has(entryId)) addReason(reasons, 'pronoun_register_mix');
     if (genderControlTokens(sourceText).length) addReason(reasons, 'gender_control');
     const { semantic } = classifyRubySpans(sourceText);
     if (semantic.length) addReason(reasons, 'semantic_ruby');
@@ -1845,6 +1914,36 @@ async function main(argv) {
   if (action === 'check') {
     if (positional.length < 2 || positional.length > 4) throw new Error(usage);
     const checkLocale = positional[1];
+    if (checkLocale === 'all') {
+      if (positional.length > 3) throw new Error(usage);
+      const checkWork = resolve(positional[2] ?? defaultWork);
+      const locales = {};
+      let allOk = true;
+      let totalErrors = 0;
+      let totalWarnings = 0;
+      let totalMissing = 0;
+      for (const loc of ['cn', 'tw', 'en']) {
+        const respDir = join(checkWork, chapterKey(positional[0]), 'translation', loc, 'responses');
+        const report = await checkResponses(positional[0], loc, respDir, checkWork);
+        locales[loc] = report;
+        if (!report.ok) allOk = false;
+        totalErrors += report.error_count;
+        totalWarnings += report.warning_count;
+        totalMissing += report.missing_from_required;
+      }
+      console.log(JSON.stringify({
+        check: true,
+        ok: allOk,
+        complete: allOk && totalMissing === 0,
+        chapter_id: chapterKey(positional[0]),
+        error_count: totalErrors,
+        warning_count: totalWarnings,
+        missing_from_required: totalMissing,
+        locales,
+      }, null, 2));
+      if (!allOk) process.exitCode = 1;
+      return;
+    }
     if (!LOCALES[checkLocale]) throw new Error(usage);
     const checkWork = resolve(positional[3] ?? defaultWork);
     const defaultInput = join(checkWork, chapterKey(positional[0]), 'translation',

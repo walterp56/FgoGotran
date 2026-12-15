@@ -15,6 +15,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseTsv } from './lib/story-catalog.mjs';
+import { approxS2T } from './lib/glossary-matcher.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const catalogPath = join(scriptDir, 'catalog.tsv');
@@ -59,6 +60,33 @@ export function findChapterRow(parsed, chapterId) {
   return matches[0];
 }
 
+function findOptionalChapterRow(parsed, chapterId) {
+  const matches = parsed.rows.filter((row) => row.chapter_id === chapterId);
+  if (matches.length > 1) throw new Error('catalog.tsv has duplicate rows for ' + chapterId);
+  return matches[0] ?? null;
+}
+
+export function defaultCategoryForChapter(chapterId) {
+  if (chapterId.startsWith('chocolate-')) return 'Valentine';
+  if (chapterId.startsWith('interlude-')) return 'Interludes';
+  if (chapterId.startsWith('main-')) return 'Main Story';
+  return 'Events';
+}
+
+export function defaultOrderForChapter(chapterId, inventory = null) {
+  if (chapterId.startsWith('chocolate-')) return '2026-02-14';
+  const retrieved = String(inventory?.retrieved_at_utc ?? '');
+  if (/^\d{4}-\d{2}-\d{2}/.test(retrieved)) return retrieved.slice(0, 10);
+  return new Date().toISOString().slice(0, 10);
+}
+
+function inferSourceTitle(chapterId, inventory) {
+  if (chapterId.startsWith('chocolate-')) {
+    return clean(inventory?.script_occurrences?.[0]?.script_name ?? '');
+  }
+  return clean(inventory?.quest_name ?? inventory?.event_name ?? inventory?.war_name ?? '');
+}
+
 function clean(value) {
   return String(value ?? '').replace(/\s+/g, ' ').trim();
 }
@@ -93,7 +121,7 @@ function withoutServantPrefix(value, servantName) {
 
 export function buildContext(chapterId, root = scriptDir) {
   const catalog = parseCatalog(readFileSync(join(root, 'catalog.tsv'), 'utf8'));
-  const row = findChapterRow(catalog, chapterId);
+  const existingRow = findOptionalChapterRow(catalog, chapterId);
   const chapterDir = join(root, 'work', chapterId);
   const table = readTitles(join(chapterDir, chapterId + '.tsv'));
   const dialogs = table.rows
@@ -104,6 +132,21 @@ export function buildContext(chapterId, root = scriptDir) {
   const inventory = readInventory(chapterId, root);
   const servant = inventory?.servant?.names ? inventory.servant : null;
   const isInterlude = chapterId.startsWith('interlude-');
+  const isChocolate = chapterId.startsWith('chocolate-');
+  const inferredTitle = inferSourceTitle(chapterId, inventory);
+  const row = existingRow ?? {
+    chapter_id: chapterId,
+    jp_title: isChocolate && servant?.names?.jp && inferredTitle
+      ? `${servant.names.jp} — ${inferredTitle}`
+      : inferredTitle,
+    cn_title: '',
+    tw_title: '',
+    en_title: '',
+    category: defaultCategoryForChapter(chapterId),
+    latest: '',
+    status: 'finished',
+    order: defaultOrderForChapter(chapterId, inventory),
+  };
   const constraints = [
     'One line per title; no tabs.',
     'Preserve official names, terminology, and any official localized title.',
@@ -117,6 +160,15 @@ export function buildContext(chapterId, root = scriptDir) {
       'For interludes, include jp, cn, tw, and en titles in the proposal.',
       'Add the servant class/form only when needed to disambiguate servants with the same name.'
     );
+  } else if (isChocolate) {
+    constraints.push(
+      'Chocolate titles must use "<localized servant name> — <localized Valentine CE/chapter title>" in all locales.',
+      'Use a single em dash U+2014 with one space on each side: " — ".',
+      'Include jp, cn, tw, and en titles in the proposal.',
+      'Add the servant class/form in parentheses only when needed to disambiguate servants with the same name.'
+    );
+  } else if (!existingRow) {
+    constraints.push('Include jp, cn, tw, and en titles because this chapter is not in catalog.tsv yet.');
   }
   const localizedPrefixes = servant
     ? {
@@ -129,10 +181,13 @@ export function buildContext(chapterId, root = scriptDir) {
   const sourceTitle = servant
     ? withoutServantPrefix(row.jp_title, servant.names.jp)
     : row.jp_title;
+  const needsAllFour = isInterlude || isChocolate || !existingRow;
   return {
     chapter_id: chapterId,
+    catalog_row_exists: Boolean(existingRow),
     source_title: sourceTitle,
     category: row.category,
+    default_order: row.order,
     ...(isInterlude ? {
       servant,
       interlude_title_format: {
@@ -140,19 +195,28 @@ export function buildContext(chapterId, root = scriptDir) {
         localized_prefixes: localizedPrefixes,
       },
     } : {}),
-    existing_titles: {
-      jp: row.jp_title,
-      cn: row.cn_title,
-      tw: row.tw_title,
-      en: row.en_title,
-    },
+    ...(isChocolate ? {
+      servant,
+      chocolate_title_format: {
+        separator: ' — ',
+        localized_prefixes: localizedPrefixes,
+      },
+    } : {}),
+    existing_titles: existingRow
+      ? {
+          jp: row.jp_title,
+          cn: row.cn_title,
+          tw: row.tw_title,
+          en: row.en_title,
+        }
+      : null,
     rows: table.rows.length,
     scripts: inventory?.sources?.length ?? null,
     speakers: names.slice(0, 40),
     opening_dialogues: dialogs.slice(0, 3),
     closing_dialogues: dialogs.slice(-3),
     instructions: {
-      output: isInterlude
+      output: needsAllFour
         ? 'Propose one menu title per locale: jp, cn, tw, en.'
         : 'Propose one menu title per locale: cn, tw, en.',
       constraints,
@@ -166,6 +230,13 @@ function hasKana(value) {
 
 function hasHan(value) {
   return /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(value);
+}
+
+function matchesServantPrefix(value, servantName) {
+  if (value.startsWith(servantName + ' — ')) return true;
+  if (value.startsWith(servantName + '（') && value.includes('） — ')) return true;
+  if (value.startsWith(servantName + ' (') && value.includes(') — ')) return true;
+  return false;
 }
 
 export function validateProposal(proposal, chapterId, servantNames = null) {
@@ -200,16 +271,30 @@ export function validateProposal(proposal, chapterId, servantNames = null) {
   }
 
   if (servantNames) {
+    const kindLabel = chapterId.startsWith('chocolate-') ? 'chocolate' : 'interlude';
     for (const locale of ['jp', 'cn', 'tw', 'en']) {
       const value = titles[locale];
       if (typeof value !== 'string' || !value.trim()) {
-        problems.push(locale + ': interlude title is required');
+        problems.push(locale + ': ' + kindLabel + ' title is required');
         continue;
       }
-      const servantName = servantNames[locale] || servantNames.jp;
-      const prefix = servantName + ' — ';
-      if (!value.startsWith(prefix)) {
-        problems.push(locale + ': interlude title must start with "' + prefix + '"');
+      const rawServantName = servantNames[locale] || servantNames.jp;
+      const servantName = locale === 'tw' ? approxS2T(rawServantName) : rawServantName;
+      // When Atlas has no localized name yet, source-inventory may carry a raw
+      // JP fallback in `servant.names.en` / `tw`. Do not force Japanese text
+      // into an EN or TW title; require the standard `<servant> — <title>` separator.
+      const unlocalizedFallback =
+        (locale === 'en' && (hasHan(servantName) || hasKana(servantName))) ||
+        (locale === 'tw' && hasKana(servantName));
+      if (unlocalizedFallback) {
+        const parts = value.split(' — ');
+        if (parts.length < 2 || !parts[0].trim() || !parts.slice(1).join(' — ').trim()) {
+          problems.push(locale + ': ' + kindLabel + ' title must use "<localized servant name> — <localized title>"');
+        }
+        continue;
+      }
+      if (!matchesServantPrefix(value, servantName)) {
+        problems.push(locale + ': ' + kindLabel + ' title must start with "' + servantName + ' — "');
       }
     }
   }
@@ -217,24 +302,48 @@ export function validateProposal(proposal, chapterId, servantNames = null) {
   return problems;
 }
 
-export function applyProposal(text, proposal) {
+export function applyProposal(text, proposal, options = {}) {
   const parsed = parseCatalog(text);
-  const row = findChapterRow(parsed, proposal.chapter_id);
+  const existingRow = findOptionalChapterRow(parsed, proposal.chapter_id);
   const lines = text.split(/\r?\n/);
-  let changed = false;
-  for (let index = 0; index < lines.length; index++) {
-    if (!lines[index].startsWith(proposal.chapter_id + '\t')) continue;
-    const columns = lines[index].split('\t');
-    if (columns.length !== catalogHeader.length) throw new Error('catalog row has an unexpected shape');
-    if (typeof proposal.titles.jp === 'string') columns[titleColumns.jp] = proposal.titles.jp;
-    columns[titleColumns.cn] = proposal.titles.cn;
-    columns[titleColumns.tw] = proposal.titles.tw;
-    columns[titleColumns.en] = proposal.titles.en;
-    lines[index] = columns.join('\t');
-    changed = true;
+  if (existingRow) {
+    let changed = false;
+    for (let index = 0; index < lines.length; index++) {
+      if (!lines[index].startsWith(proposal.chapter_id + '\t')) continue;
+      const columns = lines[index].split('\t');
+      if (columns.length !== catalogHeader.length) throw new Error('catalog row has an unexpected shape');
+      if (typeof proposal.titles.jp === 'string') columns[titleColumns.jp] = proposal.titles.jp;
+      columns[titleColumns.cn] = proposal.titles.cn;
+      columns[titleColumns.tw] = proposal.titles.tw;
+      columns[titleColumns.en] = proposal.titles.en;
+      lines[index] = columns.join('\t');
+      changed = true;
+    }
+    if (!changed) throw new Error('catalog row for ' + proposal.chapter_id + ' was not found');
+    return { text: lines.join('\n'), row: existingRow, created: false };
   }
-  if (!changed) throw new Error('catalog row for ' + proposal.chapter_id + ' was not found');
-  return { text: lines.join('\n'), row };
+
+  const jpTitle = proposal.titles?.jp;
+  if (typeof jpTitle !== 'string' || !jpTitle.trim()) {
+    throw new Error('jp title is required when adding a new catalog row for ' + proposal.chapter_id);
+  }
+  const category = options.category || proposal.category || defaultCategoryForChapter(proposal.chapter_id);
+  const order = options.order || proposal.order || defaultOrderForChapter(proposal.chapter_id, options.inventory);
+  const newColumns = [
+    proposal.chapter_id,
+    jpTitle,
+    proposal.titles.cn,
+    proposal.titles.tw,
+    proposal.titles.en,
+    category,
+    '',
+    'finished',
+    order,
+  ];
+  const nonEmpty = lines.filter((line) => line.length > 0);
+  nonEmpty.push(newColumns.join('\t'));
+  const newRow = Object.fromEntries(catalogHeader.map((name, i) => [name, newColumns[i]]));
+  return { text: nonEmpty.join('\n') + '\n', row: newRow, created: true };
 }
 
 function readProposal(path) {
@@ -246,7 +355,7 @@ function main(argv) {
   if (!command || !chapterId) throw new Error(usage);
   if (command === 'context') {
     const context = buildContext(chapterId);
-    process.stdout.write(JSON.stringify(context, null, rest.includes('--pretty') ? 2 : 0) + '\n');
+    process.stdout.write(JSON.stringify(context, null, argv.includes('--pretty') ? 2 : 0) + '\n');
     return;
   }
   if (command !== 'check' && command !== 'apply') throw new Error(usage);
@@ -267,9 +376,12 @@ function main(argv) {
     process.stdout.write(JSON.stringify({ ok: true, chapterId, titles: proposal.titles }) + '\n');
     return;
   }
-  const result = applyProposal(text, proposal);
+  const result = applyProposal(text, proposal, {
+    category: defaultCategoryForChapter(chapterId),
+    inventory: readInventory(chapterId),
+  });
   writeFileSync(catalogPath, result.text, 'utf8');
-  process.stdout.write(JSON.stringify({ ok: true, chapterId, titles: proposal.titles }) + '\n');
+  process.stdout.write(JSON.stringify({ ok: true, chapterId, created: result.created, titles: proposal.titles }) + '\n');
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

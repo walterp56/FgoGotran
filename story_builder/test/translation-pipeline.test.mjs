@@ -13,6 +13,7 @@ import {
   sceneCutEntryOffsets,
 } from '../lib/fgo-script-meta.mjs';
 import {
+  approxS2T,
   buildCrossServerNameChecks,
   buildGlossaryIndex,
   formatGenderNote,
@@ -24,6 +25,7 @@ import {
   validateRowAgainstSheet,
 } from '../lib/chapter-sheet.mjs';
 import { alignOfficialLocale } from '../lib/official-prefill.mjs';
+import { fillServantNamesFromGlossary } from '../story-library.mjs';
 import {
   formatReadableBatch,
   qaExtract,
@@ -453,6 +455,257 @@ test('qaExtract flags sheet_wordplay, tone_size, and long_em_dash without flaggi
     assert.equal(row1Reasons.some((r) => r.startsWith('tone_size:')), false);
     // Row 5 is plain normal -> not flagged
     assert.equal(byId.has('shop:1:1:1:s1:5'), false);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('classifyRubySpans captures compound ノ kanji bases and validateTranslation respects sheet-approved ruby drops', () => {
+  const { semantic } = classifyRubySpans('剣儀ノ十七〈け ん ぎ の じ ゅ う な な〉！');
+  assert.deepEqual(semantic.map((x) => x.full), ['剣儀ノ十七〈け ん ぎ の じ ゅ う な な〉']);
+
+  const index = buildGlossaryIndex({});
+  const cnConfig = { label: 'Simplified Chinese' };
+  const sheet = {
+    status: 'locked',
+    wordplay: [
+      { jp: '十七〈け ん ぎ の じ ゅ う な な〉', cn: '剑仪之十七', tw: '劍儀之十七', en: 'Sword Rite Seventeen' },
+      { jp: '夢界浄天〈む か い じ ょ う て ん〉', cn: '梦界净天', tw: '夢界淨天', en: 'Dream Realm' },
+      { jp: 'エラン・ヴィタール〈命　よ〉', cn: 'Élan Vital〈生命啊〉', tw: 'Élan Vital〈生命啊〉', en: 'Élan Vital〈O life〉' },
+      { jp: '未来〈さ　き〉', cn: '', tw: '', en: '' },
+    ],
+  };
+
+  // 1. Sheet-approved phonetic ruby drop -> 0 warnings (even when existing sheet entry stored shorter suffix `十七〈...〉`)
+  const rowDrop = ['ジュネス', '剣儀ノ十七〈け ん ぎ の じ ゅ う な な〉、夢界浄天〈む か い じ ょ う て ん〉！', '', '', '', '', '', '', 'dialogue', 's1'];
+  const resDrop = validateTranslation(rowDrop, cnConfig, { name: '热内斯', dialog: '剑仪之十七，梦界净天！' }, index, sheet);
+  assert.deepEqual(resDrop.warnings, []);
+
+  // 2. Sheet-locked ruby with 〈〉 that translator dropped -> STILL warns
+  const rowKeep = ['ジュネス', 'エラン・ヴィタール〈命　よ〉！', '', '', '', '', '', '', 'dialogue', 's1'];
+  const resKeep = validateTranslation(rowKeep, cnConfig, { name: '热内斯', dialog: '生命啊！' }, index, sheet);
+  assert.ok(resKeep.warnings.includes('dialog-semantic-ruby-dropped'));
+
+  // 3. Undecided draft sheet entry (empty target) -> STILL warns if dropped
+  const rowUndecided = ['ジュネス', '未来〈さ　き〉を見る。', '', '', '', '', '', '', 'dialogue', 's1'];
+  const resUndecided = validateTranslation(rowUndecided, cnConfig, { name: '热内斯', dialog: '看向未来。' }, index, sheet);
+  assert.ok(resUndecided.warnings.includes('dialog-semantic-ruby-dropped'));
+});
+
+test('qaExtract flags TW mainland particle 的哦 in tw_mainland_watchlist', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'fgo-story-tw-watch-'));
+  try {
+    const ch = 'chocolate-99998';
+    const chDir = join(tmp, ch);
+    const respDir = join(chDir, 'translation', 'tw', 'responses');
+    await mkdir(respDir, { recursive: true });
+    const header = 'jp_name\tjp_dialog\tcn_name\tcn_dialog\ttw_name\ttw_dialog\ten_name\ten_dialog\ttype\tscript';
+    const row1 = 'ジュネス\t大丈夫だよ。\t\t\t\t\t\t\tdialogue\ts1';
+    await writeFile(join(chDir, ch + '.tsv'), [header, row1].join('\n') + '\n', 'utf8');
+    await writeFile(join(chDir, 'source-inventory.json'), JSON.stringify({
+      schema_version: 2,
+      story_library_id: ch,
+      script_occurrences: [{ war_id: 1, quest_id: 1, phase: 1, script_slot: 1, script_id: 's1' }],
+      entries: [{ tsv_row: 1, entry_id: 'shop:1:1:1:s1:1', script_id: 's1', scene_id: 'shop:1:1:1:s1', position: 1 }],
+    }, null, 2), 'utf8');
+    await writeFile(join(respDir, 'batch-001.json'), JSON.stringify({
+      event_id: null,
+      locale: 'tw',
+      translations: [{ entry_id: 'shop:1:1:1:s1:1', name: '熱內斯', dialog: '沒問題的哦。' }],
+    }, null, 2), 'utf8');
+    const res = await qaExtract(ch, 'tw', tmp, { spotRate: 0.001 });
+    assert.ok(res.reason_counts['tw_mainland_watchlist:的哦'] === 1);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('next-wave excludes propagated repeats from pending, explicit batch supersedes repeats.json, and check all works', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'fgo-story-repeats-all-'));
+  try {
+    const ch = 'chocolate-99997';
+    const chDir = join(tmp, ch);
+    await mkdir(chDir, { recursive: true });
+    const header = 'jp_name\tjp_dialog\tcn_name\tcn_dialog\ttw_name\ttw_dialog\ten_name\ten_dialog\ttype\tscript';
+    const r1 = '蛇女房\tこれは繰り返しの長い台詞ですね。\t\t\t\t\t\t\tdialogue\ts1';
+    const r2 = '蛇女房\tこれは繰り返しの長い台詞ですね。\t\t\t\t\t\t\tdialogue\ts2';
+    const r3 = '蛇女房\t新しい台詞だよ。\t\t\t\t\t\t\tdialogue\ts2';
+    await writeFile(join(chDir, ch + '.tsv'), [header, r1, r2, r3].join('\n') + '\n', 'utf8');
+    await writeFile(join(chDir, 'source-inventory.json'), JSON.stringify({
+      schema_version: 2,
+      story_library_id: ch,
+      script_occurrences: [
+        { war_id: 1, quest_id: 1, phase: 1, script_slot: 1, script_id: 's1' },
+        { war_id: 1, quest_id: 1, phase: 2, script_slot: 1, script_id: 's2' },
+      ],
+      entries: [
+        { tsv_row: 1, entry_id: '1:1:1:1:s1:10', script_id: 's1', scene_id: '1:1:1:1:s1', position: 1 },
+        { tsv_row: 2, entry_id: '1:1:2:1:s2:10', script_id: 's2', scene_id: '1:1:2:1:s2', position: 1 },
+        { tsv_row: 3, entry_id: '1:1:2:1:s2:20', script_id: 's2', scene_id: '1:1:2:1:s2', position: 2 },
+      ],
+    }, null, 2), 'utf8');
+
+    const cli = (args) => JSON.parse(execFileSync(process.execPath, ['story_builder/story-translation.mjs', ...args], { encoding: 'utf8' }));
+
+    // 1. Export & translate batch-001 (cn)
+    cli(['next-wave', ch, 'cn', tmp, '--size', '1']);
+    const cnResp = join(chDir, 'translation', 'cn', 'responses');
+    await mkdir(cnResp, { recursive: true });
+    await writeFile(join(cnResp, 'batch-001.json'), JSON.stringify({
+      event_id: null,
+      locale: 'cn',
+      translations: [{ entry_id: '1:1:1:1:s1:10', name: '蛇女房', dialog: '这是重复的长台词呢。' }],
+    }), 'utf8');
+
+    // 2. next-wave propagates s2:10 into repeats.json AND excludes s2:10 from batch-002 pending
+    const w2 = cli(['next-wave', ch, 'cn', tmp, '--size', '1']);
+    assert.equal(w2.repeats_propagated, 1);
+    const b2 = JSON.parse(await readFile(join(chDir, 'translation', 'cn', 'batch-002.json'), 'utf8'));
+    assert.deepEqual(b2.pending, ['1:1:2:1:s2:20']);
+    assert.equal(b2.existing['1:1:2:1:s2:10'].dialog, '这是重复的长台词呢。');
+
+    // 3. Worker writes batch-002 INCLUDING s2:10 -> NO duplicate-entry-id error vs repeats.json
+    await writeFile(join(cnResp, 'batch-002.json'), JSON.stringify({
+      event_id: null,
+      locale: 'cn',
+      translations: [
+        { entry_id: '1:1:2:1:s2:10', name: '蛇女房', dialog: '这是重复的长台词呢。' },
+        { entry_id: '1:1:2:1:s2:20', name: '蛇女房', dialog: '这是新台词哦。' },
+      ],
+    }), 'utf8');
+    const cnCheck = cli(['check', ch, 'cn', cnResp, tmp]);
+    assert.equal(cnCheck.ok, true);
+    assert.equal(cnCheck.error_count, 0);
+    assert.equal(cnCheck.entries, 3);
+
+    // 4. Two explicit batch files duplicating the same entry_id MUST still fail
+    await writeFile(join(cnResp, 'batch-003.json'), JSON.stringify({
+      event_id: null,
+      locale: 'cn',
+      translations: [{ entry_id: '1:1:2:1:s2:20', name: '蛇女房', dialog: '重复冲突。' }],
+    }), 'utf8');
+    assert.throws(() => cli(['check', ch, 'cn', cnResp, tmp]), /Command failed/);
+    await rm(join(cnResp, 'batch-003.json'));
+
+    // 5. Fill tw and en responses and verify `check <id> all` succeeds in one call
+    for (const [loc, nm, d1, d2] of [
+      ['tw', '蛇女房', '這是重複的長台詞呢。', '這是新台詞喔。'],
+      ['en', 'Hebi Nyōbō', 'This is a long repeated line.', 'This is a new line.'],
+    ]) {
+      const rdir = join(chDir, 'translation', loc, 'responses');
+      await mkdir(rdir, { recursive: true });
+      await writeFile(join(rdir, 'batch-001.json'), JSON.stringify({
+        event_id: null,
+        locale: loc,
+        translations: [
+          { entry_id: '1:1:1:1:s1:10', name: nm, dialog: d1 },
+          { entry_id: '1:1:2:1:s2:10', name: nm, dialog: d1 },
+          { entry_id: '1:1:2:1:s2:20', name: nm, dialog: d2 },
+        ],
+      }), 'utf8');
+    }
+    const allCheck = cli(['check', ch, 'all', tmp]);
+    assert.equal(allCheck.ok, true);
+    assert.equal(allCheck.complete, true);
+    assert.equal(allCheck.error_count, 0);
+    assert.equal(allCheck.missing_from_required, 0);
+    assert.deepEqual(Object.keys(allCheck.locales).sort(), ['cn', 'en', 'tw']);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('fillServantNamesFromGlossary fills JP-only Atlas gaps from local glossary and TW overrides', () => {
+  const maps = {
+    byJp: new Map([
+      ['蛇女房', { cn: '蛇女房', en: 'Hebi Nyōbō' }],
+      ['アルトリア', { cn: '阿尔托莉雅', en: 'Altria Pendragon' }],
+    ]),
+    byNorm: new Map(),
+    twOverrides: new Map([
+      ['アルトリア', '阿爾托莉亞'],
+    ]),
+  };
+  assert.deepEqual(
+    fillServantNamesFromGlossary({ jp: '蛇女房', cn: '', tw: '', en: '' }, maps),
+    { jp: '蛇女房', cn: '蛇女房', tw: '蛇女房', en: 'Hebi Nyōbō' },
+  );
+  assert.deepEqual(
+    fillServantNamesFromGlossary({ jp: 'アルトリア', cn: '', tw: '', en: '' }, maps),
+    { jp: 'アルトリア', cn: '阿尔托莉雅', tw: '阿爾托莉亞', en: 'Altria Pendragon' },
+  );
+  assert.equal(approxS2T('芙萝拉'), '芙蘿拉');
+  assert.equal(approxS2T('热内斯·克莱恩'), '熱內斯·克萊恩');
+  assert.equal(approxS2T('雏鹤'), '雛鶴');
+});
+
+test('scaffoldChapterSheet adds Master address locks and qaExtract catches per-speaker 你/您 mixing without flagging plural 你们', async () => {
+  const index = buildGlossaryIndex({
+    namesRows: [['フローラ', '芙萝拉', 'Flora', '', '女性', '']],
+  });
+  const sheet = scaffoldChapterSheet({
+    chapterId: 'chocolate-1002000',
+    rows: [
+      ['フローラ', 'あなたに贈ります。', '', '', '', '', '', '', 'dialogue', 's1'],
+      ['フローラ', 'マスター、いかがですか？', '', '', '', '', '', '', 'dialogue', 's1'],
+    ],
+    entries: [
+      { entry_id: 'shop:1:1:1:s1:1', script_id: 's1', position: 1 },
+      { entry_id: 'shop:1:1:1:s1:2', script_id: 's1', position: 2 },
+    ],
+    inventory: {},
+    glossaryIndex: index,
+  });
+  const masterAddr = sheet.addresses.find((a) => a.speaker === 'フローラ' && a.addressee === 'マスター');
+  assert.ok(masterAddr, 'top speaker addressing Master must get a TODO_LOCK address entry');
+  assert.equal(masterAddr.count, 2);
+
+  const tmp = await mkdtemp(join(tmpdir(), 'fgo-story-pronoun-mix-'));
+  try {
+    const ch = 'chocolate-99996';
+    const chDir = join(tmp, ch);
+    const respDir = join(chDir, 'translation', 'tw', 'responses');
+    await mkdir(respDir, { recursive: true });
+    const header = 'jp_name\tjp_dialog\tcn_name\tcn_dialog\ttw_name\ttw_dialog\ten_name\ten_dialog\ttype\tscript';
+    const rows = [
+      'フローラ\tあなたへ。1\t\t\t\t\t\t\tdialogue\ts1',
+      'フローラ\tあなたへ。2\t\t\t\t\t\t\tdialogue\ts1',
+      'フローラ\tあなたへ。3\t\t\t\t\t\t\tdialogue\ts1',
+      'マシュ\t先輩と皆さんへ。1\t\t\t\t\t\t\tdialogue\ts1',
+      'マシュ\t皆さんへ。2\t\t\t\t\t\t\tdialogue\ts1',
+    ];
+    await writeFile(join(chDir, ch + '.tsv'), [header, ...rows].join('\n') + '\n', 'utf8');
+    await writeFile(join(chDir, 'source-inventory.json'), JSON.stringify({
+      schema_version: 2,
+      story_library_id: ch,
+      script_occurrences: [{ war_id: 1, quest_id: 1, phase: 1, script_slot: 1, script_id: 's1' }],
+      entries: rows.map((_, i) => ({
+        tsv_row: i + 1,
+        entry_id: `shop:1:1:1:s1:${i + 1}`,
+        script_id: 's1',
+        scene_id: 'shop:1:1:1:s1',
+        position: i + 1,
+      })),
+    }, null, 2), 'utf8');
+    await writeFile(join(respDir, 'batch-001.json'), JSON.stringify({
+      event_id: null,
+      locale: 'tw',
+      translations: [
+        { entry_id: 'shop:1:1:1:s1:1', name: '芙蘿拉', dialog: '送給你。' },
+        { entry_id: 'shop:1:1:1:s1:2', name: '芙蘿拉', dialog: '再次送給你。' },
+        { entry_id: 'shop:1:1:1:s1:3', name: '芙蘿拉', dialog: '只有您知道呢。' },
+        // Mash uses 您 + plural 你們 -> must NOT trigger pronoun_register_mix
+        { entry_id: 'shop:1:1:1:s1:4', name: '瑪修', dialog: '交給您了。' },
+        { entry_id: 'shop:1:1:1:s1:5', name: '瑪修', dialog: '交給你們大家了。' },
+      ],
+    }, null, 2), 'utf8');
+
+    const res = await qaExtract(ch, 'tw', tmp, { spotRate: 0.001 });
+    const extracted = JSON.parse(await readFile(res.qa_candidates_path, 'utf8'));
+    const byId = new Map(extracted.candidates.map((c) => [c.entry_id, c.reasons]));
+    assert.ok(byId.get('shop:1:1:1:s1:3')?.includes('pronoun_register_mix'));
+    assert.equal(byId.get('shop:1:1:1:s1:4')?.includes('pronoun_register_mix') ?? false, false);
+    assert.equal(byId.get('shop:1:1:1:s1:5')?.includes('pronoun_register_mix') ?? false, false);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

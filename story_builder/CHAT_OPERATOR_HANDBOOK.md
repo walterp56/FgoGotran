@@ -92,27 +92,36 @@ On `approve translation`, assistant:
    and new terms in `chapter-sheet.json`, and sets `"status": "locked"`
    **before** calling `next-wave` / `export` so every exported batch embeds the
    locked sheet from the start.
-3. **Stage 2 (Sequential wave-relay — no `/swarm`, no 1-batch babysitting)**:
-   - Works **one locale per fresh window** (especially on 5h-limited plans like
-     Claude Opus 5.5 High / GPT-6.3; never cram 3 locales into one Opus window).
+3. **Stage 2 (Sequential wave-relay — isolated per locale, no `/swarm`, no 1-batch babysitting)**:
+   - **Always isolate each locale (`cn`, `tw`, `en`) in its own clean worker
+     subagent or fresh window — even for short chapters (≤120 rows).** Never
+     translate `tw` in the same conversation right after `cn` (otherwise TW
+     drifts toward S2T copies of CN and coordinator context balloons past 250k
+     before `approve db`).
    - Runs `story-translation.mjs next-wave <chapter-id> <locale> --size 8` to
      export readable `readable-v2` batches (max 85 rows/scene) with injected
      `chapter_sheet`, rolling `terms.json`, exact-repeat propagation, and
      translated `previous_context`.
-   - Translates Pilot Batch 1 first and runs `check`; once clean, dispatches
-     the **entire remaining wave** (`batch-002`..`batch-008`) in **one** worker
-     assignment and runs `check` **once** after the whole wave completes (never
-     babysit 1 batch per `send_message` / `check` round-trip, and never run
-     ad-hoc `Import-Csv` / TSV inspection scripts).
+   - **Short chapters (≤2 batches / ≤170 rows)**: skip the 2-turn pilot split
+     and dispatch all 1–2 batches to each locale's isolated worker in **one**
+     turn. **Medium/large chapters (≥3 batches)**: translate Pilot Batch 1 first
+     and run `check`; once clean, dispatch the **entire remaining wave**
+     (`batch-002`..`batch-008`) in **one** worker assignment and run `check`
+     **once** after the whole wave completes (never babysit 1 batch per
+     `send_message` / `check` round-trip, and never write ad-hoc `Import-Csv` or
+     `node -e` inspection scripts).
    - Continues wave by wave with `next-wave` until `done: true`, patching only
      failed `entry_id`s.
 4. **Stage 3 (Focused High-Risk QA Pass)**: runs
    `story-translation.mjs qa-extract <chapter-id> <locale>` (~5%–15% high-risk
    rows: warnings, `[&male:female]`, semantic ruby, `chapter-sheet` wordplay,
    `tone_size` shouts/whispers, `long_em_dash`, person mappings, TW mainland
-   watchlist, spot checks), reviews them (ideally with a second strong model),
-   applies fixes via `qa-apply`, and verifies `check` passes with 0 errors.
-5. Runs `apply` for each complete locale and reports `status`.
+   watchlist including `的哦`, spot checks), reads `qa-candidates.json` directly
+   (no ad-hoc `node -e` scans) for **every AI-translated locale** (`cn`, `tw`,
+   `en` — do not stop after CN), applies fixes via `qa-apply`, and verifies all
+   three locales in one shot with `story-translation.mjs check <chapter-id> all`.
+5. Runs `apply` for each complete locale (passing `--model` / `--harness` when
+   known) and reports `status`.
 
 After the full chapter is translated and all locale checks pass, assistant stops
 and asks:
@@ -123,13 +132,25 @@ Reply `approve db` to build the chapter database.
 
 ### Gate 3 — Build DB
 
-On `approve db`, assistant:
+On `approve db`, assistant runs this exact 4-step sequence directly (do **not**
+waste steps probing `--help` on scripts):
 
-1. Runs `build-story-db.mjs <chapter-id>`.
-2. Runs `--check`.
-3. Packages a **new immutable version**.
-4. Reports the DB path, size, SHA-256, entry count, and package check result.
-5. Does **not** upload or publish unless the user separately says
+1. Ensure the chapter row exists in `story_builder/catalog.tsv`: run
+   `node story_builder/title-proposal.mjs context <chapter-id> --pretty` (works
+   even when `<chapter-id>` is not in `catalog.tsv` yet — never hand-edit
+   `catalog.tsv`), write `story_builder/work/<chapter-id>/chapter-title.json`,
+   then run `node story_builder/title-proposal.mjs check <chapter-id> <title-json>`
+   and `node story_builder/title-proposal.mjs apply <chapter-id> <title-json>`
+   (appends the new 9-column row automatically if missing).
+2. Build and verify DB:
+   `node story_builder/build-story-db.mjs <chapter-id>` and
+   `node story_builder/build-story-db.mjs <chapter-id> --check`.
+3. Package a **new immutable version** and verify:
+   `node story_builder/package-story-release.mjs <chapter-id> --version YYYY.MM.DD.1 --minimum-app-version 5.0.2`
+   and `node story_builder/package-story-release.mjs <chapter-id> --check`.
+4. Report the DB path, size, SHA-256, entry count, and package check result.
+5. **Do NOT edit `story_builder/announcements.json`** (managed manually by the
+   user) and do **not** upload or publish unless the user separately says
    `approve publish`.
 
 ## Reply words
@@ -186,6 +207,7 @@ Next: reply `approve publish` or stop here
 - Never expose story scripts in chat or commit them.
 - One DB per chapter; no part/delta packs and no full-book Series Bible.
 - Do not change the App/API prompt as part of story translation.
+- Never edit `story_builder/announcements.json` — announcements are handled manually by the user.
 - Do not publish without a separate `approve publish`.
 
 ## What the assistant must not make the user do
@@ -237,7 +259,7 @@ its own context lean (no manual `Import-Csv`/TSV dumps, no 1-batch-at-a-time
 | **Gemini 4 Neon (High)** | Coordinator (`lookup`, `prepare`, `official-prefill`, `check`, `apply`, DB build/package), CN/TW waves, fast QA | Can handle coordinator + prep/build across all locales |
 | **Claude Opus 5.5 (High)** | Stage-1 `chapter-sheet.json` lock, short chapters (≤120 rows), Stage-3 cross-model QA | **1 locale per fresh window** (tight 5h/weekly pool) |
 | **GPT-6.3** (GPT Plus) | EN waves, Stage-3 cross-model QA | **1 locale per fresh window** |
-| **DeepSeek Flash (Max / High)** | Large-chapter Stage-2 sequential waves (`cn`/`tw`/`en`, no 5h cap) | Dispatch whole wave (6–8 batches) per worker turn to keep coordinator lean |
+| **DeepSeek Flash (Max / High)** | Large-chapter Stage-2 sequential waves (`cn`/`tw`/`en`, no 5h cap) | Spawn 1 clean worker subagent per locale (`cn`, `tw`, `en`) — even for short chapters — and dispatch whole waves (6–8 batches) per turn so TW stays independent and coordinator context stays small |
 
 ## Day-by-day chapter update
 
@@ -248,7 +270,7 @@ When a new subchapter appears:
 3. Translate only new/changed `entry_id`s.
 4. Check, apply.
 5. Bump `contentVersion`, rebuild the same one DB, package.
-6. Update catalog/announcement and the private release record.
+6. Update `story_builder/catalog.tsv` if needed and the private release record (never edit `story_builder/announcements.json`).
 
 No part DBs, no Series Bible.
 
@@ -268,6 +290,6 @@ Stop at these gates and do not continue until I answer with the exact word:
 - `approve translation`
 - `approve db`
 
-Never retranslate event-80639. Never publish without `approve publish`.
-Keep story content out of chat and out of Git.
+Never retranslate event-80639. Never edit `story_builder/announcements.json`.
+Never publish without `approve publish`. Keep story content out of chat and out of Git.
 ```

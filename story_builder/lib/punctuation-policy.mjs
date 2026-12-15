@@ -3,6 +3,10 @@
 
 const ASCII_SENTENCE_PUNCTUATION_NEAR_HAN =
   /(?:\p{Script=Han}[,.!?;:]|[,\.!?;:]\p{Script=Han})/u;
+// Standard Latin honorific/title abbreviations immediately before Han names
+// (e.g. `Ms.克蘭`, `Dr.羅曼`, `Mr.福爾摩斯`) use an ASCII period by official FGO convention.
+const LATIN_TITLE_ABBREV_BEFORE_HAN =
+  /\b(?:Mr|Ms|Mrs|Miss|Dr|St|Prof|Jr|Sr)\.(?=\s*\p{Script=Han})/gu;
 const ASCII_ELLIPSIS_NEAR_HAN =
   /(?:\p{Script=Han}\.\.\.|\.\.\.\p{Script=Han})/u;
 const FULLWIDTH_CHINESE_PUNCTUATION = /[，。！？：；、]|……/u;
@@ -31,7 +35,8 @@ export function punctuationProblems(locale, sourceText, targetText) {
     if (ASCII_ELLIPSIS_NEAR_HAN.test(targetText)) {
       warnings.push('ascii-ellipsis-in-chinese');
     }
-    if (ASCII_SENTENCE_PUNCTUATION_NEAR_HAN.test(targetText)) {
+    const asciiCheckText = targetText.replace(LATIN_TITLE_ABBREV_BEFORE_HAN, (m) => m.slice(0, -1));
+    if (ASCII_SENTENCE_PUNCTUATION_NEAR_HAN.test(asciiCheckText)) {
       warnings.push('ascii-punctuation-in-chinese');
     }
   } else if (locale === 'en') {

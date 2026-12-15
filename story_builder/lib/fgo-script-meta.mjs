@@ -2,7 +2,7 @@
 // and official-script quote normalization for Story Library translation.
 
 const RUBY_TOKEN = /([^〈〉\r\n]*?)〈([^〉]+)〉/g;
-const TRAILING_KANJI_BASE = /([\u3400-\u9FFF\uF900-\uFAFF々〆ヶ]+(?:[～〜・＝=\-][\u3400-\u9FFF\uF900-\uFAFF々〆ヶ]+)*[～〜]?)$/;
+const TRAILING_KANJI_BASE = /([\u3400-\u9FFF\uF900-\uFAFF々〆ヶ]+(?:[ノヶ～〜・＝=\-][\u3400-\u9FFF\uF900-\uFAFF々〆ヶ]+)*[～〜]?)$/;
 const TRAILING_WORD_BASE = /([^\s「」『』（）()、。！？…―\n〈〉]+)$/;
 const PURE_HIRAGANA_NO_SPACE = /^[\u3040-\u309Fー・]+$/;
 const HAS_SPACE = /[\s\u3000]/;

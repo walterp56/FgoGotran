@@ -49,3 +49,14 @@ test('ordinary Chinese and English rows produce no punctuation problems', () => 
   assert.deepEqual(punctuationProblems('cn', 'テスト', '這是正常的句子。'), { errors: [], warnings: [] });
   assert.deepEqual(punctuationProblems('en', 'テスト', 'This is a normal sentence.'), { errors: [], warnings: [] });
 });
+
+test('CN/TW allow standard Latin title abbreviations before Han names without hiding real ASCII punctuation', () => {
+  assert.deepEqual(punctuationProblems('tw', 'テスト', 'Ms.克蘭\n歡迎來到這裡。'), { errors: [], warnings: [] });
+  assert.deepEqual(punctuationProblems('cn', 'テスト', 'Dr.罗曼和Mr.福尔摩斯都来了。'), { errors: [], warnings: [] });
+
+  const commaLeak = punctuationProblems('tw', 'テスト', 'Ms.克蘭,你好。');
+  assert.ok(commaLeak.warnings.includes('ascii-punctuation-in-chinese'));
+
+  const ellipsisLeak = punctuationProblems('tw', 'テスト', 'Ms...克蘭');
+  assert.ok(ellipsisLeak.warnings.includes('ascii-ellipsis-in-chinese'));
+});

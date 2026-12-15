@@ -6,6 +6,7 @@ import { japaneseTsv, parseJapaneseScript } from './japanese-script.mjs';
 import { parseTsv } from './lib/story-catalog.mjs';
 import { dialogueSizeOf, stripDialogueMarker } from './lib/dialogue-size.mjs';
 import { extractRawScriptMeta } from './lib/fgo-script-meta.mjs';
+import { approxS2T } from './lib/glossary-matcher.mjs';
 
 const atlas = 'https://api.atlasacademy.io';
 const atlasEventIndex = atlas + '/export/JP/nice_event.json';
@@ -82,6 +83,75 @@ function interludeServantId(quest) {
   return ids.length === 1 ? ids[0] : null;
 }
 
+let localServantMapsPromise = null;
+
+async function loadLocalServantNameMaps() {
+  if (!localServantMapsPromise) {
+    localServantMapsPromise = (async () => {
+      const byJp = new Map();
+      const byNorm = new Map();
+      const twOverrides = new Map();
+      try {
+        const namesPath = fileURLToPath(new URL('../term_builder/character_names.tsv', import.meta.url));
+        for (const row of parseTsv(await readFile(namesPath, 'utf8')).slice(1)) {
+          if (row.length < 3) continue;
+          const jp = String(row[0] ?? '').trim();
+          const cn = String(row[1] ?? '').trim();
+          const en = String(row[2] ?? '').trim();
+          if (!jp) continue;
+          const entry = { cn, en };
+          if (!byJp.has(jp)) byJp.set(jp, entry);
+          const norm = titleKey(jp);
+          if (norm && !byNorm.has(norm)) byNorm.set(norm, entry);
+          for (const alias of String(row[5] ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
+            if (!byJp.has(alias)) byJp.set(alias, entry);
+            const anorm = titleKey(alias);
+            if (anorm && !byNorm.has(anorm)) byNorm.set(anorm, entry);
+          }
+        }
+      } catch {
+        // Optional local glossary table; ignore if absent.
+      }
+      try {
+        const ovPath = fileURLToPath(new URL('../term_builder/traditional_glossary_overrides.tsv', import.meta.url));
+        for (const row of parseTsv(await readFile(ovPath, 'utf8')).slice(1)) {
+          if (row.length < 3) continue;
+          const jp = String(row[0] ?? '').trim();
+          const tw = String(row[2] ?? '').trim();
+          if (jp && tw && !twOverrides.has(jp)) twOverrides.set(jp, tw);
+        }
+      } catch {
+        // Optional traditional override table; ignore if absent.
+      }
+      return { byJp, byNorm, twOverrides };
+    })();
+  }
+  return localServantMapsPromise;
+}
+
+export function fillServantNamesFromGlossary(atlasNames, maps) {
+  const out = {
+    jp: String(atlasNames?.jp ?? '').trim(),
+    cn: String(atlasNames?.cn ?? '').trim(),
+    tw: String(atlasNames?.tw ?? '').trim(),
+    en: String(atlasNames?.en ?? '').trim(),
+  };
+  if (out.jp && maps) {
+    const rec = maps.byJp?.get(out.jp) ?? maps.byNorm?.get(titleKey(out.jp));
+    const twOv = maps.twOverrides?.get(out.jp);
+    if (!out.cn && rec?.cn) out.cn = rec.cn;
+    if (!out.en && rec?.en) out.en = rec.en;
+    if (!out.tw) {
+      if (twOv) out.tw = twOv;
+      else if (out.cn) out.tw = approxS2T(out.cn);
+    }
+  }
+  for (const key of ['cn', 'tw', 'en']) {
+    if (!out[key]) out[key] = out.jp || '';
+  }
+  return out;
+}
+
 async function servantNames(servantId) {
   const names = {};
   const regions = [['JP', 'jp'], ['CN', 'cn'], ['TW', 'tw'], ['NA', 'en']];
@@ -93,10 +163,7 @@ async function servantNames(servantId) {
       names[key] = '';
     }
   }));
-  for (const key of ['cn', 'tw', 'en']) {
-    if (!names[key]) names[key] = names.jp || '';
-  }
-  return names;
+  return fillServantNamesFromGlossary(names, await loadLocalServantNameMaps());
 }
 
 async function metadata(path) {
@@ -1013,7 +1080,10 @@ async function main(argv) {
   }));
 }
 
-main(process.argv.slice(2)).catch((error) => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+const isEntryPoint = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isEntryPoint) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

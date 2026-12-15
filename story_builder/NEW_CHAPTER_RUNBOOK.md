@@ -147,15 +147,20 @@ pools).
 
 Coordinator anti-bloat discipline:
 
-- Do **not** run manual `Import-Csv` / `Get-Content` / TSV dump scripts after
-  `prepare` and `sheet-init` — their JSON reports already give every needed
-  count and speaker summary.
-- Use **1 locale per fresh window** on 5h-limited models (especially Claude Opus
-  5.5 High and GPT-6.3).
-- After Pilot Batch 1 passes `check`, dispatch the **entire remaining wave**
-  (e.g. `batch-002`..`batch-008`) to the worker in **one** turn and run `check`
-  **once** after the whole wave finishes — never babysit 1 batch per
-  `send_message` / `check` round-trip.
+- Do **not** run manual `Import-Csv` / `Get-Content` / TSV dump or ad-hoc
+  `node -e` inspection scripts after `prepare`, `sheet-init`, or `qa-extract` —
+  their JSON reports (`validation.json`, `chapter-sheet.json`,
+  `qa-candidates.json`) already contain everything needed.
+- **Always isolate each locale (`cn`, `tw`, `en`) in its own clean worker
+  subagent or fresh window — even for short chapters (≤120 rows).** Translating
+  `tw` in the same session right after `cn` causes S2T phrasing drift and
+  balloons coordinator context to 250k+ tokens before `approve db`.
+- **Short chapters (≤2 batches / ≤170 rows)**: assign all 1–2 batches to each
+  locale's isolated worker in **one** turn (skip the separate pilot round-trip).
+  **Medium/large chapters (≥3 batches)**: after Pilot Batch 1 passes `check`,
+  dispatch the **entire remaining wave** (`batch-002`..`batch-008`) to the
+  worker in **one** turn and run `check` **once** after the whole wave finishes
+  — never babysit 1 batch per `send_message` / `check` round-trip.
 
 ```powershell
 # Rolls completed term_proposals into terms.json, propagates exact repeats,
@@ -203,11 +208,14 @@ the remaining waves.
 
 ## 5. Check & Stage-3 High-Risk QA Pass before apply
 
-Run the validator after each wave (or on a single pilot batch):
+Run the validator after each wave (or check all three locales at once with
+`check <chapter-id> all`):
 
 ```powershell
 node story_builder/story-translation.mjs check <chapter-id> cn `
   story_builder/work/<chapter-id>/translation/cn/responses
+# Or check cn + tw + en in one command:
+node story_builder/story-translation.mjs check <chapter-id> all
 ```
 
 Once all batches for an AI-translated locale pass `check` with 0 errors, run the
@@ -225,8 +233,9 @@ node story_builder/story-translation.mjs qa-apply <chapter-id> cn `
 ```
 
 Repeat for `tw` and `en` (skip `qa-extract` for locales cleanly filled by
-`official-prefill`). Do not apply a pilot batch as partial production without
-the lead's explicit `--allow-partial` decision.
+`official-prefill`). Review candidates in **every** AI-translated locale (do not
+skip TW/EN patches after reviewing CN). Do not apply a pilot batch as partial
+production without the lead's explicit `--allow-partial` decision.
 
 ## 6. Apply a complete locale
 
@@ -234,14 +243,15 @@ the lead's explicit `--allow-partial` decision.
 required rows:
 
 ```powershell
+# Pass --model and --harness when known for clean provenance:
 node story_builder/story-translation.mjs apply <chapter-id> cn `
-  story_builder/work/<chapter-id>/translation/cn/responses
+  story_builder/work/<chapter-id>/translation/cn/responses --model <label> --harness <label>
 
 node story_builder/story-translation.mjs apply <chapter-id> tw `
-  story_builder/work/<chapter-id>/translation/tw/responses
+  story_builder/work/<chapter-id>/translation/tw/responses --model <label> --harness <label>
 
 node story_builder/story-translation.mjs apply <chapter-id> en `
-  story_builder/work/<chapter-id>/translation/en/responses
+  story_builder/work/<chapter-id>/translation/en/responses --model <label> --harness <label>
 ```
 
 Then:
@@ -254,19 +264,24 @@ node story_builder/story-translation.mjs status <chapter-id>
 
 The chapter ID is `event-<event-id>` for an event, `main-<war-id>` for Main
 Story, `interlude-<quest-id>` for an interlude, or `chocolate-<servantId>` for
-one servant's chocolate chapter, matching the work folder.
+one servant's chocolate chapter, matching the work folder. Run these exact
+commands directly (do **not** probe `--help` in a high-context session):
 
 ```powershell
+# 1. Prepare, check, and apply titles (works even when <chapter-id> is not in catalog.tsv yet —
+#    apply automatically appends a properly formatted 9-column row):
+node story_builder/title-proposal.mjs context <chapter-id> --pretty > story_builder/work/<chapter-id>/title-context.json
+# Write story_builder/work/<chapter-id>/chapter-title.json, then:
+node story_builder/title-proposal.mjs check <chapter-id> story_builder/work/<chapter-id>/chapter-title.json
+node story_builder/title-proposal.mjs apply <chapter-id> story_builder/work/<chapter-id>/chapter-title.json
+
+# 2. Build and verify SQLite DB:
 node story_builder/build-story-db.mjs <chapter-id>
 node story_builder/build-story-db.mjs <chapter-id> --check
-```
 
-Package a new immutable version:
-
-```powershell
+# 3. Package a new immutable version and verify:
 node story_builder/package-story-release.mjs <chapter-id> `
   --version YYYY.MM.DD.1 --minimum-app-version 5.0.2
-
 node story_builder/package-story-release.mjs <chapter-id> --check
 ```
 
@@ -292,18 +307,19 @@ release folders.
 Do not overwrite a version that users may already have cached. Use a new
 `contentVersion`.
 
-## 8. Catalog and announcements
+## 8. Catalog (and user-owned announcements)
 
-Add one row to `story_builder/catalog.tsv` for the new chapter. The generated
-catalog points the App at `latest`.
+Add one row to `story_builder/catalog.tsv` for the new chapter (using
+`title-proposal.mjs apply` above). The generated catalog points the App at
+`latest`.
 
 For an interlude, the four title cells must follow
 `<localized servant name> — <localized chapter title>`, matching the chocolate
 convention. The title proposal workflow enforces this once the prepared
 inventory contains `servant` metadata.
 
-Update `story_builder/announcements.json` with user-facing “what’s new” text.
-Keep story content out of the announcement; use a short release description.
+**Do NOT edit `story_builder/announcements.json`.** Release announcements are
+maintained manually by the user.
 
 ## 9. App verification
 
@@ -336,7 +352,7 @@ One DB per chapter remains the rule.
 3. Translate only added/changed `entry_id`s.
 4. Append the new chapter-sheet/term decisions.
 5. Bump `contentVersion`, rebuild the one DB, validate, package.
-6. Update catalog/announcements and the release record.
+6. Update `story_builder/catalog.tsv` if needed and the private release record (do not edit `story_builder/announcements.json`).
 7. The App downloads the full new DB and verifies before replacing the old one.
 
 Suggested private release record:
@@ -365,3 +381,4 @@ replacement is no longer acceptable.
 - Do not publish story content to the repo.
 - Do not add a full-book Series Bible.
 - Do not change the App API prompt or `PromptBuilder.kt` for this workflow.
+- Do not edit `story_builder/announcements.json` (owned and updated manually by the user).

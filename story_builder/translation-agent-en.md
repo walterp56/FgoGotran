@@ -28,8 +28,10 @@ Full coordinator spec: [translation-agent.md](translation-agent.md).
 
 ## Punctuation & quotes
 
-- ASCII `, . ! ? : ;`, ellipsis `...`, em dash `—`, quotes `"..."` with nested
-  `'...'`. **Never** output `「」`, `『』`, or fullwidth Chinese punctuation.
+- ASCII `, . ! ? : ;`, standard 3-dot ellipsis `...` (render Japanese `……` as
+  `...`, never 6-dot `......`), em dash `—`, double quotes `"..."` for quoted
+  phrases (nested `'...'` only inside `"..."`). **Never** output `「」`, `『』`,
+  or fullwidth Chinese punctuation.
 - **Line bars `―――` (U+2015)**: preserve exact bar count and position.
 
 ## Person, honorifics & gender controls
