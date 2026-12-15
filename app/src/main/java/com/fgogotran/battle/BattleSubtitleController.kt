@@ -300,56 +300,67 @@ class BattleSubtitleController @Inject constructor(
             return
         }
 
-        val item = delivery.candidate(now)
-        val delivered = item?.result
-        val result = delivered?.result
-
-        if (item == null || result == null) {
-            overlay?.hide()
+        val currentOverlay = overlay
+        if (currentOverlay == null) {
+            delivery.pauseDisplay(now)
             return
         }
 
-        val version = sessionGeneration
+        while (true) {
+            val item = delivery.candidate(now)
+            val delivered = item?.result
+            val result = delivered?.result
 
-        val shown = overlay?.show(
-            result.translatedText,
-            result.targetLocale,
-            screenWidth,
-            screenHeight
-        ) {
-            if (
-                !paused &&
-                version == sessionGeneration &&
-                delivery.markVisible(
-                    item.event.id,
-                    SystemClock.elapsedRealtime()
-                )
+            if (item == null || result == null) {
+                currentOverlay.hide()
+                return
+            }
+
+            val version = sessionGeneration
+
+            val shown = currentOverlay.show(
+                result.translatedText,
+                result.targetLocale,
+                screenWidth,
+                screenHeight
             ) {
-                // The service permits this workflow only on JP. Resume draws must not
-                // re-credit an older backend after a newer workflow has succeeded.
-                if (!delivered.usageReported) {
-                    delivered.usageReported = true
-                    appAnalytics.reportTranslationDisplayed(
-                        AnalyticsUsageOrigin(SettingsRepository.GAME_SERVER_JP), listOf(result)
+                if (
+                    !paused &&
+                    version == sessionGeneration &&
+                    delivery.markVisible(
+                        item.event.id,
+                        SystemClock.elapsedRealtime()
+                    )
+                ) {
+                    // The service permits this workflow only on JP. Resume draws must not
+                    // re-credit an older backend after a newer workflow has succeeded.
+                    if (!delivered.usageReported) {
+                        delivered.usageReported = true
+                        appAnalytics.reportTranslationDisplayed(
+                            AnalyticsUsageOrigin(SettingsRepository.GAME_SERVER_JP), listOf(result)
+                        )
+                    }
+                    FgoLogger.debug(
+                        "BattleSubtitle",
+                        "Rendered " +
+                                item.event.id +
+                                ": " +
+                                (
+                                        SystemClock.elapsedRealtime() -
+                                                item.event.startedAt
+                                        ) +
+                                "ms, cache=" +
+                                result.cached
                     )
                 }
-                FgoLogger.debug(
-                    "BattleSubtitle",
-                    "Rendered " +
-                            item.event.id +
-                            ": " +
-                            (
-                                    SystemClock.elapsedRealtime() -
-                                            item.event.startedAt
-                                    ) +
-                            "ms, cache=" +
-                            result.cached
-                )
             }
-        } == true
 
-        if (!shown) {
-            delivery.pauseDisplay(now)
+            if (shown) return
+            if (!delivery.dropUnrenderable(item.event.id)) {
+                delivery.pauseDisplay(now)
+                return
+            }
+            FgoLogger.warn("BattleSubtitle", "Dropped unrenderable caption ${item.event.id} to unblock queue")
         }
     }
 

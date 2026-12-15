@@ -83,6 +83,14 @@ class BattleSubtitleDeliveryQueue<T : Any> {
         }
     }
 
+    /** Releases an unrenderable READY head item so later queued captions are not blocked forever. */
+    fun dropUnrenderable(id: Long): Boolean {
+        val head = items.firstOrNull() ?: return false
+        if (head.event.id != id || head.state != State.READY) return false
+        items.removeFirst()
+        return true
+    }
+
     fun clear() { items.clear() }
 
     companion object {

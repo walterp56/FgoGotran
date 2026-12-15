@@ -494,7 +494,7 @@ internal class StoryChapterDatabase private constructor(
                 val entry = StoryFuzzyMatcher.Entry(
                     id = cursor.getInt(0),
                     key = template,
-                    speakerKey = StoryOcrNormalizer.normalizeName(cursor.getString(2) ?: ""),
+                    speakerKey = StoryOcrNormalizer.nameKey(cursor.getString(2) ?: ""),
                     scriptId = cursor.getString(1) ?: "",
                     seq = cursor.getInt(0),
                     cn = cursor.getString(4) ?: "",
@@ -523,7 +523,7 @@ internal class StoryChapterDatabase private constructor(
                 val entry = StoryFuzzyMatcher.Entry(
                     id = cursor.getInt(0),
                     key = StoryOcrNormalizer.foldKey(cursor.getString(3) ?: ""),
-                    speakerKey = StoryOcrNormalizer.normalizeName(cursor.getString(2) ?: ""),
+                    speakerKey = StoryOcrNormalizer.nameKey(cursor.getString(2) ?: ""),
                     scriptId = cursor.getString(1) ?: "",
                     seq = cursor.getInt(0),
                     cn = cursor.getString(4) ?: "",

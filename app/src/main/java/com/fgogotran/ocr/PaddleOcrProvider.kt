@@ -593,10 +593,7 @@ private class PaddleOcrRuntime(
         val rows = context.assets.open(DICT_ASSET)
             .bufferedReader(Charsets.UTF_8)
             .readLines()
-        return buildList(rows.size + 1) {
-            add("")
-            addAll(rows)
-        }
+        return buildPaddleDictionary(rows)
     }
 
     private fun detectText(bitmap: Bitmap, requestContext: CoroutineContext): PaddleDetectionResult {
@@ -1830,14 +1827,13 @@ private class PaddleOcrRuntime(
                     "PaddleOCR recognition batch mismatch: input=$batchSize, output=$outputBatchSize, " +
                         "shape=${shape.contentToString()}"
                 }
-                val sampleOutputSize = sequenceLength * classCount
-                val sampleValues = FloatArray(sampleOutputSize)
+                val stepValues = FloatArray(classCount)
                 val outputBuffer = output.floatBuffer.apply { rewind() }
                 preparedBatch.map { prepared ->
                     requestContext.ensureActive()
-                    outputBuffer.get(sampleValues, 0, sampleValues.size)
                     val tokens = ctcDecode(
-                        values = sampleValues,
+                        outputBuffer = outputBuffer,
+                        stepValues = stepValues,
                         sequenceLength = sequenceLength,
                         classCount = classCount,
                         imageWidth = batchWidth
@@ -1873,35 +1869,20 @@ private class PaddleOcrRuntime(
     }
 
     private fun ctcDecode(
-        values: FloatArray,
+        outputBuffer: FloatBuffer,
+        stepValues: FloatArray,
         sequenceLength: Int,
         classCount: Int,
         imageWidth: Int
     ): List<PaddlePositionedToken> {
-        val tokens = mutableListOf<PaddlePositionedToken>()
-        var previousIndex = -1
-
-        for (step in 0 until sequenceLength) {
-            val offset = step * classCount
-            var bestIndex = 0
-            var bestValue = values[offset]
-            for (classIndex in 1 until classCount) {
-                val value = values[offset + classIndex]
-                if (value > bestValue) {
-                    bestValue = value
-                    bestIndex = classIndex
-                }
-            }
-            if (bestIndex != 0 && bestIndex != previousIndex && bestIndex < dictionary.size) {
-                tokens += PaddlePositionedToken(
-                    text = dictionary[bestIndex],
-                    centerX = (step + 0.5f) * imageWidth.toFloat() / sequenceLength.toFloat(),
-                    confidence = bestValue.coerceIn(0f, 1f)
-                )
-            }
-            previousIndex = bestIndex
-        }
-        return tokens
+        return decodeCtcSoftmax(
+            outputBuffer = outputBuffer,
+            stepValues = stepValues,
+            sequenceLength = sequenceLength,
+            classCount = classCount,
+            imageWidth = imageWidth,
+            dictionary = dictionary
+        )
     }
 
     private fun firstTensor(result: OrtSession.Result, session: OrtSession): OnnxTensor {
@@ -2044,4 +2025,67 @@ private class PaddleOcrRuntime(
         private const val MASK_ROW_MIN_CROP_PADDING = 2
         private val GEOMETRY_FACTORY = GeometryFactory()
     }
+}
+
+private const val CTC_SOFTMAX_FAST_SKIP_THRESHOLD = 0.5001f
+private const val CTC_SOFTMAX_EARLY_EXIT_EPSILON = 1e-4
+
+/**
+ * Builds the PP-OCRv6 CTC dictionary: index 0 is CTC blank, followed by [rows],
+ * and trailing ASCII space when absent (matching PaddleOCR `use_space_char=True`).
+ */
+internal fun buildPaddleDictionary(rows: List<String>): List<String> {
+    val hasAsciiSpace = rows.any { it == " " }
+    return buildList(rows.size + if (hasAsciiSpace) 1 else 2) {
+        add("")
+        addAll(rows)
+        if (!hasAsciiSpace) add(" ")
+    }
+}
+
+/**
+ * Greedy CTC decoding over Softmax probability frames read one timestep at a time into [stepValues].
+ * Since Softmax outputs are non-negative and sum to 1.0, scanning stops once [bestValue] exceeds
+ * the remaining probability mass (plus floating-point tolerance).
+ */
+internal fun decodeCtcSoftmax(
+    outputBuffer: FloatBuffer,
+    stepValues: FloatArray,
+    sequenceLength: Int,
+    classCount: Int,
+    imageWidth: Int,
+    dictionary: List<String>
+): List<PaddlePositionedToken> {
+    if (sequenceLength <= 0 || classCount <= 0) return emptyList()
+    val tokens = mutableListOf<PaddlePositionedToken>()
+    var previousIndex = -1
+
+    for (step in 0 until sequenceLength) {
+        outputBuffer.get(stepValues, 0, classCount)
+        var bestIndex = 0
+        var bestValue = stepValues[0]
+        if (bestValue <= CTC_SOFTMAX_FAST_SKIP_THRESHOLD) {
+            var seenSum = bestValue.toDouble()
+            for (classIndex in 1 until classCount) {
+                val value = stepValues[classIndex]
+                if (value > bestValue) {
+                    bestValue = value
+                    bestIndex = classIndex
+                }
+                seenSum += value
+                if (bestValue > (1.0 - seenSum) + CTC_SOFTMAX_EARLY_EXIT_EPSILON) {
+                    break
+                }
+            }
+        }
+        if (bestIndex != 0 && bestIndex != previousIndex && bestIndex < dictionary.size) {
+            tokens += PaddlePositionedToken(
+                text = dictionary[bestIndex],
+                centerX = (step + 0.5f) * imageWidth.toFloat() / sequenceLength.toFloat(),
+                confidence = bestValue.coerceIn(0f, 1f)
+            )
+        }
+        previousIndex = bestIndex
+    }
+    return tokens
 }

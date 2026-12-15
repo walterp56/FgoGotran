@@ -140,11 +140,12 @@ class StoryChapterResolver @Inject constructor(
                 ?.let { translated -> result(render(translated, playerName, gender), locale) }
         }
 
-        val dialogueRow = input.dialogue?.let {
+        val plainDialogue = input.dialogue?.let(EmphasisText::plain)
+        val dialogueRow = plainDialogue?.let {
             matchDialogueRow(database, it, input.name.orEmpty(), storyLocale, playerName)
         }
-        if (dialogueRow != null && !input.dialogue.isNullOrBlank()) {
-            logGenderVariantMismatch(database, dialogueRow, input.dialogue, gender)
+        if (dialogueRow != null && !plainDialogue.isNullOrBlank()) {
+            logGenderVariantMismatch(database, dialogueRow, plainDialogue, gender)
         }
 
         // The frame carries both plates and the matched row carries both answers, so a
@@ -166,7 +167,7 @@ class StoryChapterResolver @Inject constructor(
                     render(dialogueRow.jpText, playerName, gender)
                 )
             }
-            input.dialogue.isNullOrBlank() -> null
+            plainDialogue.isNullOrBlank() -> null
             else -> {
                 // A miss stays blank: the game's own line remains, with no warning text.
                 registerMiss()
@@ -174,7 +175,8 @@ class StoryChapterResolver @Inject constructor(
             }
         }
 
-        val choiceResults = input.choices.map { choice ->
+        val choiceResults = input.choices.map { rawChoice ->
+            val choice = EmphasisText.plain(rawChoice)
             if (choice.isBlank()) return@map result("", locale)
             val row = matchChoice(database, choice, dialogueRow, storyLocale, playerName)
                 ?: return@map result("", locale)

@@ -193,4 +193,26 @@ class BattleSubtitleDeliveryQueueTest {
         assertEquals(event, queue.candidate(58_299)?.event)
         assertNull(queue.candidate(58_300))
     }
+
+    @Test fun `dropping an unrenderable ready head immediately unblocks the next caption`() {
+        val queue = BattleSubtitleDeliveryQueue<String>()
+        ready(queue, 1)
+        ready(queue, 2)
+        assertEquals(1L, queue.candidate(1_000)?.event?.id)
+        assertTrue(queue.dropUnrenderable(1))
+        assertEquals(2L, queue.candidate(1_000)?.event?.id)
+    }
+
+    @Test fun `dropUnrenderable ignores non-head or non-ready items`() {
+        val queue = BattleSubtitleDeliveryQueue<String>()
+        queue.enqueue(event(1))
+        queue.enqueue(event(2))
+        queue.nextTranslation(); queue.nextTranslation()
+        queue.complete(2, "B")
+        assertFalse(queue.dropUnrenderable(1)) // still TRANSLATING
+        assertFalse(queue.dropUnrenderable(2)) // READY but not head
+        queue.complete(1, "A")
+        assertFalse(queue.dropUnrenderable(2)) // still not head
+        assertEquals(1L, queue.candidate(1_000)?.event?.id)
+    }
 }

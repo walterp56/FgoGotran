@@ -62,7 +62,7 @@ class StoryChapterFuzzyLookupTest {
             meta(raw, "chapter_id", CHAPTER)
             meta(raw, "content_version", "2026.11.24.1")
             meta(raw, "status", "finished")
-            meta(raw, "entry_count", "16")
+            meta(raw, "entry_count", "20")
             insert(
                 raw, seq = 1, type = "dialogue", name = "松永弾正", script = "s1",
                 jp = "は～い♪　ナウなヤングに大人気！",
@@ -152,6 +152,32 @@ class StoryChapterFuzzyLookupTest {
                 jp = "ぬあああああああああ！？！？！",
                 cn = "呜啊啊啊啊啊啊啊啊啊！？！？！",
                 cnName = "泳装阿信"
+            )
+            // Identical text spoken by a small-kana speaker vs another speaker, plus slot lines
+            // to verify speakerKey uses nameKey() in both fuzzyIndex and slotIndex.
+            insert(
+                raw, seq = 17, type = "dialogue", name = "マシュ", script = "s7",
+                jp = "先輩、こちらへ急いで状況を確認しよう！",
+                cn = "前辈，快到这边确认状况吧！",
+                cnName = "玛修"
+            )
+            insert(
+                raw, seq = 18, type = "dialogue", name = "シオン", script = "s8",
+                jp = "先輩、こちらへ急いで状況を確認しようね！",
+                cn = "前辈，快到这边确认状况吧～",
+                cnName = "紫苑"
+            )
+            insert(
+                raw, seq = 19, type = "dialogue", name = "マシュ", script = "s7",
+                jp = "大丈夫ですか、[%1]先輩、こちらの扉を確認しよう！",
+                cn = "您没事吧，[%1]前辈，确认这扇门吧！",
+                cnName = "玛修"
+            )
+            insert(
+                raw, seq = 20, type = "dialogue", name = "シオン", script = "s8",
+                jp = "大丈夫ですか、[%1]先輩、こちらの扉を確認しようね！",
+                cn = "没问题吧，[%1]前辈，确认这扇门吧～",
+                cnName = "紫苑"
             )
         } finally {
             raw.close()
@@ -392,6 +418,28 @@ class StoryChapterFuzzyLookupTest {
     fun `plate suffix rule rejects a longer tail`() {
         assertNull(database.prefixNameTargets(StoryOcrNormalizer.nameKey("壱与ABC")))
         assertNull(database.prefixNameTargets(StoryOcrNormalizer.nameKey("水着")))
+    }
+
+    @Test
+    fun `fuzzy and slot speaker bonus matches speakers with small kana via nameKey`() {
+        val dialogueKey = StoryOcrNormalizer.fuzzyKey("先輩、こちらへ急いで状況を確忍しよう！")
+        val slotKey = StoryOcrNormalizer.slotKey("大丈夫ですか、九条京香先輩、こちらの扉を確忍しよう！", "九条京香")
+        val mashKey = StoryOcrNormalizer.nameKey("マシュ")
+        val mashPromotedKey = StoryOcrNormalizer.nameKey("マシユ")
+
+        // Without speaker key, the two candidates are within AMBIGUITY_WINDOW (0.04) and rejected.
+        assertNull(database.fuzzyDialogue(dialogueKey, StoryLocale.CN, null, -1, ""))
+        assertNull(database.fuzzySlot(slotKey, StoryLocale.CN, null, -1, "", choice = false))
+
+        // With small-kana speaker key (both exact and OCR-promoted), SPEAKER_BONUS (+0.02) breaks the tie.
+        assertEquals(17, database.fuzzyDialogue(dialogueKey, StoryLocale.CN, null, -1, mashKey)?.seq)
+        assertEquals(17, database.fuzzyDialogue(dialogueKey, StoryLocale.CN, null, -1, mashPromotedKey)?.seq)
+        assertEquals(19, database.fuzzySlot(slotKey, StoryLocale.CN, null, -1, mashKey, choice = false)?.seq)
+        assertEquals(19, database.fuzzySlot(slotKey, StoryLocale.CN, null, -1, mashPromotedKey, choice = false)?.seq)
+
+        // Control: an unrelated speaker does not receive Mash's bonus.
+        assertNull(database.fuzzyDialogue(dialogueKey, StoryLocale.CN, null, -1, StoryOcrNormalizer.nameKey("葵")))
+        assertNull(database.fuzzySlot(slotKey, StoryLocale.CN, null, -1, StoryOcrNormalizer.nameKey("葵"), choice = false))
     }
 
     private fun meta(db: SQLiteDatabase, key: String, value: String) {
