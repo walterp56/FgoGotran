@@ -148,6 +148,8 @@ waste steps probing `--help` on scripts):
 3. Package a **new immutable version** and verify:
    `node story_builder/package-story-release.mjs <chapter-id> --version YYYY.MM.DD.1 --minimum-app-version 5.0.2`
    and `node story_builder/package-story-release.mjs <chapter-id> --check`.
+   (This also updates `story_builder/published/<chapter-id>.json`; commit it
+   alongside `story_builder/catalog.tsv` so packaging works across machines.)
 4. Report the DB path, size, SHA-256, entry count, and package check result.
 5. **Do NOT edit `story_builder/announcements.json`** (managed manually by the
    user) and do **not** upload or publish unless the user separately says

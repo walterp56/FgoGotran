@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "schemaVersion": 1,
+  "minimumAppVersion": "4.1.0",
+  "generatedAt": "2026-12-11T04:37:11.615Z",
+  "chapterId": "main-500",
+  "titles": {
+    "jp": "アフタータイムのはじまり",
+    "cn": "余时之始",
+    "tw": "餘時之始",
+    "en": "The Beginning of Aftertime"
+  },
+  "category": "Main Story",
+  "latest": false,
+  "status": "finished",
+  "order": "2026-12-01",
+  "contentVersion": "2026.12.11.1",
+  "dbUrl": "https://cdn.fgogotran.com/story/main-500/releases/2026.12.11.1/story.db",
+  "dbSha256": "18b9d8039fbe4280aede0eba52dee1f1e7f428682886363b26f3abb3cd56189c",
+  "dbSize": 315392,
+  "dbGzUrl": "https://cdn.fgogotran.com/story/main-500/releases/2026.12.11.1/story.db.gz",
+  "dbGzSize": 103862,
+  "dbGzSha256": "4176fbca04f0d6b84e20013e8268ea627e6a4d93eaeb4385c192a5ae6ca19fee",
+  "entryCount": 293,
+  "coverage": {
+    "cn": 1,
+    "tw": 1,
+    "en": 1
+  }
+}

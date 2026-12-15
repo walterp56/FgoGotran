@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "schemaVersion": 1,
+  "minimumAppVersion": "5.0.2",
+  "generatedAt": "2026-12-15T06:03:00.267Z",
+  "chapterId": "chocolate-1002000",
+  "titles": {
+    "jp": "フローラ — チョコレートの花園",
+    "cn": "芙萝拉 — 巧克力花园",
+    "tw": "芙蘿拉 — 巧克力花園",
+    "en": "Flora — Chocolate Garden"
+  },
+  "category": "Valentine",
+  "latest": false,
+  "status": "finished",
+  "order": "2026-02-14",
+  "contentVersion": "2026.12.15.1",
+  "dbUrl": "https://cdn.fgogotran.com/story/chocolate-1002000/releases/2026.12.15.1/story.db",
+  "dbSha256": "4cca60723938341329f798adb363cda20bbd5fadbc15af938ba93a1d5bdb162a",
+  "dbSize": 172032,
+  "dbGzUrl": "https://cdn.fgogotran.com/story/chocolate-1002000/releases/2026.12.15.1/story.db.gz",
+  "dbGzSize": 43584,
+  "dbGzSha256": "63f78d2dcaaa7981bc9a8170ad02aa259ab0411d7854e291288a9b0db17b390b",
+  "entryCount": 133,
+  "coverage": {
+    "cn": 1,
+    "tw": 1,
+    "en": 1
+  }
+}

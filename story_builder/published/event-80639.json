@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "schemaVersion": 1,
+  "minimumAppVersion": "4.1.0",
+  "generatedAt": "2026-12-11T04:37:11.278Z",
+  "chapterId": "event-80639",
+  "titles": {
+    "jp": "真冬の水着スペシャル ぐだぐだぷにぷにウォーズ！ ～史上最低の爆弾娘～",
+    "cn": "真冬的泳装特别篇 唠唠叨叨软绵绵大战！～史上最差劲的炸弹少女～",
+    "tw": "真冬的泳裝特別篇 嘮嘮叨叨軟綿綿大戰！～史上最差勁的炸彈少女～",
+    "en": "Midwinter Swimsuit Special: GUDAGUDA Puni Puni Wars! ~The Worst Bomb Girl in History~"
+  },
+  "category": "Events",
+  "latest": true,
+  "status": "finished",
+  "order": "2026-11-11",
+  "contentVersion": "2026.12.11.1",
+  "dbUrl": "https://cdn.fgogotran.com/story/event-80639/releases/2026.12.11.1/story.db",
+  "dbSha256": "06883080072e3d1fcbd153d6d03ba418d0bb3921fa6bc03c4f3fb103a5739d43",
+  "dbSize": 3248128,
+  "dbGzUrl": "https://cdn.fgogotran.com/story/event-80639/releases/2026.12.11.1/story.db.gz",
+  "dbGzSize": 1166860,
+  "dbGzSha256": "1f5f7413d6512790e6b8593bc21c70e1b1169f503e1e522adeac0556234dcc32",
+  "entryCount": 4521,
+  "coverage": {
+    "cn": 1,
+    "tw": 1,
+    "en": 1
+  }
+}

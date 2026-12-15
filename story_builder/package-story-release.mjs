@@ -30,27 +30,32 @@ import { loadCatalog } from './lib/story-catalog.mjs';
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '..');
 const defaultWork = join(scriptDir, 'work');
-const catalogPath = join(scriptDir, 'catalog.tsv');
-const announcementsPath = join(scriptDir, 'announcements.json');
+const defaultCatalogPath = join(scriptDir, 'catalog.tsv');
+const defaultAnnouncementsPath = join(scriptDir, 'announcements.json');
+const defaultPublishedDir = join(scriptDir, 'published');
 const MANIFEST_VERSION = 1;
 const SCHEMA_VERSION = 1;
 const ANNOUNCEMENT_LEVELS = ['info', 'success', 'warning'];
 
 const usage = 'Usage: node story_builder/package-story-release.mjs <chapter-id> [--version <ver>] ' +
-  '[--out <dir>] [--base-url <url>] [--minimum-app-version <ver>] [--keep-old-releases] ' +
-  '[--check] [--pretty]\n' +
+  '[--out <dir>] [--published-dir <dir>] [--base-url <url>] [--minimum-app-version <ver>] ' +
+  '[--keep-old-releases] [--offline] [--allow-unpublished] [--check] [--strict-local] [--pretty]\n' +
   '       node story_builder/package-story-release.mjs --catalog-only [--out <dir>] ' +
-  '[--base-url <url>] [--minimum-app-version <ver>] [--check] [--pretty]\n' +
+  '[--published-dir <dir>] [--base-url <url>] [--minimum-app-version <ver>] ' +
+  '[--offline] [--allow-unpublished] [--check] [--strict-local] [--pretty]\n' +
   '       node story_builder/package-story-release.mjs --compress-existing [--out <dir>] ' +
-  '[--base-url <url>] [--minimum-app-version <ver>] [--pretty]';
+  '[--published-dir <dir>] [--base-url <url>] [--minimum-app-version <ver>] [--pretty]';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const flags = {
     version: '', out: join(repoRoot, 'release', 'cdn'), baseUrl: 'https://cdn.fgogotran.com',
     minimumAppVersion: '4.1.0', check: false, pretty: false, catalogOnly: false,
     compressExisting: false, keepOldReleases: false,
+    publishedDir: defaultPublishedDir, catalogPath: defaultCatalogPath,
+    announcementsPath: defaultAnnouncementsPath,
+    offline: false, allowUnpublished: false, strictLocal: false,
   };
   const positional = [];
   const value = (index) => {
@@ -62,6 +67,9 @@ function parseArgs(argv) {
     const arg = argv[index];
     if (arg === '--version') { flags.version = value(index); index++; }
     else if (arg === '--out') { flags.out = resolve(value(index)); index++; }
+    else if (arg === '--published-dir') { flags.publishedDir = resolve(value(index)); index++; }
+    else if (arg === '--catalog') { flags.catalogPath = resolve(value(index)); index++; }
+    else if (arg === '--announcements') { flags.announcementsPath = resolve(value(index)); index++; }
     else if (arg === '--base-url') { flags.baseUrl = value(index).replace(/\/+$/, ''); index++; }
     else if (arg === '--minimum-app-version') { flags.minimumAppVersion = value(index); index++; }
     else if (arg === '--check') flags.check = true;
@@ -69,6 +77,9 @@ function parseArgs(argv) {
     else if (arg === '--catalog-only') flags.catalogOnly = true;
     else if (arg === '--compress-existing') flags.compressExisting = true;
     else if (arg === '--keep-old-releases') flags.keepOldReleases = true;
+    else if (arg === '--offline') flags.offline = true;
+    else if (arg === '--allow-unpublished') flags.allowUnpublished = true;
+    else if (arg === '--strict-local') flags.strictLocal = true;
     else if (arg.startsWith('--')) throw new Error(usage);
     else positional.push(arg);
   }
@@ -79,14 +90,93 @@ async function exists(path) {
   try { await stat(path); return true; } catch { return false; }
 }
 
-async function nextVersion(releasesDir) {
-  const day = new Date().toISOString().slice(0, 10).replace(/-/g, '.');
+export function parseVersionTuple(version) {
+  const match = /^(\d{4})\.(\d{2})\.(\d{2})\.(\d+)$/.exec(String(version ?? '').trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])];
+}
+
+export function compareContentVersion(a, b) {
+  const tupleA = parseVersionTuple(a?.contentVersion);
+  const tupleB = parseVersionTuple(b?.contentVersion);
+  if (tupleA && tupleB) {
+    for (let i = 0; i < 4; i++) {
+      if (tupleA[i] !== tupleB[i]) return tupleA[i] - tupleB[i];
+    }
+  } else if (tupleA) {
+    return 1;
+  } else if (tupleB) {
+    return -1;
+  }
+  const genA = String(a?.generatedAt ?? '');
+  const genB = String(b?.generatedAt ?? '');
+  if (genA && genB) return genA.localeCompare(genB);
+  return 0;
+}
+
+export function isValidChapterManifest(manifest, expectedChapterId = '') {
+  if (!manifest || typeof manifest !== 'object') return false;
+  if (expectedChapterId && manifest.chapterId && manifest.chapterId !== expectedChapterId) {
+    return false;
+  }
+  return (
+    typeof manifest.contentVersion === 'string' && manifest.contentVersion.trim().length > 0 &&
+    typeof manifest.dbUrl === 'string' && manifest.dbUrl.trim().length > 0 &&
+    typeof manifest.dbSha256 === 'string' && manifest.dbSha256.trim().length > 0 &&
+    Number.isInteger(manifest.dbSize) && manifest.dbSize > 0 &&
+    Number.isInteger(manifest.entryCount) && manifest.entryCount > 0
+  );
+}
+
+async function readManifestIfValid(path, expectedChapterId) {
+  if (!(await exists(path))) return null;
+  try {
+    const parsed = JSON.parse(await readFile(path, 'utf8'));
+    return isValidChapterManifest(parsed, expectedChapterId) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeTrackedManifest(publishedDir, chapterId, manifest) {
+  await mkdir(publishedDir, { recursive: true });
+  const target = join(publishedDir, chapterId + '.json');
+  await writeFile(target, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  return target;
+}
+
+async function fetchRemoteManifest(baseUrl, chapterId, fetchImpl = fetch) {
+  if (!baseUrl || typeof fetchImpl !== 'function') return { manifest: null, error: '' };
+  const url = `${baseUrl}/story/${encodeURIComponent(chapterId)}/latest.json?t=${Date.now()}`;
+  try {
+    const response = await fetchImpl(url, {
+      headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status === 404) return { manifest: null, error: '' };
+    if (!response.ok) return { manifest: null, error: `HTTP ${response.status} from ${url}` };
+    const parsed = await response.json();
+    if (!isValidChapterManifest(parsed, chapterId)) {
+      return { manifest: null, error: `invalid remote manifest at ${url}` };
+    }
+    return { manifest: parsed, error: '' };
+  } catch (error) {
+    return { manifest: null, error: `${url}: ${error.message}` };
+  }
+}
+
+export async function nextVersion(releasesDir, trackedManifest = null, now = new Date()) {
+  const day = now.toISOString().slice(0, 10).replace(/-/g, '.');
   let patch = 0;
   if (await exists(releasesDir)) {
     for (const name of await readdir(releasesDir)) {
       const match = /^(\d{4}\.\d{2}\.\d{2})\.(\d+)$/.exec(name);
       if (match && match[1] === day) patch = Math.max(patch, Number(match[2]));
     }
+  }
+  const trackedMatch = /^(\d{4}\.\d{2}\.\d{2})\.(\d+)$/.exec(String(trackedManifest?.contentVersion ?? ''));
+  if (trackedMatch && trackedMatch[1] === day) {
+    patch = Math.max(patch, Number(trackedMatch[2]));
   }
   return day + '.' + (patch + 1);
 }
@@ -109,40 +199,82 @@ function catalogEntry(row, extra) {
   };
 }
 
-async function buildCatalogDocument(catalog, out, flags) {
+export async function resolvePublishedManifest(row, out, flags, fetchImpl = fetch) {
+  const localPath = join(out, 'story', row.chapterId, 'latest.json');
+  const trackedPath = join(flags.publishedDir, row.chapterId + '.json');
+  const localManifest = await readManifestIfValid(localPath, row.chapterId);
+  const trackedManifest = await readManifestIfValid(trackedPath, row.chapterId);
+
+  if (localManifest && trackedManifest) {
+    if (compareContentVersion(localManifest, trackedManifest) < 0) {
+      return { manifest: trackedManifest, source: 'published', remoteError: '' };
+    }
+    return { manifest: localManifest, source: 'local', remoteError: '' };
+  }
+  if (localManifest) return { manifest: localManifest, source: 'local', remoteError: '' };
+  if (trackedManifest) return { manifest: trackedManifest, source: 'published', remoteError: '' };
+  if (!flags.offline) {
+    const remote = await fetchRemoteManifest(flags.baseUrl, row.chapterId, fetchImpl);
+    if (remote.manifest) return { manifest: remote.manifest, source: 'remote', remoteError: '' };
+    return { manifest: null, source: 'none', remoteError: remote.error };
+  }
+  return { manifest: null, source: 'none', remoteError: '' };
+}
+
+export async function buildCatalogDocument(catalog, out, flags, fetchImpl = fetch) {
   const chapters = [];
+  const manifestSources = {};
+  const missingFinished = [];
+  const remoteErrors = [];
   for (const row of [...catalog.values()].sort((a, b) =>
     (b.order || '').localeCompare(a.order || '') || a.chapterId.localeCompare(b.chapterId))) {
-    const latestPath = join(out, 'story', row.chapterId, 'latest.json');
-    if (await exists(latestPath)) {
-      const published = JSON.parse(await readFile(latestPath, 'utf8'));
+    const resolved = await resolvePublishedManifest(row, out, flags, fetchImpl);
+    manifestSources[row.chapterId] = resolved.source;
+    if (resolved.remoteError) remoteErrors.push(row.chapterId + ' (' + resolved.remoteError + ')');
+    if (resolved.manifest) {
+      const published = resolved.manifest;
       chapters.push(catalogEntry(row, {
         available: true,
         contentVersion: published.contentVersion,
         dbUrl: published.dbUrl,
         dbSha256: published.dbSha256,
-        dbSize: published.dbSize,
+        dbSize: Number(published.dbSize),
         dbGzUrl: published.dbGzUrl ?? null,
-        dbGzSize: published.dbGzSize ?? 0,
+        dbGzSize: Number(published.dbGzSize ?? 0),
         dbGzSha256: published.dbGzSha256 ?? null,
-        entryCount: published.entryCount,
-        coverage: published.coverage,
+        entryCount: Number(published.entryCount),
+        coverage: published.coverage ?? null,
       }));
     } else {
+      if (row.status === 'finished') missingFinished.push(row.chapterId);
       chapters.push(catalogEntry(row, {
         available: false, contentVersion: null, dbUrl: null, dbSha256: null,
-        dbSize: null, dbGzUrl: null, dbGzSize: 0, dbGzSha256: null,
-        entryCount: null, coverage: null,
+        dbSize: 0, dbGzUrl: null, dbGzSize: 0, dbGzSha256: null,
+        entryCount: 0, coverage: null,
       }));
     }
   }
+  if (missingFinished.length > 0 && !flags.allowUnpublished) {
+    const remoteNote = remoteErrors.length > 0
+      ? ' Remote fallback errors: ' + remoteErrors.join('; ') + '.'
+      : '';
+    throw new Error(
+      'Refusing to write catalog.json: finished chapter(s) have no published manifest: ' +
+      missingFinished.join(', ') +
+      '. Pull story_builder/published/*.json from git or package those chapter(s) first ' +
+      '(pass --allow-unpublished to override).' + remoteNote
+    );
+  }
   return {
-    manifestVersion: MANIFEST_VERSION,
-    schemaVersion: SCHEMA_VERSION,
-    minimumAppVersion: flags.minimumAppVersion,
-    baseUrl: flags.baseUrl,
-    generatedAt: new Date().toISOString(),
-    chapters,
+    document: {
+      manifestVersion: MANIFEST_VERSION,
+      schemaVersion: SCHEMA_VERSION,
+      minimumAppVersion: flags.minimumAppVersion,
+      baseUrl: flags.baseUrl,
+      generatedAt: new Date().toISOString(),
+      chapters,
+    },
+    manifestSources,
   };
 }
 
@@ -151,9 +283,9 @@ async function buildCatalogDocument(catalog, out, flags) {
  * array shape is the one the native catalogue used, so migrated entries keep
  * working. Wrapped in `{schemaVersion, generatedAt, announcements}` for the CDN.
  */
-async function readAnnouncements() {
-  if (!(await exists(announcementsPath))) return [];
-  const parsed = JSON.parse(await readFile(announcementsPath, 'utf8'));
+async function readAnnouncements(announcementsFile = defaultAnnouncementsPath) {
+  if (!(await exists(announcementsFile))) return [];
+  const parsed = JSON.parse(await readFile(announcementsFile, 'utf8'));
   const items = Array.isArray(parsed) ? parsed : parsed?.announcements;
   if (!Array.isArray(items)) throw new Error('announcements.json must be an array');
   const ids = new Set();
@@ -178,35 +310,42 @@ async function readAnnouncements() {
   }));
 }
 
-async function buildAnnouncementsDocument() {
+async function buildAnnouncementsDocument(announcementsFile = defaultAnnouncementsPath) {
   return {
     schemaVersion: SCHEMA_VERSION,
     generatedAt: new Date().toISOString(),
-    announcements: await readAnnouncements(),
+    announcements: await readAnnouncements(announcementsFile),
   };
 }
 
 /** Writes `story/latest/catalog.json` and `story/latest/announcements.json`. */
-async function writeCatalogAndAnnouncements(catalog, flags) {
-  const document = await buildCatalogDocument(catalog, flags.out, flags);
-  const announcements = await buildAnnouncementsDocument();
+async function writeCatalogAndAnnouncements(catalog, flags, fetchImpl = fetch) {
+  const { document, manifestSources } = await buildCatalogDocument(catalog, flags.out, flags, fetchImpl);
+  const announcements = await buildAnnouncementsDocument(flags.announcementsPath);
   await mkdir(join(flags.out, 'story', 'latest'), { recursive: true });
   await writeFile(join(flags.out, 'story', 'latest', 'catalog.json'),
     JSON.stringify(document, null, 2) + '\n', 'utf8');
   await writeFile(join(flags.out, 'story', 'latest', 'announcements.json'),
     JSON.stringify(announcements, null, 2) + '\n', 'utf8');
-  return { document, announcements };
+  return { document, announcements, manifestSources };
 }
 
-async function checkRelease(catalog, out, flags) {
+const isNonNegativeInt = (value) => typeof value === 'number' && Number.isInteger(value) && value >= 0;
+
+export async function checkRelease(catalog, out, flags, targetChapterId = '') {
   const problems = [];
-  problems.push(...await checkAnnouncements(out));
+  problems.push(...await checkAnnouncements(out, flags.announcementsPath));
+  if (targetChapterId && !catalog.has(targetChapterId)) {
+    problems.push('catalog.tsv has no row for ' + targetChapterId);
+  }
   const catalogJsonPath = join(out, 'story', 'latest', 'catalog.json');
   if (!(await exists(catalogJsonPath))) {
     return { ok: false, problems: ['missing ' + catalogJsonPath] };
   }
   const document = JSON.parse(await readFile(catalogJsonPath, 'utf8'));
   const byId = new Map(document.chapters.map((chapter) => [chapter.chapterId, chapter]));
+  const localDbChecked = [];
+  const metadataOnlyChecked = [];
   for (const row of catalog.values()) {
     const chapter = byId.get(row.chapterId);
     if (!chapter) { problems.push('catalog.json is missing ' + row.chapterId); continue; }
@@ -217,9 +356,47 @@ async function checkRelease(catalog, out, flags) {
     if (chapter.category !== row.category) problems.push(row.chapterId + ': category differs');
     if (chapter.latest !== (row.latest === 1)) problems.push(row.chapterId + ': latest differs');
     if (chapter.status !== row.status) problems.push(row.chapterId + ': status differs');
-    if (!chapter.available) continue;
-    const dbPath = join(out, 'story', row.chapterId, 'releases', chapter.contentVersion, 'story.db');
-    if (!(await exists(dbPath))) { problems.push(row.chapterId + ': missing ' + dbPath); continue; }
+    if (!isNonNegativeInt(chapter.dbSize)) {
+      problems.push(row.chapterId + ': dbSize must be a non-negative integer, got ' + JSON.stringify(chapter.dbSize));
+    }
+    if (!isNonNegativeInt(chapter.dbGzSize)) {
+      problems.push(row.chapterId + ': dbGzSize must be a non-negative integer, got ' + JSON.stringify(chapter.dbGzSize));
+    }
+    if (!isNonNegativeInt(chapter.entryCount)) {
+      problems.push(row.chapterId + ': entryCount must be a non-negative integer, got ' + JSON.stringify(chapter.entryCount));
+    }
+    if (!chapter.available) {
+      if (row.status === 'finished' && !flags.allowUnpublished) {
+        problems.push(row.chapterId + ': finished chapter is available=false in catalog.json');
+      }
+      continue;
+    }
+    if (!chapter.contentVersion) problems.push(row.chapterId + ': missing contentVersion');
+    if (!chapter.dbUrl) problems.push(row.chapterId + ': missing dbUrl');
+    if (!chapter.dbSha256) problems.push(row.chapterId + ': missing dbSha256');
+    if (!(chapter.dbSize > 0)) problems.push(row.chapterId + ': dbSize must be > 0 when available');
+    if (!(chapter.entryCount > 0)) problems.push(row.chapterId + ': entryCount must be > 0 when available');
+
+    const tracked = await readManifestIfValid(join(flags.publishedDir, row.chapterId + '.json'), row.chapterId);
+    if (tracked && compareContentVersion(tracked, chapter) > 0) {
+      problems.push(
+        row.chapterId + ': catalog.json contentVersion ' + chapter.contentVersion +
+        ' is older than story_builder/published/' + row.chapterId + '.json (' + tracked.contentVersion + ')'
+      );
+    }
+
+    const dbPath = join(out, 'story', row.chapterId, 'releases', String(chapter.contentVersion ?? ''), 'story.db');
+    const hasLocalDb = Boolean(chapter.contentVersion) && await exists(dbPath);
+    const requireLocalDb = Boolean(flags.strictLocal || (targetChapterId && row.chapterId === targetChapterId));
+    if (!hasLocalDb) {
+      if (requireLocalDb) {
+        problems.push(row.chapterId + ': missing ' + dbPath);
+      } else {
+        metadataOnlyChecked.push(row.chapterId);
+      }
+      continue;
+    }
+    localDbChecked.push(row.chapterId);
     const bytes = await readFile(dbPath);
     if (sha256(bytes) !== chapter.dbSha256) problems.push(row.chapterId + ': dbSha256 mismatch');
     if (bytes.length !== chapter.dbSize) problems.push(row.chapterId + ': dbSize mismatch');
@@ -281,13 +458,13 @@ async function checkRelease(catalog, out, flags) {
       db.close();
     }
   }
-  return { ok: problems.length === 0, problems };
+  return { ok: problems.length === 0, problems, localDbChecked, metadataOnlyChecked };
 }
 
 /** `--check`: the published announcement board must match its source file. */
-async function checkAnnouncements(out) {
+async function checkAnnouncements(out, announcementsFile = defaultAnnouncementsPath) {
   const problems = [];
-  const source = await readAnnouncements();
+  const source = await readAnnouncements(announcementsFile);
   const publishedPath = join(out, 'story', 'latest', 'announcements.json');
   if (!(await exists(publishedPath))) {
     problems.push('missing ' + publishedPath);
@@ -340,6 +517,7 @@ async function compressExisting(catalog, flags) {
     latest.dbGzSize = gzBytes.length;
     latest.dbGzSha256 = sha256(gzBytes);
     await writeFile(latestPath, JSON.stringify(latest, null, 2) + '\n', 'utf8');
+    await writeTrackedManifest(flags.publishedDir, row.chapterId, latest);
     chapters.push({
       chapterId: row.chapterId,
       version,
@@ -377,10 +555,11 @@ async function pruneOldReleases(releasesDir, currentVersion) {
 
 async function main(argv) {
   const { positional, flags } = parseArgs(argv);
-  const catalog = await loadCatalog(catalogPath);
+  const catalog = await loadCatalog(flags.catalogPath);
 
   if (flags.check) {
-    const result = await checkRelease(catalog, flags.out, flags);
+    const targetChapterId = positional[0] && !positional[0].startsWith('--') ? positional[0] : '';
+    const result = await checkRelease(catalog, flags.out, flags, targetChapterId);
     console.log(flags.pretty ? JSON.stringify(result, null, 2) : JSON.stringify(result));
     if (!result.ok) process.exitCode = 1;
     return;
@@ -396,6 +575,7 @@ async function main(argv) {
       chaptersInCatalog: written.document.chapters.length,
       published: written.document.chapters.filter((chapter) => chapter.available)
         .map((chapter) => chapter.chapterId),
+      manifestSources: written.manifestSources,
       announcements: written.announcements.announcements.length,
       catalog: join(flags.out, 'story', 'latest', 'catalog.json'),
       announcementsFile: join(flags.out, 'story', 'latest', 'announcements.json'),
@@ -423,7 +603,8 @@ async function main(argv) {
 
   const chapterRoot = join(flags.out, 'story', chapterId);
   const releasesDir = join(chapterRoot, 'releases');
-  const version = flags.version || (await nextVersion(releasesDir));
+  const existingTracked = await readManifestIfValid(join(flags.publishedDir, chapterId + '.json'), chapterId);
+  const version = flags.version || (await nextVersion(releasesDir, existingTracked));
   if (!/^\d{4}\.\d{2}\.\d{2}\.\d+$/.test(version)) {
     throw new Error('version must look like 2026.11.24.1, got ' + version);
   }
@@ -477,6 +658,7 @@ async function main(argv) {
     coverage,
   };
   await writeFile(join(chapterRoot, 'latest.json'), JSON.stringify(chapterManifest, null, 2) + '\n', 'utf8');
+  const publishedManifest = await writeTrackedManifest(flags.publishedDir, chapterId, chapterManifest);
 
   const written = await writeCatalogAndAnnouncements(catalog, flags);
   const document = written.document;
@@ -496,18 +678,23 @@ async function main(argv) {
     dbGzBytes: gzBytes.length,
     dbGzSha256: gzDigest,
     dbGzUrl: dbUrl + '.gz',
+    publishedManifest,
     entryCount,
     status: row.status,
     latest: row.latest === 1,
     prunedReleases,
     chaptersInCatalog: document.chapters.length,
     published: document.chapters.filter((chapter) => chapter.available).map((chapter) => chapter.chapterId),
+    manifestSources: written.manifestSources,
     announcements: written.announcements.announcements.length,
   };
   console.log(flags.pretty ? JSON.stringify(report, null, 2) : JSON.stringify(report));
 }
 
-main(process.argv.slice(2)).catch((error) => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

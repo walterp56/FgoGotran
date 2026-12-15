@@ -297,7 +297,12 @@ node story_builder/package-story-release.mjs --compress-existing
 That mode does not bump `contentVersion` and leaves `dbUrl`/`dbSha256` unchanged.
 
 Packaging prunes older `releases/<version>/` folders locally unless
-`--keep-old-releases` is passed. The automatic publisher
+`--keep-old-releases` is passed, and mirrors the chapter's lightweight
+`latest.json` metadata into `story_builder/published/<chapter-id>.json` (tracked
+in git) so packaging on another machine (e.g., PC vs MacBook) preserves every
+previously published chapter when regenerating `catalog.json`. Commit
+`story_builder/published/<chapter-id>.json` alongside `story_builder/catalog.tsv`.
+The automatic publisher
 (`.\scripts\release-story.ps1 -S3Uri ...`) uploads `story.db`, `story.db.gz`,
 `story.db.sha256`, `latest.json`, `announcements.json`, and `catalog.json`
 (catalog last), then removes older `releases/<version>/` prefixes in S3 unless

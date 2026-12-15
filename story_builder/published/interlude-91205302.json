@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "schemaVersion": 1,
+  "minimumAppVersion": "5.0.2",
+  "generatedAt": "2026-12-14T13:46:21.602Z",
+  "chapterId": "interlude-91205302",
+  "titles": {
+    "jp": "ツタンカーメン — 縋るべき杖は",
+    "cn": "图坦卡蒙 — 应倚之杖",
+    "tw": "圖坦卡門 — 應倚之杖",
+    "en": "Tutankhamun — The Staff to Lean On"
+  },
+  "category": "Interludes",
+  "latest": false,
+  "status": "finished",
+  "order": "2026-09-30",
+  "contentVersion": "2026.12.14.1",
+  "dbUrl": "https://cdn.fgogotran.com/story/interlude-91205302/releases/2026.12.14.1/story.db",
+  "dbSha256": "3e9857f5287c3dc5944232c0e257087ac2fccc76be5b7354a180c04f8cb44184",
+  "dbSize": 335872,
+  "dbGzUrl": "https://cdn.fgogotran.com/story/interlude-91205302/releases/2026.12.14.1/story.db.gz",
+  "dbGzSize": 112836,
+  "dbGzSha256": "9e110ff34a4b6fe595f53b5897df88950d6745831eb06ece50cd2daa070b4898",
+  "entryCount": 325,
+  "coverage": {
+    "cn": 1,
+    "tw": 1,
+    "en": 1
+  }
+}

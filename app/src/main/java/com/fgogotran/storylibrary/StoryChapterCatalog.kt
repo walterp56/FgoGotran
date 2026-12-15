@@ -1,7 +1,18 @@
 package com.fgogotran.storylibrary
 
 import com.fgogotran.data.SettingsRepository
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 /**
  * Story Library menu catalog, served from `story/latest/catalog.json` on the CDN.
@@ -32,14 +43,49 @@ data class StoryCatalogChapter(
     val contentVersion: String? = null,
     val dbUrl: String? = null,
     val dbSha256: String? = null,
+    @Serializable(with = NullAsZeroLongSerializer::class)
     val dbSize: Long = 0L,
     /** Compressed (gzip) copy of [dbUrl]; the raw file remains the source of truth. */
     val dbGzUrl: String? = null,
+    @Serializable(with = NullAsZeroLongSerializer::class)
     val dbGzSize: Long = 0L,
     val dbGzSha256: String? = null,
+    @Serializable(with = NullAsZeroIntSerializer::class)
     val entryCount: Int = 0,
     val coverage: StoryChapterCoverage? = null
 )
+
+private object NullAsZeroLongSerializer : KSerializer<Long> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("NullAsZeroLong", PrimitiveKind.LONG)
+
+    override fun serialize(encoder: Encoder, value: Long) = encoder.encodeLong(value)
+
+    override fun deserialize(decoder: Decoder): Long {
+        if (decoder is JsonDecoder) {
+            val element = decoder.decodeJsonElement()
+            if (element is JsonNull) return 0L
+            return element.jsonPrimitive.longOrNull ?: 0L
+        }
+        return decoder.decodeLong()
+    }
+}
+
+private object NullAsZeroIntSerializer : KSerializer<Int> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("NullAsZeroInt", PrimitiveKind.INT)
+
+    override fun serialize(encoder: Encoder, value: Int) = encoder.encodeInt(value)
+
+    override fun deserialize(decoder: Decoder): Int {
+        if (decoder is JsonDecoder) {
+            val element = decoder.decodeJsonElement()
+            if (element is JsonNull) return 0
+            return element.jsonPrimitive.intOrNull ?: 0
+        }
+        return decoder.decodeInt()
+    }
+}
 
 @Serializable
 data class StoryChapterTitles(

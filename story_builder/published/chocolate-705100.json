@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "schemaVersion": 1,
+  "minimumAppVersion": "4.1.0",
+  "generatedAt": "2026-12-11T04:37:11.686Z",
+  "chapterId": "chocolate-705100",
+  "titles": {
+    "jp": "リリス（バーサーカー） — イノセント・ダーク",
+    "cn": "莉莉丝（Berserker） — 纯真之暗",
+    "tw": "莉莉絲（Berserker） — 純真之闇",
+    "en": "Lilith (Berserker) — Innocent Dark"
+  },
+  "category": "Valentine",
+  "latest": false,
+  "status": "finished",
+  "order": "2026-02-14",
+  "contentVersion": "2026.12.11.1",
+  "dbUrl": "https://cdn.fgogotran.com/story/chocolate-705100/releases/2026.12.11.1/story.db",
+  "dbSha256": "127a5805a7cc5fcbd8df9265ffe33a85ea2be6450047d7782ed47425711aa058",
+  "dbSize": 118784,
+  "dbGzUrl": "https://cdn.fgogotran.com/story/chocolate-705100/releases/2026.12.11.1/story.db.gz",
+  "dbGzSize": 25559,
+  "dbGzSha256": "9563adbda7d739e8feb0b262b38b9b4522767ba1e5a3b19a0db0d466fa198421",
+  "entryCount": 86,
+  "coverage": {
+    "cn": 1,
+    "tw": 1,
+    "en": 1
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "schemaVersion": 1,
+  "minimumAppVersion": "5.0.2",
+  "generatedAt": "2026-12-15T04:16:10.388Z",
+  "chapterId": "chocolate-1001900",
+  "titles": {
+    "jp": "ジュネス・クレーン — 鶴とココアと雛ぬいと",
+    "cn": "热内斯·克莱恩 — 鹤与可可与雏人偶",
+    "tw": "熱內斯·克萊恩 — 鶴與可可與雛人偶",
+    "en": "Jeunesse Crane — Crane, Cocoa, and Hina Dolls"
+  },
+  "category": "Valentine",
+  "latest": false,
+  "status": "finished",
+  "order": "2026-02-14",
+  "contentVersion": "2026.12.15.1",
+  "dbUrl": "https://cdn.fgogotran.com/story/chocolate-1001900/releases/2026.12.15.1/story.db",
+  "dbSha256": "302cf294fca1300d6431c90a249e9493207a588ddbfb11dd44f08356cefc6769",
+  "dbSize": 159744,
+  "dbGzUrl": "https://cdn.fgogotran.com/story/chocolate-1001900/releases/2026.12.15.1/story.db.gz",
+  "dbGzSize": 39010,
+  "dbGzSha256": "a6c04dd7bf50c13915b37dab5cafa4bd1c3a3f7514358152058e620a8dc69061",
+  "entryCount": 119,
+  "coverage": {
+    "cn": 1,
+    "tw": 1,
+    "en": 1
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "schemaVersion": 1,
+  "minimumAppVersion": "4.1.0",
+  "generatedAt": "2026-12-11T04:37:11.759Z",
+  "chapterId": "chocolate-4000100",
+  "titles": {
+    "jp": "Ｕ－オルガマリー — 所長のお気に入り",
+    "cn": "Ｕ－奥尔加玛丽 — 所长的心头好",
+    "tw": "Ｕ－奧爾加瑪麗 — 所長的心頭好",
+    "en": "U-Olga Marie — The Director's Favorite"
+  },
+  "category": "Valentine",
+  "latest": false,
+  "status": "finished",
+  "order": "2026-02-14",
+  "contentVersion": "2026.12.11.1",
+  "dbUrl": "https://cdn.fgogotran.com/story/chocolate-4000100/releases/2026.12.11.1/story.db",
+  "dbSha256": "d4e1c6c726cee982a4d444952a6ff23e8c961bf790439aff8a754c2a7c150b72",
+  "dbSize": 229376,
+  "dbGzUrl": "https://cdn.fgogotran.com/story/chocolate-4000100/releases/2026.12.11.1/story.db.gz",
+  "dbGzSize": 67547,
+  "dbGzSha256": "1cc039acb3072e6aebc801ba10fa6f649753f702e2b8905690abb80def136514",
+  "entryCount": 176,
+  "coverage": {
+    "cn": 1,
+    "tw": 1,
+    "en": 1
+  }
+}
