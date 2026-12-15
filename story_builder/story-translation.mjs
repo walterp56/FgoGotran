@@ -953,6 +953,39 @@ function isRubyDroppedBySheet(span, sheet, locale) {
   return false;
 }
 
+// Bilibili CN server censorship codes (e.g. 暗匿者042, 狂战士226, 裁定者229)
+// and censored historical Servant pseudo-names that must NEVER replace the
+// uncensored historical names in term_builder/character_names.tsv.
+const CN_CENSORED_CODE_RE =
+  /(?:暗匿者|狂战士|狂阶|裁定者|降临者|剑士|剑阶|枪兵|枪阶|弓兵|弓阶|骑兵|骑阶|魔术师|术阶|杀阶|复仇者|秤阶|盾阶)\s*\d{3}/;
+const CN_CENSORED_SERVANT_ALIASES = [
+  { jp: /呼延灼/, bad: '吾绰', expected: '呼延灼' },
+  { jp: /荊軻|荆轲/, bad: '匕见', expected: '荆轲' },
+  { jp: /呂布|吕布/, bad: '虎狼', expected: '吕布' },
+  { jp: /武則天|武则天|不夜城のアサシン/, bad: '周照', expected: '武则天' },
+  { jp: /哪吒/, bad: '莲偶', expected: '哪吒' },
+  { jp: /項羽|项羽/, bad: '重瞳', expected: '项羽' },
+  { jp: /始皇帝/, bad: '祖政', expected: '始皇帝' },
+  { jp: /虞美人/, bad: '雏罂', expected: '虞美人' },
+  { jp: /赤兎馬|赤兔馬/, bad: '丹驹', expected: '赤兔马' },
+  { jp: /楊貴妃|杨贵妃/, bad: '琰女', expected: '杨贵妃' },
+];
+
+function findCnCensoredName(sourceText, targetVisibleAll) {
+  const codeHit = CN_CENSORED_CODE_RE.exec(targetVisibleAll);
+  if (codeHit) return { bad: codeHit[0], expected: 'uncensored historical name' };
+  for (const rule of CN_CENSORED_SERVANT_ALIASES) {
+    if (
+      rule.jp.test(sourceText) &&
+      targetVisibleAll.includes(rule.bad) &&
+      !targetVisibleAll.includes(rule.expected)
+    ) {
+      return { bad: rule.bad, expected: rule.expected };
+    }
+  }
+  return null;
+}
+
 function findUngenderedHonorific(targetText, locale, ungenderedNames) {
   if (!ungenderedNames?.size || !targetText) return null;
   if (locale === 'cn' || locale === 'tw') {
@@ -1066,6 +1099,10 @@ export function validateTranslation(row, config, translation, glossaryIndex, she
     }
   } else if (locale === 'cn') {
     if (twOnlyChars.test(targetVisibleAll)) errors.push('traditional-chars-in-cn');
+    const censored = findCnCensoredName(sourceText, targetVisibleAll);
+    if (censored) {
+      errors.push(`cn-censored-name: ${censored.bad} (use uncensored ${censored.expected})`);
+    }
     for (const [badForm, info] of glossaryIndex?.crossServer?.twOnlyFormsInCn ?? []) {
       if (targetVisibleAll.includes(badForm)) {
         warnings.push(`tw-name-form-in-cn: ${badForm} (expected ${info.expected})`);

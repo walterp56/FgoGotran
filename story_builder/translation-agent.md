@@ -77,7 +77,12 @@ a generic translation.
    `term_builder/term.tsv` (CN, EN), `term_builder/character_names.tsv` (CN, EN),
    and `term_builder/traditional_glossary_overrides.tsv`
    (reviewed TW spellings) encode official-server terms and names. Use those
-   targets exactly when the source carries that meaning.
+   targets exactly when the source carries that meaning. For CN Chinese
+   historical/mythological Servants, **always use the uncensored historical
+   names in `character_names.tsv`** (`呼延灼`, `武则天`, `始皇帝`, `项羽`,
+   `杨贵妃`, `荆轲`, `吕布`, etc.) and **never** Bilibili CN censored codes or
+   pseudo-names (`吾绰`, `周照`, `祖政`, `匕见`, `暗匿者042`, `狂战士226`,
+   etc.), even when Atlas CN returns them.
 3. **Extrapolate official style for new content.** Newest-chapter terms are not
    listed yet; choose targets that could pass for the official server: same
    naming conventions, punctuation, register, and name order. Record them as

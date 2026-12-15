@@ -710,3 +710,46 @@ test('scaffoldChapterSheet adds Master address locks and qaExtract catches per-s
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('local glossary overrides censored Atlas CN names and validator blocks cn-censored-name without false positives', () => {
+  const maps = {
+    byJp: new Map([
+      ['呼延灼', { cn: '呼延灼', en: 'Huyan Zhuo' }],
+    ]),
+    byNorm: new Map(),
+    twOverrides: new Map(),
+  };
+  // Atlas CN returned censored 吾绰, but curated character_names.tsv wins with 呼延灼
+  assert.deepEqual(
+    fillServantNamesFromGlossary({ jp: '呼延灼', cn: '吾绰', tw: '呼延灼', en: 'Huyan Zhuo' }, maps),
+    { jp: '呼延灼', cn: '呼延灼', tw: '呼延灼', en: 'Huyan Zhuo' },
+  );
+
+  const index = buildGlossaryIndex({});
+  const cnConfig = { label: 'Simplified Chinese' };
+
+  // 1. Censored speaker name 吾绰 -> hard error
+  const r1 = ['呼延灼', '夏！！', '', '', '', '', '', '', 'dialogue', 's1'];
+  const res1 = validateTranslation(r1, cnConfig, { name: '吾绰', dialog: '夏天！！' }, index);
+  assert.ok(res1.errors.some((e) => e.startsWith('cn-censored-name: 吾绰')));
+
+  // 2. Censored dialogue mention 吾绰 -> hard error
+  const r2 = ['', '呼延灼ならやりかねない。', '', '', '', '', '', '', 'choice', 's1'];
+  const res2 = validateTranslation(r2, cnConfig, { name: '', dialog: '我觉得吾绰的话说不定做得出来。' }, index);
+  assert.ok(res2.errors.some((e) => e.startsWith('cn-censored-name: 吾绰')));
+
+  // 3. Numbered class censorship code 暗匿者042 -> hard error
+  const r3 = ['荊軻', '一杯やろう。', '', '', '', '', '', '', 'dialogue', 's1'];
+  const res3 = validateTranslation(r3, cnConfig, { name: '暗匿者042', dialog: '来喝一杯吧。' }, index);
+  assert.ok(res3.errors.some((e) => e.startsWith('cn-censored-name: 暗匿者042')));
+
+  // 4. Ordinary idiom without 呂布 in JP -> zero false positive
+  const r4 = ['マシュ', '敵は猛獣のようです！', '', '', '', '', '', '', 'dialogue', 's1'];
+  const res4 = validateTranslation(r4, cnConfig, { name: '玛修', dialog: '敌人如虎狼般凶猛！' }, index);
+  assert.deepEqual(res4.errors, []);
+
+  // 5. Descriptive 重瞳 alongside uncensored 项羽 -> zero false positive
+  const r5 = ['項羽', '項羽の瞳が光る。', '', '', '', '', '', '', 'dialogue', 's1'];
+  const res5 = validateTranslation(r5, cnConfig, { name: '项羽', dialog: '项羽那双威严的重瞳闪耀着光芒。' }, index);
+  assert.deepEqual(res5.errors, []);
+});

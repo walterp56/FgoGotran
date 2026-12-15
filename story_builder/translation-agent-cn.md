@@ -12,6 +12,14 @@ Full coordinator spec: [translation-agent.md](translation-agent.md).
   fragment. Add nothing; never infer omitted subjects or ownership from speaker
   identity.
 - **Script**: Simplified Chinese only (`traditional-chars-in-cn` is an error).
+- **No Bilibili CN censored / 和谐 servant names (hard error)**: **always**
+  use the uncensored historical names from `term_builder/character_names.tsv`
+  (e.g. `呼延灼`, `武则天`, `始皇帝`, `项羽`, `虞美人`, `杨贵妃`, `荆轲`, `吕布`,
+  `哪吒`, `秦良玉`, `赤兔马`, `司马懿`, `燕青`, `张角`, `太公望`, `黄飞虎`).
+  **Never** output Bilibili CN censored codes (`暗匿者042`, `狂战士226`,
+  `裁定者229`, `降临者275`, etc.) or censored pseudo-names (`吾绰`, `周照`,
+  `祖政`, `匕见`, `虎狼`, `莲偶`, `重瞳`, `雏罂`, `丹驹`, `琰女`), even if
+  Atlas CN metadata or online CN wiki pages use them.
 - **No TW forms or community slang**: never use TW spellings
   (`瑪修·基利艾拉特`, `阿爾托莉亞·潘德拉剛`, `達·文西`, `奥伯隆`, `库·夫林`,
   `美露莘`, `梵谷`) or slang (`种火`/`狗粮`/`农具`).

@@ -139,7 +139,10 @@ export function fillServantNamesFromGlossary(atlasNames, maps) {
   if (out.jp && maps) {
     const rec = maps.byJp?.get(out.jp) ?? maps.byNorm?.get(titleKey(out.jp));
     const twOv = maps.twOverrides?.get(out.jp);
-    if (!out.cn && rec?.cn) out.cn = rec.cn;
+    // Prefer our curated local CN name over Atlas CN so Bilibili CN censored
+    // names (e.g. 呼延灼 -> 吾绰, 武则天 -> 周照, 始皇帝 -> 祖政, 暗匿者042)
+    // never overwrite uncensored historical names in source-inventory.json.
+    if (rec?.cn) out.cn = rec.cn;
     if (!out.en && rec?.en) out.en = rec.en;
     if (!out.tw) {
       if (twOv) out.tw = twOv;
