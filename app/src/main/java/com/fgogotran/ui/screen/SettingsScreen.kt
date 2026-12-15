@@ -2,10 +2,7 @@ package com.fgogotran.ui.screen
 
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,10 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,7 +27,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -75,7 +68,6 @@ import com.fgogotran.ui.component.openAppDownloadPage
 import com.fgogotran.ui.theme.FgoUiColors
 import com.fgogotran.ui.theme.FgoSettingsColors
 import com.fgogotran.ui.theme.FgoUiStyle
-import com.fgogotran.ui.theme.LocalFgoDarkTheme
 import com.fgogotran.update.AppVersionCheckResult
 import com.fgogotran.update.AppVersionInfo
 import com.fgogotran.update.AppVersionManager
@@ -86,28 +78,6 @@ import kotlin.math.roundToInt
 private const val HIDDEN_TOGGLE_TAP_THRESHOLD = 10
 private const val HIDDEN_TOGGLE_TAP_WINDOW_MS = 5_000L
 private const val FLOATING_BUTTON_SIZE_STEP_DP = 2
-
-private data class OcrEngineOption(
-    val engine: String,
-    @DrawableRes val iconRes: Int,
-    val title: String,
-    @StringRes val descriptionRes: Int
-)
-
-private val ocrEngineOptions = listOf(
-    OcrEngineOption(
-        SettingsRepository.OCR_ENGINE_MLKIT,
-        R.drawable.ic_mlkit_japanese_mark,
-        "ML Kit OCR",
-        R.string.settings_auto_3
-    ),
-    OcrEngineOption(
-        SettingsRepository.OCR_ENGINE_PADDLE,
-        R.drawable.ic_paddleocr_mark,
-        "PaddleOCR",
-        R.string.settings_auto_5
-    )
-)
 
 /**
  * Settings page for user-facing configuration and maintenance actions.
@@ -164,7 +134,6 @@ fun SettingsScreen(
         mutableStateOf(SettingsRepository.DEFAULT_FLOATING_BUTTON_SIZE_DP)
     }
     val showOriginalGameText by settingsRepository.showOriginalGameText.collectAsState(initial = false)
-    var ocrEngine by remember { mutableStateOf(SettingsRepository.DEFAULT_OCR_ENGINE) }
     var cacheEnabled by remember { mutableStateOf(true) }
     val translationContextEnabled by settingsRepository.translationContextEnabled.collectAsState(
         initial = SettingsRepository.DEFAULT_TRANSLATION_CONTEXT_ENABLED
@@ -183,13 +152,11 @@ fun SettingsScreen(
     var cacheClearMessage by remember { mutableStateOf("") }
     var pendingUpdate by remember { mutableStateOf<AppVersionInfo?>(null) }
     var showThemePicker by remember { mutableStateOf(false) }
-    var showOcrPicker by remember { mutableStateOf(false) }
     var showLanguagePicker by remember { mutableStateOf(false) }
     var appLanguage by remember { mutableStateOf(AppLanguageManager.getLanguage(context)) }
 
     LaunchedEffect(Unit) {
         floatingButtonSizeDp = settingsRepository.getFloatingButtonSizeDp()
-        ocrEngine = settingsRepository.getOcrEngine()
         cacheEnabled = settingsRepository.cacheEnabled.first()
         debugLoggingEnabled = settingsRepository.debugLoggingEnabled.first()
     }
@@ -315,46 +282,6 @@ fun SettingsScreen(
         )
     }
 
-    if (showOcrPicker) {
-        AlertDialog(
-            onDismissRequest = { showOcrPicker = false },
-            title = { Text(stringResource(R.string.settings_auto_18)) },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .selectableGroup()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ocrEngineOptions.forEach { option ->
-                        val selected = option.engine == ocrEngine
-                        OcrEngineRow(
-                            option = option,
-                            selected = selected,
-                            modifier = Modifier.selectable(selected = selected, role = Role.RadioButton) {
-                                showOcrPicker = false
-                                if (!selected) {
-                                    ocrEngine = option.engine
-                                    scope.launch { settingsRepository.setOcrEngine(option.engine) }
-                                }
-                            }
-                        ) {
-                            RadioButton(selected = selected, onClick = null)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    colors = FgoUiColors.textButtonColors(),
-                    onClick = { showOcrPicker = false }
-                ) {
-                    Text(stringResource(R.string.home_cancel))
-                }
-            }
-        )
-    }
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -400,20 +327,6 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = FgoSettingsColors.supporting
                         )
-                    }
-                }
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                val engine = ocrEngineOptions.first {
-                    it.engine == SettingsRepository.normalizeOcrEngine(ocrEngine)
-                }
-                SettingsDestination(
-                    iconRes = R.drawable.ic_settings_document_scanner,
-                    title = stringResource(R.string.settings_auto_18),
-                    onClick = { showOcrPicker = true }
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Image(painterResource(engine.iconRes), contentDescription = null, modifier = Modifier.size(20.dp))
-                        Text(engine.title, style = MaterialTheme.typography.bodyMedium, color = FgoSettingsColors.supporting)
                     }
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
@@ -721,52 +634,6 @@ fun SettingsScreen(
                     SettingsChevron()
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun OcrEngineRow(
-    option: OcrEngineOption,
-    modifier: Modifier,
-    selected: Boolean = false,
-    trailingContent: @Composable () -> Unit
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.small,
-        color = if (selected) {
-            FgoUiColors.optionContainer(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f), selected = true)
-        } else {
-            FgoUiColors.optionContainer(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
-        },
-        border = if (LocalFgoDarkTheme.current) null else BorderStroke(
-            1.dp, FgoUiColors.controlOutline(MaterialTheme.colorScheme.outline, selected = selected)
-        )
-    ) {
-        Row(
-            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Image(
-                painter = painterResource(id = option.iconRes),
-                contentDescription = null,
-                modifier = Modifier.size(28.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    option.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    stringResource(option.descriptionRes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FgoUiColors.text(darkAlpha = 0.62f, secondary = true)
-                )
-            }
-            trailingContent()
         }
     }
 }

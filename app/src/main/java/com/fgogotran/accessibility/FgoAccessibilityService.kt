@@ -49,11 +49,9 @@ import com.fgogotran.ocr.ChoiceOcrContext
 import com.fgogotran.ocr.DialogueRubyLayout
 import com.fgogotran.ocr.FgoStoryTextPalette
 import com.fgogotran.ocr.OcrEngine
-import com.fgogotran.ocr.OcrEngineId
 import com.fgogotran.ocr.OcrContentKind
 import com.fgogotran.ocr.OcrCharacterPosition
 import com.fgogotran.ocr.OcrInputScale
-import com.fgogotran.ocr.OcrTextCorrector
 import com.fgogotran.ocr.OcrTextLine
 import com.fgogotran.overlay.BackgroundDetector
 import com.fgogotran.overlay.DialogueMarkerReport
@@ -1827,7 +1825,7 @@ class FgoAccessibilityService : AccessibilityService() {
                 cropHeight = cropBitmap.height
             )
             val cropSourceLines = cropSourceLines(cropLines)
-            val sourceText = cropSourceText(cropSourceLines, ocrResult.fullText, ocrResult.engine)
+            val sourceText = cropSourceText(cropSourceLines, ocrResult.fullText)
             val ocrDuration = SystemClock.elapsedRealtime() - ocrStartedAt
             logTranslationDebugText("Crop OCR fullText", ocrResult.fullText.trim())
             logTranslationDebugText("Crop source text", sourceText)
@@ -1985,12 +1983,10 @@ class FgoAccessibilityService : AccessibilityService() {
 
     private fun cropSourceText(
         lines: List<OcrTextLine>,
-        fullText: String,
-        ocrEngine: OcrEngineId
+        fullText: String
     ): String {
-        val sourceText = lines.joinToString("\n") { it.text.trim() }.trim()
+        return lines.joinToString("\n") { it.text.trim() }.trim()
             .ifBlank { fullText.trim() }
-        return correctMlKitOcrSourceText(sourceText, "CROP", ocrEngine)
     }
 
     private suspend fun processVoiceOnlyScreen(
@@ -4058,25 +4054,12 @@ class FgoAccessibilityService : AccessibilityService() {
             TextRegion.CHOICE_BUTTON -> dialogueSource?.translationText.orEmpty()
             TextRegion.NAME_LABEL -> nameLabelSourceText(region.lines)
         }
-        val corrected = when (region.region) {
-            TextRegion.NAME_LABEL -> rawText
-            TextRegion.DIALOGUE_BOX,
-            TextRegion.CHOICE_BUTTON -> correctMlKitOcrSourceText(
-                sourceText = rawText,
-                label = region.region.name,
-                ocrEngine = region.ocrEngine
-            )
-        }
         // Keep the full OCR source for rendering, history and scene identity. Ruby filtering is
         // applied only to a request copy in translateSceneSource(), never to recognised regions.
-        val sourceText = corrected
+        val sourceText = rawText
         if (sourceText.isBlank()) return null
         val voiceText = if (needVoiceText && region.region == TextRegion.DIALOGUE_BOX) {
-            correctMlKitOcrSourceText(
-                sourceText = dialogueSource?.voiceText.orEmpty(),
-                label = "${region.region.name}_VOICE",
-                ocrEngine = region.ocrEngine
-            )
+            dialogueSource?.voiceText.orEmpty()
         } else {
             ""
         }
@@ -4318,20 +4301,6 @@ class FgoAccessibilityService : AccessibilityService() {
             "Name OCR may be clipped by the plate boundary: lineRight=$right, " +
                 "region=${ocrRegion.flattenToString()}, plate=${plate.flattenToString()}"
         )
-    }
-
-    private fun correctMlKitOcrSourceText(
-        sourceText: String,
-        label: String,
-        ocrEngine: OcrEngineId
-    ): String {
-        if (ocrEngine != OcrEngineId.ML_KIT) return sourceText
-
-        val corrected = OcrTextCorrector.correct(sourceText)
-        if (corrected != sourceText) {
-            FgoLogger.debug(tag, "ML Kit OCR correction ($label): $sourceText -> $corrected")
-        }
-        return corrected
     }
 
     /**

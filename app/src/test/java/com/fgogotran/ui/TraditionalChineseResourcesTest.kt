@@ -22,11 +22,13 @@ class TraditionalChineseResourcesTest {
     }
 
     @Test
-    fun `retired annotation controls have no localized strings`() {
+    fun `retired annotation and OCR engine controls have no localized strings`() {
         for (folder in listOf("values", "values-b+zh+Hant", "values-en")) {
             val keys = resources(folder).keys
             assertFalse(keys.any { it.startsWith("settings_ruby_example_") }, folder)
-            assertFalse("settings_auto_7" in keys, folder)
+            for (retired in listOf("settings_auto_3", "settings_auto_5", "settings_auto_6", "settings_auto_7", "settings_auto_18")) {
+                assertFalse(retired in keys, "$folder/$retired")
+            }
         }
     }
 
@@ -64,7 +66,6 @@ class TraditionalChineseResourcesTest {
             "settings_auto_37" to "清除緩存",
             "settings_auto_38" to "錯誤紀錄",
             "settings_auto_42" to "已儲存",
-            "settings_auto_6" to "選擇適合的 OCR（光學字元辨識）引擎",
             "guide_auto_40" to "裁切",
             "guide_auto_44" to "戰",
             "voice_auto_20" to "儲存 Azure 設定",

@@ -250,10 +250,7 @@
     <string name="guide_auto_43">A</string>
     <string name="guide_auto_44">B</string>
     <string name="settings_auto_1">Provides recent scene context using Japanese text and its translation; disable if the model misreads earlier text; increases token usage on cloud APIs.</string>
-    <string name="settings_auto_3">Fast startup and low power use. Recognizes on-device with Google ML Kit.</string>
     <string name="settings_auto_4">Identical source text reuses the previous translation for speed.\nClear the cache if you see stale translations.</string>
-    <string name="settings_auto_5">Default engine. High accuracy and broad recognition, but CPU-intensive.</string>
-    <string name="settings_auto_6">Choose the OCR engine</string>
     <string name="settings_auto_8">Sakura: local rules</string>
     <string name="settings_auto_9">For debugging and troubleshooting.</string>
     <string name="settings_auto_10">Foreground detection restored</string>
@@ -264,7 +261,6 @@
     <string name="settings_auto_15">Foreground test enabled</string>
     <string name="settings_auto_16">Check for updates</string>
     <string name="settings_auto_17">Failed to clear cache</string>
-    <string name="settings_auto_18">OCR engine</string>
     <string name="settings_auto_19">Example: Fujimaru Ritsuka</string>
     <string name="settings_auto_20">Live voice subtitles</string>
     <string name="settings_auto_21">Open voice settings</string>

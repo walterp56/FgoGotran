@@ -179,8 +179,6 @@ class SettingsRepository @Inject constructor(
         const val AI_VOICE_MASTER_MALE = "male"
         const val AI_VOICE_MASTER_FEMALE = "female"
         const val DEFAULT_AI_VOICE_MASTER_VOICE = AI_VOICE_MASTER_MALE
-        const val OCR_ENGINE_MLKIT = "mlkit"
-        const val OCR_ENGINE_MLKIT_CHINESE = "mlkit_chinese"
         const val OCR_ENGINE_PADDLE = "paddle"
         const val DEFAULT_OCR_ENGINE = OCR_ENGINE_PADDLE
 
@@ -249,7 +247,6 @@ class SettingsRepository @Inject constructor(
             BACKEND_CUSTOM_OPENAI
         )
         private val SUPPORTED_TRANSLATION_MODES = setOf("MANUAL", "SEMI_AUTO", "AUTO")
-        private val SUPPORTED_OCR_ENGINES = setOf(OCR_ENGINE_MLKIT, OCR_ENGINE_PADDLE)
         private val SUPPORTED_GAME_SERVERS =
             setOf(GAME_SERVER_JP, GAME_SERVER_CN, GAME_SERVER_TW, GAME_SERVER_EN)
         private val SUPPORTED_PLAYER_GENDERS = setOf(
@@ -269,12 +266,8 @@ class SettingsRepository @Inject constructor(
         fun normalizePlayerGender(gender: String): String =
             gender.takeIf { it in SUPPORTED_PLAYER_GENDERS } ?: DEFAULT_PLAYER_GENDER
 
-        fun normalizeOcrEngine(engine: String): String =
-            when (engine) {
-                OCR_ENGINE_MLKIT_CHINESE -> OCR_ENGINE_MLKIT
-                in SUPPORTED_OCR_ENGINES -> engine
-                else -> DEFAULT_OCR_ENGINE
-            }
+        // Legacy stored values ("mlkit", "mlkit_chinese") normalize to PaddleOCR on upgrade.
+        fun normalizeOcrEngine(engine: String): String = OCR_ENGINE_PADDLE
 
         fun normalizeAiVoiceVolumePercent(volumePercent: Int): Int =
             volumePercent.coerceIn(MIN_AI_VOICE_VOLUME_PERCENT, MAX_AI_VOICE_VOLUME_PERCENT)
@@ -304,10 +297,7 @@ class SettingsRepository @Inject constructor(
                 else -> AI_VOICE_MASTER_MALE
             }
 
-        fun ocrEngineDisplayName(engine: String): String = when (normalizeOcrEngine(engine)) {
-            OCR_ENGINE_PADDLE -> "PaddleOCR PP-OCRv6"
-            else -> "ML Kit OCR"
-        }
+        fun ocrEngineDisplayName(engine: String): String = "PaddleOCR PP-OCRv6"
 
         fun normalizeFloatingButtonSizeDp(sizeDp: Int): Int =
             sizeDp.coerceIn(MIN_FLOATING_BUTTON_SIZE_DP, MAX_FLOATING_BUTTON_SIZE_DP)

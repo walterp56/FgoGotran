@@ -207,8 +207,6 @@ class SettingsWorkflowUiTest {
         text(R.string.settings_auto_27).performScrollTo().performClick()
         text(R.string.settings_master_profile_title).performScrollTo().assertIsDisplayed()
         back()
-        text(R.string.settings_auto_18).performScrollTo().performClick()
-        text(R.string.home_cancel).performClick()
         text(R.string.settings_auto_38).performScrollTo().performClick()
         text(R.string.diagnostic_export_txt).assertExists()
         back()
@@ -508,7 +506,7 @@ class SettingsWorkflowUiTest {
                 {}, { 0 }, {}, {}, {}, {}, {}
             )
         }) { localized, width ->
-            for (id in listOf(R.string.settings_auto_24, R.string.settings_auto_18, R.string.settings_auto_27,
+            for (id in listOf(R.string.settings_auto_24, R.string.settings_auto_27,
                 R.string.settings_auto_30, R.string.ui_language_title, R.string.app_theme_title, R.string.settings_auto_38)) {
                 val matches = hasText(localized.getString(id)) and hasClickAction()
                 check(compose.onAllNodes(matches).fetchSemanticsNodes().size == 1) {

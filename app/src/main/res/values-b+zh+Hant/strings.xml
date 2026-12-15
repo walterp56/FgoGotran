@@ -251,10 +251,7 @@
     <string name="guide_auto_43">全</string>
     <string name="guide_auto_44">戰</string>
     <string name="settings_auto_1">提供最近場景的日文與譯文對照；模型誤譯前文時可關閉；會增加Token消耗(雲端API)</string>
-    <string name="settings_auto_3">啟動快，耗電低。由 Google ML Kit 在本機辨識。</string>
     <string name="settings_auto_4">相同原文可直接使用上次翻譯，速度更快；\n遇到舊譯文時可以清除緩存。</string>
-    <string name="settings_auto_5">預設引擎。準確度高，辨識範圍廣。依賴 CPU 算力。</string>
-    <string name="settings_auto_6">選擇適合的 OCR（光學字元辨識）引擎</string>
     <string name="settings_auto_8">Sakura：本機規則</string>
     <string name="settings_auto_9">用於除錯和排查問題。</string>
     <string name="settings_auto_10">前景偵測已恢復正常</string>
@@ -265,7 +262,6 @@
     <string name="settings_auto_15">前景測試已開啟</string>
     <string name="settings_auto_16">手動檢查新版本</string>
     <string name="settings_auto_17">清除緩存失敗</string>
-    <string name="settings_auto_18">OCR 引擎</string>
     <string name="settings_auto_19">例：藤丸立香</string>
     <string name="settings_auto_20">即時語音字幕</string>
     <string name="settings_auto_21">開啟語音設定</string>

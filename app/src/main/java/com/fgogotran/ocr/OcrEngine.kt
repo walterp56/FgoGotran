@@ -40,9 +40,6 @@ data class OcrTextLine(
 data class OcrCharacterPosition(val text: String, val centerX: Float)
 
 enum class OcrEngineId {
-    ML_KIT,
-    ML_KIT_CHINESE,
-    ML_KIT_LATIN,
     PADDLE_OCR,
     UNKNOWN
 }
@@ -85,16 +82,14 @@ internal interface OcrProvider {
 }
 
 /**
- * User-selectable OCR facade.
+ * Local OCR facade backed by PaddleOCR PP-OCRv6.
  *
- * The accessibility pipeline depends on this class only. Individual engines are
- * swapped behind the same [warmUp] and [recognize] contract so mode-specific OCR
- * handling keeps using the existing [OcrResult] shape.
+ * The accessibility pipeline depends on this class only so mode-specific OCR
+ * handling keeps using the existing [OcrResult] contract.
  */
 @Singleton
 class OcrEngine @Inject constructor(
     @ApplicationContext private val appContext: Context,
-    private val settingsRepository: SettingsRepository,
     private val diagnosticEventStore: DiagnosticEventStore
 ) {
     private val tag = "OCR"
@@ -255,39 +250,19 @@ class OcrEngine @Inject constructor(
         )
     }
 
-    private suspend fun selectedProviderLocked(): OcrProvider {
-        val requestedEngine = settingsRepository.getOcrEngine()
-        val mlKitScript = if (requestedEngine == SettingsRepository.OCR_ENGINE_MLKIT) {
-            val gameServer = SettingsRepository.normalizeGameServer(settingsRepository.getGameServer())
-            when (gameServer) {
-                SettingsRepository.GAME_SERVER_JP -> MlKitOcrScript.JAPANESE
-                SettingsRepository.GAME_SERVER_EN -> MlKitOcrScript.LATIN
-                else -> MlKitOcrScript.CHINESE
-            }
-        } else {
-            null
-        }
-        val providerKey = mlKitScript
-            ?.let { "${SettingsRepository.OCR_ENGINE_MLKIT}:${it.name}" }
-            ?: requestedEngine
+    private fun selectedProviderLocked(): OcrProvider {
         val existingProvider = activeProvider
-        if (existingProvider != null && providerKey == activeEngine) {
+        if (existingProvider != null) {
             return existingProvider
         }
 
-        existingProvider?.close()
-        val nextProvider = when (requestedEngine) {
-            SettingsRepository.OCR_ENGINE_PADDLE -> PaddleOcrProvider(appContext)
-            else -> MlKitOcrProvider(mlKitScript ?: MlKitOcrScript.JAPANESE)
-        }
-        activeEngine = providerKey
+        val engine = SettingsRepository.OCR_ENGINE_PADDLE
+        val nextProvider = PaddleOcrProvider(appContext)
+        activeEngine = engine
         activeProvider = nextProvider
-        val displayName = mlKitScript
-            ?.let { "${SettingsRepository.ocrEngineDisplayName(requestedEngine)} (${it.modelLabel})" }
-            ?: SettingsRepository.ocrEngineDisplayName(requestedEngine)
         FgoLogger.info(
             tag,
-            "OCR engine selected: $displayName"
+            "OCR engine selected: ${SettingsRepository.ocrEngineDisplayName(engine)}"
         )
         return nextProvider
     }

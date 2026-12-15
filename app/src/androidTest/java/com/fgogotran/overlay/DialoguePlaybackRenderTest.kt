@@ -24,7 +24,7 @@ import java.util.Locale
 /** Real Android font/ruby/bitmap checks. No OCR, network, service or paid translation calls. */
 class DialoguePlaybackRenderTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
-    private fun region(kind: TextRegion, box: Rect) = ClassifiedRegion(kind, emptyList(), box, OcrEngineId.ML_KIT,
+    private fun region(kind: TextRegion, box: Rect) = ClassifiedRegion(kind, emptyList(), box, OcrEngineId.PADDLE_OCR,
         sourcePlateBounds = if (kind == TextRegion.NAME_LABEL) Rect(box) else null,
         sourceNameTextBounds = if (kind == TextRegion.NAME_LABEL) Rect(90, 755, 380, 815) else null)
     private fun instructions(locale: String, bilingual: Boolean, long: Boolean = false): List<RenderInstruction> {

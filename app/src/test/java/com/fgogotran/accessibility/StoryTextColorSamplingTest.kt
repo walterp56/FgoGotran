@@ -40,13 +40,11 @@ class StoryTextColorSamplingTest {
         BitmapFactory.decodeStream(it)!!.apply { density = Bitmap.DENSITY_NONE }
     }
 
-    @Test fun `original blue name and dialogue crops select blue for either OCR engine`() {
+    @Test fun `original blue name and dialogue crops select blue`() {
         for ((name, kind) in listOf("name" to TextRegion.NAME_LABEL, "dialogue" to TextRegion.DIALOGUE_BOX)) {
             val bitmap = fixture(name)
             try {
-                for (engine in listOf(OcrEngineId.PADDLE_OCR, OcrEngineId.ML_KIT)) {
-                    assertEquals(blue, sample(bitmap, kind, engine), "$name/$engine")
-                }
+                assertEquals(blue, sample(bitmap, kind, OcrEngineId.PADDLE_OCR), name)
             } finally { bitmap.recycle() }
         }
     }

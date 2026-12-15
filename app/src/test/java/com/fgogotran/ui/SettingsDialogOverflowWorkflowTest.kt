@@ -39,24 +39,6 @@ class SettingsDialogOverflowWorkflowTest {
     }
 
     @Test
-    fun `OCR descriptions scroll while selection persistence and cancel remain unchanged`() {
-        val settings = source("ui/screen/SettingsScreen.kt")
-        val picker = settings.substringAfter("if (showOcrPicker) {").substringBefore("\n    Scaffold(")
-        assertScrollableBody(picker)
-        assertTrue(picker.substringBefore("text = {").contains("R.string.settings_auto_18"))
-        assertTrue(dialogBody(picker).contains("settingsRepository.setOcrEngine(option.engine)"))
-        assertTrue(dialogBody(picker).contains("showOcrPicker = false"))
-        assertTrue(picker.substringAfter("confirmButton = {").contains("showOcrPicker = false"))
-        assertFalse(dialogBody(picker).contains("R.string.home_cancel"))
-        assertTrue(dialogBody(picker).contains("Arrangement.spacedBy(10.dp)"))
-        assertOrdered(settings.substringAfter("private val ocrEngineOptions = listOf("),
-            "SettingsRepository.OCR_ENGINE_MLKIT", "SettingsRepository.OCR_ENGINE_PADDLE")
-        val row = function(settings, "OcrEngineRow")
-        assertTrue(row.contains("stringResource(option.descriptionRes)"))
-        assertTrue(row.contains(".heightIn(min = 48.dp)"))
-    }
-
-    @Test
     fun `gender picker has its own scroll state and keeps both selection callbacks`() {
         val settings = source("ui/screen/TranslationPreferencesScreen.kt")
         val picker = function(settings, "PlayerGenderSelector")
@@ -129,7 +111,6 @@ class SettingsDialogOverflowWorkflowTest {
             source("ui/component/LanguagePickerDialog.kt"),
             source("ui/component/ThemePickerDialog.kt"),
             function(source("ui/screen/HomeScreen.kt"), "ServerChoiceDialog"),
-            source("ui/screen/SettingsScreen.kt").substringAfter("if (showOcrPicker) {").substringBefore("\n    Scaffold("),
             function(source("ui/screen/TranslationPreferencesScreen.kt"), "PlayerGenderSelector")
         )
         for (picker in pickers) {

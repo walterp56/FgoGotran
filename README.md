@@ -28,7 +28,7 @@ FgoGotran is an Android floating translation tool for **Fate/Grand Order JP stor
 
 - Floating translation overlay for story dialogue, choices, and speaker names.
 - Manual, semi-automatic, automatic, crop, summon subtitle, and battle subtitle modes.
-- ML Kit and PaddleOCR engines with selectable OCR behavior.
+- Local PaddleOCR PP-OCRv6 engine for on-device Japanese, Chinese, and English text recognition.
 - Online terminology database updated from the CDN.
 - Glossary/RAG protection for character names, classes, Noble Phantasms, places, and other official terms.
 - Translation cache with a session LOG for reviewing recognized and translated text.
