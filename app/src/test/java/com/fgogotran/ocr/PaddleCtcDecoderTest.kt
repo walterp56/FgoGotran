@@ -112,6 +112,32 @@ class PaddleCtcDecoderTest {
         }
     }
 
+    @Test
+    fun `high confidence blank steps advance buffer without copying full class row`() {
+        val dict = buildPaddleDictionary(listOf("A", "B"))
+        val classCount = dict.size
+        val data = floatArrayOf(
+            0.98f, 0.01f, 0.005f, 0.005f,
+            0.95f, 0.02f, 0.02f, 0.01f
+        )
+        val buffer = FloatBuffer.wrap(data)
+        val sentinel = -7f
+        val stepValues = FloatArray(classCount) { sentinel }
+
+        val tokens = decodeCtcSoftmax(
+            outputBuffer = buffer,
+            stepValues = stepValues,
+            sequenceLength = 2,
+            classCount = classCount,
+            imageWidth = 40,
+            dictionary = dict
+        )
+
+        assertEquals(emptyList(), tokens)
+        assertEquals(data.size, buffer.position())
+        assertEquals(List(classCount) { sentinel }, stepValues.toList())
+    }
+
     private fun bruteForceCtcDecode(
         values: FloatArray,
         sampleOffset: Int,

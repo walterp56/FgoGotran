@@ -8,6 +8,9 @@ import com.fgogotran.ocr.OcrEngineId
 import com.fgogotran.ocr.OcrTextLine
 import com.fgogotran.overlay.ClassifiedRegion
 import com.fgogotran.overlay.TextRegion
+import com.fgogotran.util.FramePixelReader
+import com.fgogotran.util.framePixels
+import com.fgogotran.util.read
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -149,5 +152,46 @@ class StoryTextColorSamplingTest {
             assertTrue(bounds.width() > 0 && bounds.height() > 0)
             assertTrue(bounds.left > 0 && bounds.right < bitmap.width)
         } finally { bitmap.recycle() }
+    }
+
+    @Test fun `red dialogue ratio reuses cached frame pixels with identical results for red and neutral text`() {
+        val method = FgoAccessibilityService::class.java.getDeclaredMethod(
+            "redDialogueTextPixelRatio",
+            Bitmap::class.java,
+            Rect::class.java,
+            FramePixelReader::class.java
+        ).apply { isAccessible = true }
+
+        val redBitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
+        val neutralBitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
+        try {
+            redBitmap.eraseColor(0xff101824.toInt())
+            neutralBitmap.eraseColor(0xff101824.toInt())
+            for (y in 10 until 50) for (x in 10 until 110) {
+                redBitmap.setPixel(x, y, Color.rgb(225, 45, 45))
+                neutralBitmap.setPixel(x, y, Color.rgb(240, 240, 240))
+            }
+            val dialogueBounds = Rect(0, 0, 120, 60)
+
+            var copyCount = 0
+            val cachedReader = FramePixelReader(redBitmap.width, redBitmap.height) { pixels, b ->
+                copyCount++
+                redBitmap.getPixels(pixels, 0, b.width, b.left, b.top, b.width, b.height)
+            }
+            cachedReader.read(dialogueBounds)
+            assertEquals(1, copyCount)
+
+            val cachedRedRatio = method.invoke(service, redBitmap, dialogueBounds, cachedReader) as Float
+            val freshRedRatio = method.invoke(service, redBitmap, dialogueBounds, redBitmap.framePixels()) as Float
+            assertEquals(1, copyCount, "Cached dialogue pixels should be reused without a second copy")
+            assertTrue(cachedRedRatio > 0f)
+            assertEquals(freshRedRatio, cachedRedRatio)
+
+            val neutralRatio = method.invoke(service, neutralBitmap, dialogueBounds, neutralBitmap.framePixels()) as Float
+            assertEquals(0f, neutralRatio)
+        } finally {
+            redBitmap.recycle()
+            neutralBitmap.recycle()
+        }
     }
 }

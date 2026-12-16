@@ -32,13 +32,34 @@ internal object DialogueAnnotationCleaner {
         val bottom: Int,
         val pixelCount: Int,
         // Retained only for fixed dialogue: mask this component, not its entire rectangle/band.
-        val pixelIndices: List<Int> = emptyList()
+        val pixelIndices: IntArray = EMPTY_PIXEL_INDICES
     ) {
         val width: Int get() = right - left
         val height: Int get() = bottom - top
         val centerX: Float get() = (left + right) / 2f
         val centerY: Float get() = (top + bottom) / 2f
         val fillRatio: Float get() = pixelCount.toFloat() / (width * height).coerceAtLeast(1)
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Component) return false
+            return left == other.left &&
+                top == other.top &&
+                right == other.right &&
+                bottom == other.bottom &&
+                pixelCount == other.pixelCount &&
+                pixelIndices.contentEquals(other.pixelIndices)
+        }
+
+        override fun hashCode(): Int {
+            var result = left
+            result = 31 * result + top
+            result = 31 * result + right
+            result = 31 * result + bottom
+            result = 31 * result + pixelCount
+            result = 31 * result + pixelIndices.contentHashCode()
+            return result
+        }
     }
 
     private data class MainEvidence(
@@ -230,7 +251,7 @@ internal object DialogueAnnotationCleaner {
 
             if (count >= MIN_COMPONENT_PIXELS) {
                 components += Component(left, top, right, bottom, count,
-                    if (retainPixelIndices) queue.take(tail) else emptyList())
+                    if (retainPixelIndices) queue.copyOf(tail) else EMPTY_PIXEL_INDICES)
             }
         }
         return components
@@ -429,4 +450,5 @@ internal object DialogueAnnotationCleaner {
     private const val MASK_PADDING = 2
     private const val RUBY_NEIGHBOUR_HORIZONTAL_RATIO = 1.50f
     private const val RUBY_NEIGHBOUR_VERTICAL_RATIO = 0.75f
+    private val EMPTY_PIXEL_INDICES = IntArray(0)
 }

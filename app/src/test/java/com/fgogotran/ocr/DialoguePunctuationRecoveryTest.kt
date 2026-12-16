@@ -281,6 +281,52 @@ class DialoguePunctuationRecoveryTest {
         assertTrue(Fixture().recover().lines.isEmpty())
     }
 
+    @Test
+    fun `recovering ellipsis before an already recognized period does not duplicate the period`() {
+        val fixture = Fixture(width = 480)
+        fixture.glyph(20, 42, 55, 90)
+        fixture.glyph(65, 42, 100, 90)
+        fixture.dots(120, 65)
+        fixture.ring(191, 73, 10)
+
+        val periodOnly = line("本文。", 15, 42, 205, 90,
+            token("本", 38f), token("文", 82f), token("。", 196f))
+        assertEquals("本文……。", fixture.recover(periodOnly).lines.single().text)
+
+        val missingAll = line("本文", 15, 42, 105, 90, token("本", 38f), token("文", 82f))
+        assertEquals("本文……。", fixture.recover(missingAll).lines.single().text)
+
+        val partialPause = line("本文…。", 15, 42, 205, 90,
+            token("本", 38f), token("文", 82f), token("…", 150f), token("。", 196f))
+        assertEquals("本文……。", fixture.recover(partialPause).lines.single().text)
+    }
+
+    @Test
+    fun `edge recovered quotes preserve interior character positions for emphasis mapping`() {
+        val body = "どちらを選んでもいい。"
+        val tightTokens = body.mapIndexed { index, ch -> token(ch.toString(), 40f + index * 32f) }
+
+        val opened = DialoguePunctuationRecovery.tokensForText("『$body", tightTokens)
+        assertEquals("『$body", opened.joinToString("") { it.text })
+        assertEquals(tightTokens.map { it.centerX }, opened.drop(1).map { it.centerX })
+        val openedRanges = EmphasisRangeMapper.map(
+            text = "『$body",
+            positions = opened.map { OcrCharacterPosition(it.text, it.centerX) },
+            dots = listOf(OcrEmphasisDot(40f, 40f, 88f), OcrEmphasisDot(40f + 4 * 32f, 40f, 88f)),
+            top = 40,
+            bottom = 88
+        )
+        assertEquals(listOf("ど", "選"), openedRanges.map { "『$body".substring(it.start, it.endExclusive) })
+
+        val wrapped = DialoguePunctuationRecovery.tokensForText("『$body』", tightTokens)
+        assertEquals("『$body』", wrapped.joinToString("") { it.text })
+        assertEquals(tightTokens.map { it.centerX }, wrapped.subList(1, wrapped.size - 1).map { it.centerX })
+
+        // Controls: word changes or non-edge words must still be rejected.
+        assertTrue(DialoguePunctuationRecovery.tokensForText("『別を選んでもいい。", tightTokens).isEmpty())
+        assertTrue(DialoguePunctuationRecovery.tokensForText("${body}別", tightTokens).isEmpty())
+    }
+
     private fun token(text: String, x: Float) = DialoguePunctuationRecovery.Token(text, x)
     private fun line(text: String, l: Int, t: Int, r: Int, b: Int, vararg tokens: DialoguePunctuationRecovery.Token) =
         DialoguePunctuationRecovery.Line(text, DialoguePunctuationRecovery.Bounds(l, t, r, b), 0.9f, tokens.toList())

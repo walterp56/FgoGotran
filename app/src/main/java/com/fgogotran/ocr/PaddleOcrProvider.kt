@@ -2061,10 +2061,13 @@ internal fun decodeCtcSoftmax(
     var previousIndex = -1
 
     for (step in 0 until sequenceLength) {
-        outputBuffer.get(stepValues, 0, classCount)
+        val stepStart = outputBuffer.position()
         var bestIndex = 0
-        var bestValue = stepValues[0]
-        if (bestValue <= CTC_SOFTMAX_FAST_SKIP_THRESHOLD) {
+        var bestValue = outputBuffer.get(stepStart)
+        if (bestValue > CTC_SOFTMAX_FAST_SKIP_THRESHOLD) {
+            outputBuffer.position(stepStart + classCount)
+        } else {
+            outputBuffer.get(stepValues, 0, classCount)
             var seenSum = bestValue.toDouble()
             for (classIndex in 1 until classCount) {
                 val value = stepValues[classIndex]

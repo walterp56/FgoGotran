@@ -2190,7 +2190,7 @@ class FgoAccessibilityService : AccessibilityService() {
         var ready = false
         try {
             val regions = recognizeDialogueRegions(
-                source, screenRegions, allowRedTextFallback = true, useVoiceOnlyNameCache = true
+                source, screenRegions, allowRedTextFallback = true, useVoiceOnlyNameCache = true, pixels = frame.pixels
             )
             val scene = sceneSourceFor(regions, source)?.takeIf { it.hasDialogue }
             if (scene == null || (completion.byFallback && isSuspiciousFallbackOcr(regions, source.width, source.height))) {
@@ -2644,7 +2644,8 @@ class FgoAccessibilityService : AccessibilityService() {
             recognizeDialogueRegions(
                 source,
                 screenRegions,
-                allowRedTextFallback = true
+                allowRedTextFallback = true,
+                pixels = frame.pixels
             )
         } catch (error: Throwable) {
             storyOcrVisualGate.completeRecognition(
@@ -2917,7 +2918,8 @@ class FgoAccessibilityService : AccessibilityService() {
             recognizeDialogueRegions(
                 source,
                 screenRegions,
-                allowRedTextFallback = true
+                allowRedTextFallback = true,
+                pixels = frame.pixels
             )
         } catch (error: Throwable) {
             storyOcrVisualGate.completeRecognition(
@@ -5689,7 +5691,8 @@ class FgoAccessibilityService : AccessibilityService() {
         source: Bitmap,
         screenRegions: FgoScreenRegions,
         allowRedTextFallback: Boolean = false,
-        useVoiceOnlyNameCache: Boolean = false
+        useVoiceOnlyNameCache: Boolean = false,
+        pixels: FramePixelReader = source.framePixels()
     ): List<ClassifiedRegion> {
         // A measured name-plate edge is the width authority for name OCR. Name and dialogue must not
         // share an OCR bitmap: even when their result boxes are classified separately, a shared
@@ -5732,7 +5735,8 @@ class FgoAccessibilityService : AccessibilityService() {
             source = source,
             dialogueBounds = screenRegions.dialogue,
             dialogueRenderBounds = screenRegions.dialogueRender,
-            regions = regions
+            regions = regions,
+            pixels = pixels
         )
     }
 
@@ -5794,9 +5798,10 @@ class FgoAccessibilityService : AccessibilityService() {
         source: Bitmap,
         dialogueBounds: Rect,
         dialogueRenderBounds: Rect,
-        regions: List<ClassifiedRegion>
+        regions: List<ClassifiedRegion>,
+        pixels: FramePixelReader = source.framePixels()
     ): List<ClassifiedRegion> {
-        val redPixelRatio = redDialogueTextPixelRatio(source, dialogueBounds)
+        val redPixelRatio = redDialogueTextPixelRatio(source, dialogueBounds, pixels)
         if (redPixelRatio <= 0f) return regions
 
         val normalDialogue = regions.firstOrNull { it.region == TextRegion.DIALOGUE_BOX }
@@ -6309,7 +6314,11 @@ class FgoAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun redDialogueTextPixelRatio(source: Bitmap, dialogueBounds: Rect): Float {
+    private fun redDialogueTextPixelRatio(
+        source: Bitmap,
+        dialogueBounds: Rect,
+        pixels: FramePixelReader = source.framePixels()
+    ): Float {
         val bounds = Rect(dialogueBounds)
         if (!bounds.intersect(0, 0, source.width, source.height) ||
             bounds.width() <= 0 ||
@@ -6318,6 +6327,7 @@ class FgoAccessibilityService : AccessibilityService() {
             return 0f
         }
 
+        val regionPixels = pixels.read(bounds)
         var redPixels = 0
         var totalSamples = 0
         var y = bounds.top
@@ -6325,7 +6335,7 @@ class FgoAccessibilityService : AccessibilityService() {
             var x = bounds.left
             while (x < bounds.right) {
                 totalSamples++
-                if (isLikelyRedDialogueTextPixel(source.getPixel(x, y))) {
+                if (isLikelyRedDialogueTextPixel(regionPixels.getPixel(x, y))) {
                     redPixels++
                 }
                 x += RED_DIALOGUE_SCAN_STEP

@@ -51,9 +51,29 @@ internal object DialoguePunctuationRecovery {
         val baselineY: Float = bounds.centerY
     )
 
-    /** Keep existing words/punctuation authoritative when a bounded retry adds a pause token. */
+    /** Keep existing words/punctuation authoritative when edge or retry recovery adds punctuation. */
     fun tokensForText(text: String, tokens: List<Token>): List<Token> {
-        var cursor = 0
+        matchTokens(text, startIndex = 0, tokens)?.takeIf { it.second == text.length }?.let { return it.first }
+        if (tokens.isEmpty()) return emptyList()
+
+        var prefixEnd = 0
+        while (prefixEnd < text.length) {
+            val matched = matchTokens(text, prefixEnd, tokens)
+            if (matched != null) {
+                val (retained, bodyEnd) = matched
+                val suffix = text.substring(bodyEnd)
+                if (retained.isNotEmpty() && suffix.all { it in RECOVERABLE_TRAILING_EDGE_CHARS }) {
+                    return attachEdgeTokens(text.substring(0, prefixEnd), retained, suffix)
+                }
+            }
+            if (text[prefixEnd] !in RECOVERABLE_LEADING_EDGE_CHARS) break
+            prefixEnd++
+        }
+        return emptyList()
+    }
+
+    private fun matchTokens(text: String, startIndex: Int, tokens: List<Token>): Pair<List<Token>, Int>? {
+        var cursor = startIndex
         val retained = mutableListOf<Token>()
         tokens.forEach { token ->
             when {
@@ -62,10 +82,27 @@ internal object DialoguePunctuationRecovery {
                     cursor += token.text.length
                 }
                 token.text.isNotEmpty() && token.text.all { isKind(it, Kind.PAUSE) || isKind(it, Kind.DASH) } -> Unit
-                else -> return emptyList()
+                else -> return null
             }
         }
-        return if (cursor == text.length) retained else emptyList()
+        return retained to cursor
+    }
+
+    private fun attachEdgeTokens(prefix: String, retained: List<Token>, suffix: String): List<Token> {
+        val step = if (retained.size >= 2) {
+            ((retained.last().centerX - retained.first().centerX) / (retained.size - 1)).coerceAtLeast(1f)
+        } else {
+            DEFAULT_EDGE_TOKEN_STEP_PX
+        }
+        val result = ArrayList<Token>(prefix.length + retained.size + suffix.length)
+        prefix.forEachIndexed { index, char ->
+            result += Token(char.toString(), retained.first().centerX - (prefix.length - index) * step)
+        }
+        result.addAll(retained)
+        suffix.forEachIndexed { index, char ->
+            result += Token(char.toString(), retained.last().centerX + (index + 1) * step)
+        }
+        return result
     }
 
     fun recover(
@@ -282,7 +319,12 @@ internal object DialoguePunctuationRecovery {
             if (tokens.any { it.text.any(Char::isLetterOrDigit) &&
                     it.centerX in candidate.bounds.left.toFloat()..candidate.bounds.right.toFloat() }) return null
             val before = tokens.takeWhile { it.centerX < candidate.bounds.centerX }
-            val inserted = before + Token(candidate.text, candidate.bounds.centerX) + tokens.drop(before.size)
+            val after = tokens.drop(before.size).let { trailingTokens ->
+                if (candidate.text.endsWith('。') && trailingTokens.firstOrNull()?.text == "。" &&
+                    trailingTokens.first().centerX <= candidate.bounds.right + referenceHeight * 0.25f
+                ) trailingTokens.drop(1) else trailingTokens
+            }
+            val inserted = before + Token(candidate.text, candidate.bounds.centerX) + after
             return line.copy(text = inserted.joinToString("") { it.text }, tokens = inserted,
                 bounds = line.bounds.union(candidate.bounds))
         }
@@ -373,4 +415,7 @@ internal object DialoguePunctuationRecovery {
     private fun horizontalGap(a: Bounds, b: Bounds): Int = maxOf(0, a.left - b.right, b.left - a.right)
     private fun DialogueAnnotationCleaner.Component.bounds() = Bounds(left, top, right, bottom)
     private const val REFERENCE_HEIGHT_RATIO = 0.22f
+    private const val RECOVERABLE_LEADING_EDGE_CHARS = "「『“\""
+    private const val RECOVERABLE_TRAILING_EDGE_CHARS = "」』”\"。!！?？,，、"
+    private const val DEFAULT_EDGE_TOKEN_STEP_PX = 48f
 }

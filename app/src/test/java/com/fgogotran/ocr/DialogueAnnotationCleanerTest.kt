@@ -162,6 +162,26 @@ class DialogueAnnotationCleanerTest {
         assertTrue(before.contentEquals(fixture.clean().pixels))
     }
 
+    @Test
+    fun `retained primitive pixel indices preserve exact pixels and component value equality`() {
+        val fixture = Fixture()
+        fixture.drawRect(20, 30, 30, 40)
+
+        val retained = DialogueAnnotationCleaner.clean(fixture.pixels, fixture.width, 96, retainPixelIndices = true)
+        val unretained = DialogueAnnotationCleaner.clean(fixture.pixels, fixture.width, 96, retainPixelIndices = false)
+
+        val component = retained.components.single()
+        assertEquals(100, component.pixelIndices.size)
+        assertTrue(component.pixelIndices.all { fixture.pixels[it].isWhite() })
+        assertTrue(unretained.components.single().pixelIndices.isEmpty())
+
+        val duplicate = DialogueAnnotationCleaner.clean(fixture.pixels, fixture.width, 96, retainPixelIndices = true)
+            .components.single()
+        assertEquals(component, duplicate)
+        assertEquals(component.hashCode(), duplicate.hashCode())
+        assertEquals(1, setOf(component, duplicate).size)
+    }
+
     private class Fixture(
         val width: Int = 240,
         private val height: Int = 96,

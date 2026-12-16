@@ -129,7 +129,7 @@ class DialogueRubyGroupRecoveryTest {
         // Another component inside the same rectangle must not be erased by rectangle masking.
         val preservedIndex = 25 * width + 34
         val selectedIndices = rubyIndices.filter { it != preservedIndex }
-        val selected = Component(30, 20, 38, 32, selectedIndices.size, selectedIndices)
+        val selected = Component(30, 20, 38, 32, selectedIndices.size, selectedIndices.toIntArray())
         val group = DialogueRubyGroupRecovery.Group(Box(28, 18, 40, 34), emptyList(), 1, true, 1, listOf(selected))
         val masked = DialogueRubyGroupRecovery.mainPixels(pixels, width, listOf(group))
         assertTrue(selectedIndices.all { masked[it] == 0xFF142B48.toInt() })
