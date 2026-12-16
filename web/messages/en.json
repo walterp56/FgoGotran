@@ -1250,6 +1250,16 @@
     "h1": "Changelog",
     "recent": "Recent updates",
     "entries": {
+      "v5_0_2": {
+        "items": [
+          "Removed ML Kit OCR; PaddleOCR is now the only OCR engine. Improved space recognition, punctuation recovery at line edges, duplicate full-stop handling, and emphasis-mark alignment, and optimized OCR performance.",
+          "Improved Story Library fuzzy matching for OCR-collapsed long-vowel runs, choice-only scenes, punctuation-only lines, and text with emphasis marks; fixed character-name matching.",
+          "Fixed Story Library chapter-pack dialogue not being spoken by live voice subtitles, and battle subtitles getting stuck behind an unrenderable item.",
+          "Changed the history panel to a rectangular style and added a draggable scrollbar with a track; dragging the scrollbar no longer jumps back to the newest entry.",
+          "Updated the app icon and story font, and corrected several character-name translations and the handling of archaic and hostile second-person pronouns.",
+          "Updated the in-app usage-statistics explanation to describe the random installation ID and what is counted: app opens, displayed translations, Story Library use, and voice playback."
+        ]
+      },
       "v5_0_1": {
         "items": [
           "Redesigned the Home screen to put service status, server selection, and permission checks in one place, added a quick-start guide and FAQ, and updated the app icon.",
@@ -1532,7 +1542,7 @@
     "facts": {
       "version": "Current version: {version}",
       "android": "Supports Android 11+",
-      "size": "APK size: 147.33 MB",
+      "size": "APK size: 123.94 MB",
       "apiKey": "You provide your own translation API key"
     },
     "installReminderTitle": "Install note: ",
