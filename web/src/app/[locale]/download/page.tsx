@@ -5,6 +5,7 @@ import { siteConfig } from "@/data/site";
 import { pageMetadata } from "@/lib/seo";
 
 const currentAppVersion = "v5.0.2";
+const githubReleaseUrl = `${siteConfig.githubReleasesUrl}/tag/${currentAppVersion}`;
 const oneDriveDownloadUrl = "https://1drv.ms/f/c/9e1fdb13e6d5d039/IgDO_uKE7yZWT6cPSy-v_LlnAW4zG9Wv51mwltpuVAVI9HI?e=uEzfCt";
 
 const downloadOptions = [
@@ -16,7 +17,7 @@ const downloadOptions = [
   },
   {
     key: "github",
-    href: siteConfig.githubReleasesUrl,
+    href: githubReleaseUrl,
     iconSrc: "/download-icons/github.svg",
     accentColor: "#181717"
   },
