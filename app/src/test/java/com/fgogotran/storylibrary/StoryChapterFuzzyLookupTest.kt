@@ -62,7 +62,7 @@ class StoryChapterFuzzyLookupTest {
             meta(raw, "chapter_id", CHAPTER)
             meta(raw, "content_version", "2026.11.24.1")
             meta(raw, "status", "finished")
-            meta(raw, "entry_count", "20")
+            meta(raw, "entry_count", "21")
             insert(
                 raw, seq = 1, type = "dialogue", name = "松永弾正", script = "s1",
                 jp = "は～い♪　ナウなヤングに大人気！",
@@ -178,6 +178,13 @@ class StoryChapterFuzzyLookupTest {
                 jp = "大丈夫ですか、[%1]先輩、こちらの扉を確認しようね！",
                 cn = "没问题吧，[%1]前辈，确认这扇门吧～",
                 cnName = "紫苑"
+            )
+            // Real capture (`chocolate-205400`): 10 long-vowel marks collapsed to 1 by OCR.
+            insert(
+                raw, seq = 21, type = "dialogue", name = "ティアマト", script = "s9",
+                jp = "じぃーーーーーーーーーー。",
+                cn = "盯——————。",
+                cnName = "提亚马特"
             )
         } finally {
             raw.close()
@@ -324,8 +331,32 @@ class StoryChapterFuzzyLookupTest {
     fun `hyphens read for long vowel marks match approximately`() {
         val ocr = "これ---、たの---、しい---！！"
         val key = StoryOcrNormalizer.fuzzyKey(ocr)
-        assertEquals("これーーーたのーーーしいーーー", key)
+        assertEquals("これーたのーしいー", key)
         assertEquals(12, database.fuzzyDialogue(key, StoryLocale.CN, null, -1)?.seq)
+    }
+
+    /**
+     * Real capture (`chocolate-205400`): the pack stores `じぃーーーーーーーーーー。` and OCR
+     * returned `じいー` (3 chars, below MIN_FUZZY_CHARS). Collapsing repeated `ー` runs aligns
+     * both on the exact folded key `じいー`, so it resolves both without flow and in window.
+     */
+    @Test
+    fun `collapsed long vowel run matches both whole pack and scene window`() {
+        val key = StoryOcrNormalizer.fuzzyKey("じいー")
+        assertEquals("じいー", key)
+        assertEquals(
+            21,
+            database.fuzzyDialogue(key, StoryLocale.CN, null, -1, StoryOcrNormalizer.nameKey("ティアマト"))?.seq
+        )
+        val window = database.windowEntries("s9", 0, 6)
+        assertEquals(
+            21,
+            StoryFuzzyMatcher.selectInWindow(
+                StoryFuzzyMatcher.query(key, StoryOcrNormalizer.nameKey("ティアマト")),
+                window,
+                StoryLocale.CN
+            )?.entry?.id
+        )
     }
 
     /**

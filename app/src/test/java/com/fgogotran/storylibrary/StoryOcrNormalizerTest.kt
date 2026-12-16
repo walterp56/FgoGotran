@@ -191,7 +191,21 @@ class StoryOcrNormalizerTest {
     fun `fuzzy key folds hyphens read for long vowel marks`() {
         val source = "これーーー、たのーーー、しいーーー！！"
         val ocr = "これ---、たの---、しい---！！"
-        assertEquals("これーーーたのーーーしいーーー", StoryOcrNormalizer.fuzzyKey(source))
+        assertEquals("これーたのーしいー", StoryOcrNormalizer.fuzzyKey(source))
+        assertEquals(StoryOcrNormalizer.fuzzyKey(source), StoryOcrNormalizer.fuzzyKey(ocr))
+        assertNotEquals(StoryOcrNormalizer.hash(source), StoryOcrNormalizer.hash(ocr))
+    }
+
+    /**
+     * Real capture (`chocolate-205400`): the game paints `じぃーーーーーーーーーー。` as one
+     * continuous bar and PaddleOCR decoded `じいー`. Collapsing repeated `ー` runs aligns both
+     * sides on the same folded key while keeping the exact hash unchanged.
+     */
+    @Test
+    fun `fuzzy key collapses repeated long vowel runs without changing exact hash`() {
+        val source = "じぃーーーーーーーーーー。"
+        val ocr = "じいー"
+        assertEquals("じいー", StoryOcrNormalizer.fuzzyKey(source))
         assertEquals(StoryOcrNormalizer.fuzzyKey(source), StoryOcrNormalizer.fuzzyKey(ocr))
         assertNotEquals(StoryOcrNormalizer.hash(source), StoryOcrNormalizer.hash(ocr))
     }

@@ -159,6 +159,31 @@ class StoryFuzzyMatcherTest {
         )
     }
 
+    /**
+     * Collapsing `ー+` merges `えー` and `えーーーー` into one key. Without a confirmed
+     * scene the two renderings cannot be told apart, so the line stays a miss; the flow
+     * picks the row whose scene is on screen.
+     */
+    @Test
+    fun `a collapsed long vowel pair needs the flow to pick a rendering`() {
+        val pool = listOf(
+            entry(1, "えー。", cn = "欸～。", script = "script-a"),
+            entry(2, "えーーーー。", cn = "欸————。", script = "script-b")
+        )
+        val query = StoryFuzzyMatcher.query(StoryOcrNormalizer.fuzzyKey("えーー。"))
+        assertNull(
+            StoryFuzzyMatcher.select(
+                query, pool, StoryFuzzyMatcher.DIALOGUE_THRESHOLD, StoryLocale.CN, null, -1
+            )
+        )
+        assertEquals(
+            2,
+            StoryFuzzyMatcher.select(
+                query, pool, StoryFuzzyMatcher.DIALOGUE_THRESHOLD, StoryLocale.CN, "script-b", 2
+            )?.entry?.id
+        )
+    }
+
     @Test
     fun `speaker name tolerates one wrong glyph`() {
         val query = StoryFuzzyMatcher.query(StoryOcrNormalizer.nameKey("水着ノック"))

@@ -550,6 +550,61 @@ class StoryChapterResolverTest {
         assertEquals(DialogueSize.NORMAL, scene.dialogueSize)
     }
 
+    /**
+     * Real capture (`chocolate-205400`): a choice-only frame resolves first, then two
+     * punctuation-only lines are skipped, then OCR reads `じぃーーーーーーーーーー。` as `じいー`.
+     */
+    @Test
+    fun `choice-only scene followed by collapsed long vowel line resolves`() = runBlocking {
+        val choiceScene = resolver.translateScene(
+            SceneTranslateInput(null, null, listOf("(テーブル席につく)"))
+        )!!
+        assertEquals(listOf("（在桌位坐下）"), choiceScene.choices.map { it.translatedText })
+
+        val stareScene = resolver.translateScene(
+            SceneTranslateInput("ティアマト", "じいー", emptyList())
+        )!!
+        assertEquals("提亞馬特", stareScene.name?.translatedText)
+        assertEquals("盯——————。", stareScene.dialogue?.translatedText)
+    }
+
+    /**
+     * Starting from no flow (`lastScriptId == null`), an unambiguous choice-only frame
+     * anchors the script so a truncated following dialogue (Dice 0.636, below whole-pack
+     * DIALOGUE_THRESHOLD 0.72) still resolves via the scene window.
+     */
+    @Test
+    fun `choice-only scene anchors flow for a truncated next dialogue`() = runBlocking {
+        val choiceScene = resolver.translateScene(
+            SceneTranslateInput(null, null, listOf("(テーブル席につく)"))
+        )!!
+        assertEquals(listOf("（在桌位坐下）"), choiceScene.choices.map { it.translatedText })
+
+        val partialNext = resolver.translateScene(
+            SceneTranslateInput("ティアマト", "いらっしゃいませ", emptyList())
+        )!!
+        assertEquals("提亞馬特", partialNext.name?.translatedText)
+        assertEquals("歡迎光臨～。\n請點餐～。", partialNext.dialogue?.translatedText)
+    }
+
+    /**
+     * Control: a generic choice shared across two scripts must not lock flow onto the first
+     * script when no flow is confirmed yet; otherwise a later fuzzy line in the real script
+     * would be rejected as outside the confirmed script.
+     */
+    @Test
+    fun `an ambiguous choice across scripts does not lock flow`() = runBlocking {
+        val genericChoice = resolver.translateScene(
+            SceneTranslateInput(null, null, listOf("わかりました"))
+        )!!
+        assertEquals(listOf("我知道了"), genericChoice.choices.map { it.translatedText })
+
+        val laterScene = resolver.translateScene(
+            SceneTranslateInput("ティアマト", "ずっと熱が残っているような、胸の火が燻り続けているような、そんな気持。", emptyList())
+        )!!
+        assertEquals("就像餘熱一直未退……\n胸口的火持續悶燒著，那樣的感覺。", laterScene.dialogue?.translatedText)
+    }
+
     private fun buildDatabase(file: File) {
         file.parentFile?.mkdirs()
         file.delete()
@@ -589,7 +644,7 @@ class StoryChapterResolverTest {
             meta(raw, "chapter_id", CHAPTER)
             meta(raw, "content_version", "test")
             meta(raw, "status", "finished")
-            meta(raw, "entry_count", "21")
+            meta(raw, "entry_count", "28")
             insert(raw, 1, "スラノッブ", "スラニョっ！？", "史萊姆阿信", "史萊諾！？",
                 simplifiedDialogue = "史莱诺！？", englishDialogue = "Slanyo!?")
             insert(raw, 2, "オルガマリー", "そうですね。", "奧爾嘉瑪麗", "說得也是。")
@@ -645,6 +700,22 @@ class StoryChapterResolverTest {
             insert(
                 raw, 21, "ジキル", "（僕は……⟦これを⟧……⟦飲まなくては⟧……！）",
                 "傑基爾", "（我……這個……非得喝下去……！）", script = "s10"
+            )
+            // Real capture (`chocolate-205400`): choice-only frame followed by punctuation lines
+            // and a repeated long-vowel dialogue OCR collapses to `じいー`.
+            insert(raw, 22, "", "（テーブル席につく）", "", "（在桌位坐下）", type = "choice", script = "s11")
+            insert(raw, 23, "ティアマト", "…………。", "提亞馬特", "…………。", script = "s11")
+            insert(raw, 24, "ティアマト", "じぃーーーーーーーーーー。", "提亞馬特", "盯——————。", script = "s11")
+            insert(
+                raw, 25, "ティアマト", "いらっしゃいませー。\nご注文どうぞー。",
+                "提亞馬特", "歡迎光臨～。\n請點餐～。", script = "s11"
+            )
+            // Control: identical choice text shared across two scripts (`s12` and `s13`).
+            insert(raw, 26, "", "わかりました", "", "我知道了", type = "choice", script = "s12")
+            insert(raw, 27, "", "わかりました", "", "我知道了", type = "choice", script = "s13")
+            insert(
+                raw, 28, "ティアマト", "ずっと熱が残っているような……\n胸の火が燻〈くすぶ〉り続けているような、そんな気持ち。",
+                "提亞馬特", "就像餘熱一直未退……\n胸口的火持續悶燒著，那樣的感覺。", script = "s13"
             )
             for ((script, jp, seq) in listOf(
                 Triple("s1", "スラニョっ！？", 1),

@@ -68,6 +68,10 @@ object StoryOcrNormalizer {
     private val waveDashes = Regex("[\\u301C\\uFF5E\\u007E\\u223C]")
     private val horizontalBars =
         Regex("[\\u2015\\u2014\\u2500\\u2501\\u2212\\uFF0D\\u002D\\u2010\\u2011\\u2012\\u2013]")
+    // A long run of `ー` (`じぃーーーーーーーーーー。`) paints as one continuous bar that OCR
+    // often collapses to a single `ー` (`じいー`). Collapsing runs to one mark puts both sides
+    // on the same folded key while leaving the exact hash contract untouched.
+    private val repeatedLongVowel = Regex("ー{2,}")
 
     fun normalize(text: String): String = DialogueSize.strip(text)
         .replace(genderControl) { match ->
@@ -182,6 +186,7 @@ object StoryOcrNormalizer {
             .replace(waveDashes, "~")
             .replace(horizontalBars, "ー")
             .replace('一', 'ー')
+            .replace(repeatedLongVowel, "ー")
     )
 
     /**

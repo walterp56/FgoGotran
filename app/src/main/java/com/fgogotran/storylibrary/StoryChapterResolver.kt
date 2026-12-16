@@ -175,17 +175,26 @@ class StoryChapterResolver @Inject constructor(
             }
         }
 
+        val matchedChoices = ArrayList<ChoiceMatch>(input.choices.size)
         val choiceResults = input.choices.map { rawChoice ->
             val choice = EmphasisText.plain(rawChoice)
             if (choice.isBlank()) return@map result("", locale)
-            val row = matchChoice(database, choice, dialogueRow, storyLocale, playerName)
+            val matched = matchChoiceWithConfidence(database, choice, dialogueRow, storyLocale, playerName)
                 ?: return@map result("", locale)
+            matchedChoices.add(matched)
+            val row = matched.row
             logGenderVariantMismatch(database, row, choice, gender)
             result(
                 renderLine(row.dialog(locale), playerName, gender),
                 locale,
                 render(row.jpText, playerName, gender)
             )
+        }
+        if (dialogueRow == null && plainDialogue.isNullOrBlank() && matchedChoices.isNotEmpty()) {
+            choiceFlowAnchor(matchedChoices)?.let { anchor ->
+                resetMisses()
+                remember(anchor)
+            }
         }
 
         return SceneTranslateResult(
@@ -522,15 +531,42 @@ class StoryChapterResolver @Inject constructor(
         return database.rowBySeq(match.entry.id)
     }
 
+    private data class ChoiceMatch(
+        val row: StoryChapterDatabase.Row,
+        val unambiguousScript: Boolean
+    )
+
     private fun matchChoice(
         database: StoryChapterDatabase,
         text: String,
         dialogueRow: StoryChapterDatabase.Row?,
         locale: StoryLocale,
         playerName: String
-    ): StoryChapterDatabase.Row? {
+    ): StoryChapterDatabase.Row? =
+        matchChoiceWithConfidence(database, text, dialogueRow, locale, playerName)?.row
+
+    private fun matchChoiceWithConfidence(
+        database: StoryChapterDatabase,
+        text: String,
+        dialogueRow: StoryChapterDatabase.Row?,
+        locale: StoryLocale,
+        playerName: String
+    ): ChoiceMatch? {
         val hash = StoryOcrNormalizer.hash(text)
-        if (hash.isEmpty()) return punctuationRow(database, text, "", locale, choice = true)
+        if (hash.isEmpty()) {
+            val key = StoryOcrNormalizer.visualKey(text)
+            val candidates = database.punctuationRows(key, choice = true)
+            if (candidates.isEmpty()) return null
+            val row = disambiguate(candidates, "", locale) ?: return null
+            FgoLogger.debug(
+                tag,
+                "Story line matched by punctuation key: script=${row.scriptId} seq=${row.seq}"
+            )
+            return ChoiceMatch(
+                row = row,
+                unambiguousScript = candidates.map { it.scriptId }.toSet().size == 1
+            )
+        }
         val candidates = database.choiceRowsForHash(hash)
         if (candidates.isNotEmpty()) {
             val anchor = dialogueRow?.seq ?: lastSeq
@@ -538,7 +574,11 @@ class StoryChapterResolver @Inject constructor(
                 candidates.filter { it.choiceGroup == group }
             }.orEmpty()
             val pool = sameGroup.ifEmpty { candidates }
-            return pool.minByOrNull { abs(it.seq - anchor) } ?: pool.first()
+            val row = pool.minByOrNull { abs(it.seq - anchor) } ?: pool.first()
+            return ChoiceMatch(
+                row = row,
+                unambiguousScript = pool.map { it.scriptId }.toSet().size == 1
+            )
         }
         matchSlot(
             database = database,
@@ -549,7 +589,7 @@ class StoryChapterResolver @Inject constructor(
             choice = true,
             flowScriptId = dialogueRow?.scriptId ?: lastScriptId,
             flowSeq = dialogueRow?.seq ?: lastSeq
-        )?.let { return it }
+        )?.let { return ChoiceMatch(row = it, unambiguousScript = true) }
         // A choice has no speaker and only a few characters, so a whole-pack approximate
         // hit is another scene's button far more often than an OCR slip. Only the script
         // of the confirmed flow may answer; without one, only an exact row may.
@@ -562,7 +602,29 @@ class StoryChapterResolver @Inject constructor(
             scriptId = script
         ) ?: return null
         FgoLogger.debug(tag, "Story choice matched approximately: script=${row.scriptId} seq=${row.seq}")
-        return row
+        return ChoiceMatch(row = row, unambiguousScript = true)
+    }
+
+    /**
+     * Picks the earliest choice row to anchor flow on a choice-only scene.
+     *
+     * Remembering the earliest position keeps both contiguous choice groups and
+     * interleaved branch dialogues inside the next [matchSceneWindow]. A generic
+     * choice shared across scripts never locks a new flow on its own, though it may
+     * advance an already-confirmed script.
+     */
+    private fun choiceFlowAnchor(matched: List<ChoiceMatch>): StoryChapterDatabase.Row? {
+        val confirmed = matched.filter { it.unambiguousScript }
+        if (confirmed.isNotEmpty()) {
+            val scripts = confirmed.map { it.row.scriptId }.toSet()
+            if (scripts.size != 1) return null
+            return confirmed.map { it.row }.minByOrNull { it.position }
+        }
+        val script = lastScriptId ?: return null
+        if (matched.all { it.row.scriptId == script }) {
+            return matched.map { it.row }.minByOrNull { it.position }
+        }
+        return null
     }
 
     /**
