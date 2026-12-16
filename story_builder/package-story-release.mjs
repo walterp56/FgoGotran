@@ -32,19 +32,18 @@ const repoRoot = resolve(scriptDir, '..');
 const defaultWork = join(scriptDir, 'work');
 const defaultCatalogPath = join(scriptDir, 'catalog.tsv');
 const defaultAnnouncementsPath = join(scriptDir, 'announcements.json');
-const defaultPublishedDir = join(scriptDir, 'published');
 const MANIFEST_VERSION = 1;
 const SCHEMA_VERSION = 1;
 const ANNOUNCEMENT_LEVELS = ['info', 'success', 'warning'];
 
 const usage = 'Usage: node story_builder/package-story-release.mjs <chapter-id> [--version <ver>] ' +
-  '[--out <dir>] [--published-dir <dir>] [--base-url <url>] [--minimum-app-version <ver>] ' +
+  '[--out <dir>] [--base-url <url>] [--minimum-app-version <ver>] ' +
   '[--keep-old-releases] [--offline] [--allow-unpublished] [--check] [--strict-local] [--pretty]\n' +
   '       node story_builder/package-story-release.mjs --catalog-only [--out <dir>] ' +
-  '[--published-dir <dir>] [--base-url <url>] [--minimum-app-version <ver>] ' +
+  '[--base-url <url>] [--minimum-app-version <ver>] ' +
   '[--offline] [--allow-unpublished] [--check] [--strict-local] [--pretty]\n' +
   '       node story_builder/package-story-release.mjs --compress-existing [--out <dir>] ' +
-  '[--published-dir <dir>] [--base-url <url>] [--minimum-app-version <ver>] [--pretty]';
+  '[--base-url <url>] [--minimum-app-version <ver>] [--offline] [--pretty]';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
@@ -53,8 +52,7 @@ export function parseArgs(argv) {
     version: '', out: join(repoRoot, 'release', 'cdn'), baseUrl: 'https://cdn.fgogotran.com',
     minimumAppVersion: '4.1.0', check: false, pretty: false, catalogOnly: false,
     compressExisting: false, keepOldReleases: false,
-    publishedDir: defaultPublishedDir, catalogPath: defaultCatalogPath,
-    announcementsPath: defaultAnnouncementsPath,
+    catalogPath: defaultCatalogPath, announcementsPath: defaultAnnouncementsPath,
     offline: false, allowUnpublished: false, strictLocal: false,
   };
   const positional = [];
@@ -67,7 +65,6 @@ export function parseArgs(argv) {
     const arg = argv[index];
     if (arg === '--version') { flags.version = value(index); index++; }
     else if (arg === '--out') { flags.out = resolve(value(index)); index++; }
-    else if (arg === '--published-dir') { flags.publishedDir = resolve(value(index)); index++; }
     else if (arg === '--catalog') { flags.catalogPath = resolve(value(index)); index++; }
     else if (arg === '--announcements') { flags.announcementsPath = resolve(value(index)); index++; }
     else if (arg === '--base-url') { flags.baseUrl = value(index).replace(/\/+$/, ''); index++; }
@@ -138,34 +135,59 @@ async function readManifestIfValid(path, expectedChapterId) {
   }
 }
 
-async function writeTrackedManifest(publishedDir, chapterId, manifest) {
-  await mkdir(publishedDir, { recursive: true });
-  const target = join(publishedDir, chapterId + '.json');
-  await writeFile(target, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-  return target;
+export async function fetchRemoteCatalog(baseUrl, fetchImpl = fetch) {
+  if (!baseUrl || typeof fetchImpl !== 'function') {
+    return { byId: new Map(), ok: false, error: 'missing baseUrl or fetch' };
+  }
+  const url = `${baseUrl}/story/latest/catalog.json?t=${Date.now()}`;
+  try {
+    const response = await fetchImpl(url, {
+      headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status === 404) return { byId: new Map(), ok: true, error: '' };
+    if (!response.ok) return { byId: new Map(), ok: false, error: `HTTP ${response.status} from ${url}` };
+    const byId = new Map();
+    try {
+      const parsed = await response.json();
+      if (Array.isArray(parsed?.chapters)) {
+        for (const chapter of parsed.chapters) {
+          if (chapter?.available === true && isValidChapterManifest(chapter, chapter.chapterId)) {
+            byId.set(chapter.chapterId, chapter);
+          }
+        }
+      }
+    } catch {
+      // Malformed remote catalog JSON: return ok=true with an empty map so
+      // per-chapter `story/<id>/latest.json` fallback can self-heal it.
+    }
+    return { byId, ok: true, error: '' };
+  } catch (error) {
+    return { byId: new Map(), ok: false, error: `${url}: ${error.message}` };
+  }
 }
 
-async function fetchRemoteManifest(baseUrl, chapterId, fetchImpl = fetch) {
-  if (!baseUrl || typeof fetchImpl !== 'function') return { manifest: null, error: '' };
+export async function fetchRemoteManifest(baseUrl, chapterId, fetchImpl = fetch) {
+  if (!baseUrl || typeof fetchImpl !== 'function') return { manifest: null, ok: false, error: 'missing baseUrl or fetch' };
   const url = `${baseUrl}/story/${encodeURIComponent(chapterId)}/latest.json?t=${Date.now()}`;
   try {
     const response = await fetchImpl(url, {
       headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
       signal: AbortSignal.timeout(10_000),
     });
-    if (response.status === 404) return { manifest: null, error: '' };
-    if (!response.ok) return { manifest: null, error: `HTTP ${response.status} from ${url}` };
+    if (response.status === 404) return { manifest: null, ok: true, error: '' };
+    if (!response.ok) return { manifest: null, ok: false, error: `HTTP ${response.status} from ${url}` };
     const parsed = await response.json();
     if (!isValidChapterManifest(parsed, chapterId)) {
-      return { manifest: null, error: `invalid remote manifest at ${url}` };
+      return { manifest: null, ok: true, error: '' };
     }
-    return { manifest: parsed, error: '' };
+    return { manifest: parsed, ok: true, error: '' };
   } catch (error) {
-    return { manifest: null, error: `${url}: ${error.message}` };
+    return { manifest: null, ok: false, error: `${url}: ${error.message}` };
   }
 }
 
-export async function nextVersion(releasesDir, trackedManifest = null, now = new Date()) {
+export async function nextVersion(releasesDir, remoteManifest = null, now = new Date()) {
   const day = now.toISOString().slice(0, 10).replace(/-/g, '.');
   let patch = 0;
   if (await exists(releasesDir)) {
@@ -174,9 +196,9 @@ export async function nextVersion(releasesDir, trackedManifest = null, now = new
       if (match && match[1] === day) patch = Math.max(patch, Number(match[2]));
     }
   }
-  const trackedMatch = /^(\d{4}\.\d{2}\.\d{2})\.(\d+)$/.exec(String(trackedManifest?.contentVersion ?? ''));
-  if (trackedMatch && trackedMatch[1] === day) {
-    patch = Math.max(patch, Number(trackedMatch[2]));
+  const remoteMatch = /^(\d{4}\.\d{2}\.\d{2})\.(\d+)$/.exec(String(remoteManifest?.contentVersion ?? ''));
+  if (remoteMatch && remoteMatch[1] === day) {
+    patch = Math.max(patch, Number(remoteMatch[2]));
   }
   return day + '.' + (patch + 1);
 }
@@ -199,51 +221,100 @@ function catalogEntry(row, extra) {
   };
 }
 
-export async function resolvePublishedManifest(row, out, flags, fetchImpl = fetch) {
-  const localPath = join(out, 'story', row.chapterId, 'latest.json');
-  const trackedPath = join(flags.publishedDir, row.chapterId + '.json');
-  const localManifest = await readManifestIfValid(localPath, row.chapterId);
-  const trackedManifest = await readManifestIfValid(trackedPath, row.chapterId);
-
-  if (localManifest && trackedManifest) {
-    if (compareContentVersion(localManifest, trackedManifest) < 0) {
-      return { manifest: trackedManifest, source: 'published', remoteError: '' };
+async function mapWithConcurrency(items, limit, fn) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await fn(items[index], index);
     }
-    return { manifest: localManifest, source: 'local', remoteError: '' };
-  }
-  if (localManifest) return { manifest: localManifest, source: 'local', remoteError: '' };
-  if (trackedManifest) return { manifest: trackedManifest, source: 'published', remoteError: '' };
-  if (!flags.offline) {
-    const remote = await fetchRemoteManifest(flags.baseUrl, row.chapterId, fetchImpl);
-    if (remote.manifest) return { manifest: remote.manifest, source: 'remote', remoteError: '' };
-    return { manifest: null, source: 'none', remoteError: remote.error };
-  }
-  return { manifest: null, source: 'none', remoteError: '' };
+  });
+  await Promise.all(workers);
+  return results;
 }
 
-export async function buildCatalogDocument(catalog, out, flags, fetchImpl = fetch) {
+export async function buildCatalogDocument(catalog, out, flags, fetchImpl = fetch, options = {}) {
+  const { localWinnerId = '' } = options;
+  const sortedRows = [...catalog.values()].sort((a, b) =>
+    (b.order || '').localeCompare(a.order || '') || a.chapterId.localeCompare(b.chapterId));
+
+  let remoteById = new Map();
+  if (!flags.offline) {
+    const remoteCatalog = await fetchRemoteCatalog(flags.baseUrl, fetchImpl);
+    if (!remoteCatalog.ok) {
+      throw new Error(
+        'Failed to fetch live catalog from ' + flags.baseUrl + '/story/latest/catalog.json (' +
+        remoteCatalog.error + '). Pass --offline only if you intentionally want a local-only catalog.'
+      );
+    }
+    remoteById = remoteCatalog.byId;
+  }
+
+  const resolvedRows = await mapWithConcurrency(sortedRows, 8, async (row) => {
+    const localPath = join(out, 'story', row.chapterId, 'latest.json');
+    const localManifest = await readManifestIfValid(localPath, row.chapterId);
+
+    if (row.chapterId === localWinnerId && localManifest) {
+      return { row, manifest: localManifest, source: 'local', remoteError: '' };
+    }
+
+    let remoteManifest = null;
+    let remoteSource = '';
+    let remoteError = '';
+    if (!flags.offline) {
+      if (remoteById.has(row.chapterId)) {
+        remoteManifest = remoteById.get(row.chapterId);
+        remoteSource = 'remote-catalog';
+      } else {
+        const fetched = await fetchRemoteManifest(flags.baseUrl, row.chapterId, fetchImpl);
+        if (!fetched.ok) {
+          remoteError = fetched.error;
+        } else if (fetched.manifest) {
+          remoteManifest = fetched.manifest;
+          remoteSource = 'remote-latest';
+        }
+      }
+    }
+
+    if (localManifest && remoteManifest) {
+      if (compareContentVersion(localManifest, remoteManifest) < 0) {
+        return { row, manifest: remoteManifest, source: remoteSource, remoteError };
+      }
+      return { row, manifest: localManifest, source: 'local', remoteError };
+    }
+    if (localManifest) return { row, manifest: localManifest, source: 'local', remoteError };
+    if (remoteManifest) return { row, manifest: remoteManifest, source: remoteSource, remoteError };
+    return { row, manifest: null, source: 'none', remoteError };
+  });
+
+  const remoteErrors = resolvedRows
+    .filter((entry) => entry.remoteError)
+    .map((entry) => entry.row.chapterId + ' (' + entry.remoteError + ')');
+  if (remoteErrors.length > 0 && !flags.offline) {
+    throw new Error(
+      'Failed to fetch remote chapter manifest(s): ' + remoteErrors.join('; ') +
+      '. Pass --offline only if you intentionally want a local-only catalog.'
+    );
+  }
+
   const chapters = [];
   const manifestSources = {};
   const missingFinished = [];
-  const remoteErrors = [];
-  for (const row of [...catalog.values()].sort((a, b) =>
-    (b.order || '').localeCompare(a.order || '') || a.chapterId.localeCompare(b.chapterId))) {
-    const resolved = await resolvePublishedManifest(row, out, flags, fetchImpl);
-    manifestSources[row.chapterId] = resolved.source;
-    if (resolved.remoteError) remoteErrors.push(row.chapterId + ' (' + resolved.remoteError + ')');
-    if (resolved.manifest) {
-      const published = resolved.manifest;
+  for (const { row, manifest, source } of resolvedRows) {
+    manifestSources[row.chapterId] = source;
+    if (manifest) {
       chapters.push(catalogEntry(row, {
         available: true,
-        contentVersion: published.contentVersion,
-        dbUrl: published.dbUrl,
-        dbSha256: published.dbSha256,
-        dbSize: Number(published.dbSize),
-        dbGzUrl: published.dbGzUrl ?? null,
-        dbGzSize: Number(published.dbGzSize ?? 0),
-        dbGzSha256: published.dbGzSha256 ?? null,
-        entryCount: Number(published.entryCount),
-        coverage: published.coverage ?? null,
+        contentVersion: manifest.contentVersion,
+        dbUrl: manifest.dbUrl,
+        dbSha256: manifest.dbSha256,
+        dbSize: Number(manifest.dbSize),
+        dbGzUrl: manifest.dbGzUrl ?? null,
+        dbGzSize: Number(manifest.dbGzSize ?? 0),
+        dbGzSha256: manifest.dbGzSha256 ?? null,
+        entryCount: Number(manifest.entryCount),
+        coverage: manifest.coverage ?? null,
       }));
     } else {
       if (row.status === 'finished') missingFinished.push(row.chapterId);
@@ -255,14 +326,10 @@ export async function buildCatalogDocument(catalog, out, flags, fetchImpl = fetc
     }
   }
   if (missingFinished.length > 0 && !flags.allowUnpublished) {
-    const remoteNote = remoteErrors.length > 0
-      ? ' Remote fallback errors: ' + remoteErrors.join('; ') + '.'
-      : '';
     throw new Error(
-      'Refusing to write catalog.json: finished chapter(s) have no published manifest: ' +
-      missingFinished.join(', ') +
-      '. Pull story_builder/published/*.json from git or package those chapter(s) first ' +
-      '(pass --allow-unpublished to override).' + remoteNote
+      'Refusing to write catalog.json: finished chapter(s) have no published manifest locally or on ' +
+      flags.baseUrl + ': ' + missingFinished.join(', ') +
+      '. Package/upload those chapter(s) first (or pass --allow-unpublished to override).'
     );
   }
   return {
@@ -319,8 +386,8 @@ async function buildAnnouncementsDocument(announcementsFile = defaultAnnouncemen
 }
 
 /** Writes `story/latest/catalog.json` and `story/latest/announcements.json`. */
-async function writeCatalogAndAnnouncements(catalog, flags, fetchImpl = fetch) {
-  const { document, manifestSources } = await buildCatalogDocument(catalog, flags.out, flags, fetchImpl);
+async function writeCatalogAndAnnouncements(catalog, flags, fetchImpl = fetch, options = {}) {
+  const { document, manifestSources } = await buildCatalogDocument(catalog, flags.out, flags, fetchImpl, options);
   const announcements = await buildAnnouncementsDocument(flags.announcementsPath);
   await mkdir(join(flags.out, 'story', 'latest'), { recursive: true });
   await writeFile(join(flags.out, 'story', 'latest', 'catalog.json'),
@@ -376,14 +443,6 @@ export async function checkRelease(catalog, out, flags, targetChapterId = '') {
     if (!chapter.dbSha256) problems.push(row.chapterId + ': missing dbSha256');
     if (!(chapter.dbSize > 0)) problems.push(row.chapterId + ': dbSize must be > 0 when available');
     if (!(chapter.entryCount > 0)) problems.push(row.chapterId + ': entryCount must be > 0 when available');
-
-    const tracked = await readManifestIfValid(join(flags.publishedDir, row.chapterId + '.json'), row.chapterId);
-    if (tracked && compareContentVersion(tracked, chapter) > 0) {
-      problems.push(
-        row.chapterId + ': catalog.json contentVersion ' + chapter.contentVersion +
-        ' is older than story_builder/published/' + row.chapterId + '.json (' + tracked.contentVersion + ')'
-      );
-    }
 
     const dbPath = join(out, 'story', row.chapterId, 'releases', String(chapter.contentVersion ?? ''), 'story.db');
     const hasLocalDb = Boolean(chapter.contentVersion) && await exists(dbPath);
@@ -517,7 +576,6 @@ async function compressExisting(catalog, flags) {
     latest.dbGzSize = gzBytes.length;
     latest.dbGzSha256 = sha256(gzBytes);
     await writeFile(latestPath, JSON.stringify(latest, null, 2) + '\n', 'utf8');
-    await writeTrackedManifest(flags.publishedDir, row.chapterId, latest);
     chapters.push({
       chapterId: row.chapterId,
       version,
@@ -603,8 +661,18 @@ async function main(argv) {
 
   const chapterRoot = join(flags.out, 'story', chapterId);
   const releasesDir = join(chapterRoot, 'releases');
-  const existingTracked = await readManifestIfValid(join(flags.publishedDir, chapterId + '.json'), chapterId);
-  const version = flags.version || (await nextVersion(releasesDir, existingTracked));
+  let remoteChapterManifest = null;
+  if (!flags.version && !flags.offline) {
+    const fetched = await fetchRemoteManifest(flags.baseUrl, chapterId);
+    if (!fetched.ok) {
+      throw new Error(
+        'Failed to check remote latest.json for ' + chapterId + ' (' + fetched.error +
+        '). Pass --version or --offline to override.'
+      );
+    }
+    remoteChapterManifest = fetched.manifest;
+  }
+  const version = flags.version || (await nextVersion(releasesDir, remoteChapterManifest));
   if (!/^\d{4}\.\d{2}\.\d{2}\.\d+$/.test(version)) {
     throw new Error('version must look like 2026.11.24.1, got ' + version);
   }
@@ -658,9 +726,8 @@ async function main(argv) {
     coverage,
   };
   await writeFile(join(chapterRoot, 'latest.json'), JSON.stringify(chapterManifest, null, 2) + '\n', 'utf8');
-  const publishedManifest = await writeTrackedManifest(flags.publishedDir, chapterId, chapterManifest);
 
-  const written = await writeCatalogAndAnnouncements(catalog, flags);
+  const written = await writeCatalogAndAnnouncements(catalog, flags, fetch, { localWinnerId: chapterId });
   const document = written.document;
   const prunedReleases = flags.keepOldReleases
     ? []
@@ -678,7 +745,6 @@ async function main(argv) {
     dbGzBytes: gzBytes.length,
     dbGzSha256: gzDigest,
     dbGzUrl: dbUrl + '.gz',
-    publishedManifest,
     entryCount,
     status: row.status,
     latest: row.latest === 1,

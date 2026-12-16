@@ -420,17 +420,14 @@ release/cdn/story/<chapter-id>/releases/<version>/story.db.gz
 release/cdn/story/<chapter-id>/latest.json
 release/cdn/story/latest/catalog.json        # the app menu mapping
 release/cdn/story/latest/announcements.json  # the Story Library announcement board
-story_builder/published/<chapter-id>.json    # git-tracked manifest copy for multi-machine builds
 ```
 
-`story_builder/published/<chapter-id>.json` is tracked in git so regenerating
-`catalog.json` on another machine keeps all previously published chapters
-available (without committing `.db` binaries). Commit it alongside
-`story_builder/catalog.tsv`. When a chapter manifest is missing both locally
-and in `story_builder/published/`, the packager falls back to
-`<baseUrl>/story/<chapter-id>/latest.json` (disable with `--offline`) and
-refuses to write `catalog.json` if any `finished` chapter would become
-`available: false` (override with `--allow-unpublished`).
+When regenerating `catalog.json`, the packager fetches `<baseUrl>/story/latest/catalog.json`
+(falling back to per-chapter `<baseUrl>/story/<chapter-id>/latest.json` if an entry is
+missing or unavailable) and keeps the newer `contentVersion` between local and live CDN
+for every other chapter — so PC and MacBook builds stay complete without tracking release
+manifests in git. Pass `--offline` for local-only builds, and `--allow-unpublished` to
+override the guard that rejects `status: finished` chapters with no published manifest.
 
 Upload the versioned chapter files first, then `story/<id>/latest.json`, then
 `story/latest/announcements.json`, then `story/latest/catalog.json` last. The app
