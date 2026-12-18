@@ -46,6 +46,7 @@ import com.fgogotran.game.FgoPackages
 import com.fgogotran.game.ForegroundTestOverride
 import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.ocr.ChoiceOcrContext
+import com.fgogotran.ocr.DialogueBackgroundBoxFilter
 import com.fgogotran.ocr.DialogueRubyLayout
 import com.fgogotran.ocr.FgoStoryTextPalette
 import com.fgogotran.ocr.OcrEngine
@@ -5781,10 +5782,11 @@ class FgoAccessibilityService : AccessibilityService() {
         }
 
         // No padding: the OCR bitmap contains only the measured name-plate region.
-        val region = recognizeExactScreenRegion(
+        val rawRegion = recognizeExactScreenRegion(
             source = source,
             target = OcrRegionTarget(crop, TextRegion.NAME_LABEL)
         )
+        val region = rawRegion?.let { filterNamePlateRegionLines(source, crop, it) }
         val updatedCache = if (region != null && currentMask != null) {
             CachedNameOcr(Rect(crop), currentMask, region)
         } else {
@@ -5792,6 +5794,66 @@ class FgoAccessibilityService : AccessibilityService() {
         }
         if (useVoiceOnlyNameCache) voiceOnlyCachedNameOcr = updatedCache else cachedNameOcr = updatedCache
         return region
+    }
+
+    private fun filterNamePlateRegionLines(
+        source: Bitmap,
+        crop: Rect,
+        region: ClassifiedRegion
+    ): ClassifiedRegion {
+        if (region.lines.size <= 1) return region
+        val cropBounds = Rect(crop)
+        if (!cropBounds.intersect(0, 0, source.width, source.height) ||
+            cropBounds.width() <= 0 ||
+            cropBounds.height() <= 0
+        ) {
+            return region
+        }
+        val width = cropBounds.width()
+        val height = cropBounds.height()
+        val pixels = IntArray(width * height)
+        source.getPixels(pixels, 0, width, cropBounds.left, cropBounds.top, width, height)
+        val localBoxes = region.lines.map { line ->
+            DialogueBackgroundBoxFilter.BoxBounds(
+                left = line.boundingBox.left - cropBounds.left,
+                top = line.boundingBox.top - cropBounds.top,
+                right = line.boundingBox.right - cropBounds.left,
+                bottom = line.boundingBox.bottom - cropBounds.top
+            )
+        }
+        val glyphSupport = BooleanArray(region.lines.size) { index ->
+            val line = region.lines[index]
+            val interiorLocal = NamePlateBoxFilter.interiorBounds(localBoxes[index], height)
+            val interiorScreen = Rect(
+                cropBounds.left + interiorLocal.left,
+                cropBounds.top + interiorLocal.top,
+                cropBounds.left + interiorLocal.right,
+                cropBounds.top + interiorLocal.bottom
+            )
+            measureNameGlyphBounds(source, interiorScreen, line.text) != null
+        }
+        val keptIndices = NamePlateBoxFilter.keepIndices(
+            boxes = localBoxes,
+            pixels = pixels,
+            width = width,
+            height = height,
+            hasGlyphSupport = { index -> glyphSupport[index] }
+        )
+        if (keptIndices.size >= region.lines.size) {
+            val summary = region.lines.mapIndexed { index, line ->
+                "\"${line.text}\"@${line.boundingBox.left}..${line.boundingBox.right}(glyph=${glyphSupport[index]})"
+            }.joinToString(", ")
+            FgoLogger.debug(tag, "Name plate filter kept all ${region.lines.size} box(es): [$summary]")
+            return region
+        }
+        val keptSet = keptIndices.toSet()
+        val dropped = region.lines.filterIndexed { index, _ -> index !in keptSet }
+            .joinToString(",") { "\"${it.text}\"" }
+        FgoLogger.debug(
+            tag,
+            "Name plate filter dropped ${region.lines.size - keptIndices.size}/${region.lines.size} background box(es): $dropped"
+        )
+        return region.copy(lines = keptIndices.map { region.lines[it] })
     }
 
     private suspend fun recoverRedDialogueRegionIfNeeded(

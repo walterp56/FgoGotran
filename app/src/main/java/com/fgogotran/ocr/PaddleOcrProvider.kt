@@ -184,8 +184,32 @@ private class PaddleOcrRuntime(
         requestContext.ensureActive()
         val detection = detectText(recognitionBitmap, requestContext)
         requestContext.ensureActive()
-        val boxes = detection.boxes
+        val rawBoxes = detection.boxes
             .sortedWith(compareBy({ boxMinY(it) }, { boxMinX(it) }))
+        val boxes = if (dialogue && originalDialoguePixels != null && rawBoxes.size > 1) {
+            val boxBounds = rawBoxes.map { box ->
+                val rect = boxToRect(box, bitmap.width, bitmap.height)
+                DialogueBackgroundBoxFilter.BoxBounds(rect.left, rect.top, rect.right, rect.bottom)
+            }
+            val keptIndices = DialogueBackgroundBoxFilter.keepIndices(
+                boxes = boxBounds,
+                pixels = originalDialoguePixels,
+                width = bitmap.width,
+                height = bitmap.height,
+                components = annotationCleanup?.components.orEmpty()
+            )
+            if (keptIndices.size < rawBoxes.size) {
+                FgoLogger.debug(
+                    tag,
+                    "PaddleOCR dialogue foreground gate dropped ${rawBoxes.size - keptIndices.size}/${rawBoxes.size} background box(es)"
+                )
+                keptIndices.map { rawBoxes[it] }
+            } else {
+                rawBoxes
+            }
+        } else {
+            rawBoxes
+        }
 
         val rubyPlanningStartedAt = System.currentTimeMillis()
         val rubyGroups = when {
