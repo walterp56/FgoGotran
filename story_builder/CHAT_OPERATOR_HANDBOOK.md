@@ -7,13 +7,11 @@ result in chat, and stops at each approval gate.
 
 ```text
 event, main-story, interlude, or chocolate servant name
-  → assistant finds/prepares TSV
-  → approve tsv
-  → assistant translates
-  → approve translation
-  → assistant builds DB
-  → approve build
-  → done
+  → assistant identifies the chapter and checks its release scope
+  → approve tsv → prepare and validate TSV
+  → approve translation → translate, review and report verified range
+  → approve db → update catalog, build and verify locally, then stop
+  → approve publish only for an explicitly requested publication
 ```
 
 ## Three mandatory gates
@@ -45,7 +43,12 @@ Assistant:
    `chocolate-<servantId>`, title, script count, and any ambiguity. For an
    interlude, also reports the servant name(s) and the proposed
    `<servant> — <chapter>` title.
-3. If the match is clear, asks:
+3. Identify a first release, daily update or possible final release. For an
+   ongoing event, follow [the daily checklist](#day-by-day-chapter-update).
+   For a new event or main chapter, check the release scope and
+   [verify Atlas scripts](ATLAS_SCRIPT_UPDATE_VERIFICATION.md). If the known
+   scripts are present but finality is uncertain, keep `progressing`.
+4. If the match is clear, asks:
 
 ```text
 Reply `approve tsv` to prepare the TSV.
@@ -56,7 +59,9 @@ chooses an ID.
 
 On `approve tsv`, assistant:
 
-- runs `story-library.mjs prepare <event-id>` for an event,
+- for an existing daily pack, preserve the prior work and stage the fresh
+  inventory separately as described in [section 10](NEW_CHAPTER_RUNBOOK.md#10-day-by-day-re-release)
+- for a new pack, run `story-library.mjs prepare <event-id>` for an event,
   `story-library.mjs prepare --war <war-id>` for Main Story,
   `story-library.mjs prepare --interlude <quest-id>` for an interlude, or
   `story-library.mjs prepare --chocolate <servant-id>` for a chocolate chapter
@@ -123,8 +128,11 @@ On `approve translation`, assistant:
 5. Runs `apply` for each complete locale (passing `--model` / `--harness` when
    known) and reports `status`.
 
-After the full chapter is translated and all locale checks pass, assistant stops
-and asks:
+For each locale, report the last continuous section verified in the approved
+scope, including choices and required speaker names. Use the earliest cutoff
+shared by all three locales. A gap in Section 3 leaves the label at Section 2.
+If the range is unknown, report the missing evidence. Once the approved
+translation scope passes all checks, stop and ask:
 
 ```text
 Reply `approve db` to build the chapter database.
@@ -132,28 +140,30 @@ Reply `approve db` to build the chapter database.
 
 ### Gate 3 — Build DB
 
-On `approve db`, assistant runs this exact 4-step sequence directly (do **not**
-waste steps probing `--help` on scripts):
+On `approve db`, the coordinator follows
+[sections 7–8](NEW_CHAPTER_RUNBOOK.md#7-build-and-package-the-one-db).
 
-1. Ensure the chapter row exists in `story_builder/catalog.tsv`: run
-   `node story_builder/title-proposal.mjs context <chapter-id> --pretty` (works
-   even when `<chapter-id>` is not in `catalog.tsv` yet — never hand-edit
-   `catalog.tsv`), write `story_builder/work/<chapter-id>/chapter-title.json`,
-   then run `node story_builder/title-proposal.mjs check <chapter-id> <title-json>`
-   and `node story_builder/title-proposal.mjs apply <chapter-id> <title-json>`
-   (appends the new 9-column row automatically if missing).
-2. Build and verify DB:
-   `node story_builder/build-story-db.mjs <chapter-id>` and
-   `node story_builder/build-story-db.mjs <chapter-id> --check`.
-3. Package a **new immutable version** and verify:
-   `node story_builder/package-story-release.mjs <chapter-id> --version YYYY.MM.DD.1 --minimum-app-version 5.0.2`
-   and `node story_builder/package-story-release.mjs <chapter-id> --check`.
-   (Merges other chapters from the live CDN automatically so PC and MacBook
-   builds stay complete without storing release manifests in git.)
-4. Report the DB path, size, SHA-256, entry count, and package check result.
-5. **Do NOT edit `story_builder/announcements.json`** (managed manually by the
-   user) and do **not** upload or publish unless the user separately says
-   `approve publish`.
+1. Confirm the intended chapter, previous version and digest against the
+   published catalog. Choose a new immutable version for a new DB. Preserve
+   existing titles and the `latest` flag unless a change is in scope.
+2. Create a missing row with `title-proposal.mjs`. For a new daily release,
+   pass `--status progressing --latest true` to both `check` and `apply`.
+3. Only the coordinator may run `catalog-progress.mjs show`, `check` and
+   `apply` to set the verified cutoff or mark a confirmed final release.
+   Follow the [version and fingerprint rules](README.md#day-by-day-progress).
+   Never hand-edit the TSV or infer finality from coverage.
+4. Build and verify the DB. Package with the same version used for progress.
+   Check the actual generated chapter manifest and menu for the same version,
+   hash, status and four labels. Compare unrelated chapters with the baseline.
+5. Report the validated result below. Stop on any mismatch and report the
+   blocking item. Leave both the announcement source and its release copy
+   untouched. Publication requires separate authorization. If authorized,
+   use [the staged files](README.md#verifying-the-staged-output) and recheck
+   the exact chapter, version and hash. Never rebuild the same version.
+
+For an approved correction to an existing version's title or range, use
+[the metadata-only path](NEW_CHAPTER_RUNBOOK.md#8-catalog-and-user-owned-announcements).
+Skip DB creation. Report the unchanged pack digest and exact menu diff.
 
 ## Reply words
 
@@ -192,11 +202,16 @@ Action: continuing automatically. If something is wrong, reply `stop` or
 
 ```text
 GATE: DB READY
-Chapter: event-12345
-Version: 2026.12.01.1
-Entries: 4521
-SHA-256: ...
-Check: ok
+Chapter: <chapter-id>
+Version: <previous> → <new>
+Status: progressing · 最新 ✓ · 已譯至第二節
+Range (JP/CN/TW/EN): 第二節 / 第二节 / 第二節 / Section 2
+Scripts / entries: <counts>
+CN / TW / EN: <filled rows per locale>, choices and names <result>
+DB: <path>, <bytes>, SHA-256 <digest>
+Checks: DB <result>, gzip <result>, catalog and progress <result>
+Other chapters: <comparison> · Announcements: unchanged
+Publication: not uploaded
 Next: reply `approve publish` or stop here
 ```
 
@@ -265,16 +280,18 @@ its own context lean (no manual `Import-Csv`/TSV dumps, no 1-batch-at-a-time
 
 ## Day-by-day chapter update
 
-When a new subchapter appears:
+Keep the three gates above. The user can name an event once and request a
+daily update or a final review without specifying status flags.
 
-1. `prepare` the same event again.
-2. Diff the source inventory.
-3. Translate only new/changed `entry_id`s.
-4. Check, apply.
-5. Bump `contentVersion`, rebuild the same one DB, package.
-6. Update `story_builder/catalog.tsv` if needed and the private release record (never edit `story_builder/announcements.json`).
-
-No part DBs, no Series Bible.
+- **First day.** Confirm the prologue and the last complete section across
+  CN, TW and EN. Use `progressing` and mark the new daily event as latest.
+- **Later days.** Check the [previous work and inventory](NEW_CHAPTER_RUNBOOK.md#10-day-by-day-re-release)
+  before any preparation. Preserve accepted rows, translate the delta and
+  advance only to the last continuous, verified section. Keep one DB.
+- **Final review.** Check the game's release scope, including extra quests,
+  and all required lines, choices and names. Once the full chapter is
+  verified, mark it `finished` and clear all five progress cells. Otherwise
+  keep `progressing` and report any gap.
 
 ## Starting prompt for a new chat
 

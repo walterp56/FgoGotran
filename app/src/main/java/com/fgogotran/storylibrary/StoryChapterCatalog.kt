@@ -52,8 +52,38 @@ data class StoryCatalogChapter(
     val dbGzSha256: String? = null,
     @Serializable(with = NullAsZeroIntSerializer::class)
     val entryCount: Int = 0,
-    val coverage: StoryChapterCoverage? = null
-)
+    val coverage: StoryChapterCoverage? = null,
+    val translatedThrough: StoryChapterTitles? = null
+) {
+    fun progress() = StoryPackProgress(contentVersion.orEmpty(), status, translatedThrough)
+}
+
+/** Captured with the installed pack so a newer catalogue cannot advance its label. */
+@Serializable
+data class StoryPackProgress(
+    val contentVersion: String,
+    val status: String,
+    val translatedThrough: StoryChapterTitles? = null
+) {
+    fun display(language: String): StoryTranslationStatus {
+        if (status.equals(StoryCatalogRules.FINISHED, ignoreCase = true)) return StoryTranslationStatus.Finished
+        val range = translatedThrough?.takeIf {
+            status.equals("progressing", ignoreCase = true) && contentVersion.isNotBlank()
+        }
+        val label = when (SettingsRepository.normalizeTargetLanguage(language)) {
+            SettingsRepository.TARGET_LANGUAGE_TRADITIONAL -> range?.tw
+            SettingsRepository.TARGET_LANGUAGE_ENGLISH -> range?.en
+            else -> range?.cn
+        }.orEmpty().trim()
+        return if (label.isEmpty()) StoryTranslationStatus.Translating else StoryTranslationStatus.Through(label)
+    }
+}
+
+sealed interface StoryTranslationStatus {
+    data object Finished : StoryTranslationStatus
+    data object Translating : StoryTranslationStatus
+    data class Through(val label: String) : StoryTranslationStatus
+}
 
 private object NullAsZeroLongSerializer : KSerializer<Long> {
     override val descriptor: SerialDescriptor =
@@ -145,8 +175,20 @@ object StoryCatalogRules {
         else -> null
     }
 
-    fun isFinished(chapter: StoryCatalogChapter): Boolean =
-        chapter.status.equals(FINISHED, ignoreCase = true)
+    /** Only use the online progress when it describes the selected local database. */
+    fun activeProgress(
+        chapter: StoryCatalogChapter?,
+        version: String,
+        saved: StoryPackProgress?
+    ): StoryPackProgress? {
+        if (version.isBlank()) return null
+        val local = saved?.takeIf { it.contentVersion == version }
+        if (chapter?.contentVersion != version) return local
+        val current = chapter.progress()
+        return if (current.translatedThrough == null && local?.translatedThrough != null &&
+            current.status == local.status
+        ) local else current
+    }
 
     fun isNewest(chapter: StoryCatalogChapter): Boolean = chapter.latest
 

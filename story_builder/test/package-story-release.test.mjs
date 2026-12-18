@@ -8,13 +8,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { runProgress } from '../catalog-progress.mjs';
 import {
   buildCatalogDocument,
   checkRelease,
   compareContentVersion,
   nextVersion,
 } from '../package-story-release.mjs';
-import { readCatalog } from '../lib/story-catalog.mjs';
+import { CATALOG_COLUMNS, PROGRESS_COLUMNS, readCatalog } from '../lib/story-catalog.mjs';
 
 const execFileAsync = promisify(execFile);
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -24,6 +25,87 @@ function makeCatalogTsv(rows) {
   const header = 'chapter_id\tjp_title\tcn_title\ttw_title\ten_title\tcategory\tlatest\tstatus\torder';
   return [header, ...rows.map((r) => r.join('\t'))].join('\n') + '\n';
 }
+
+const labels = { jp: '第二節', cn: '第二节', tw: '第二節', en: 'Section 2' };
+const dayTwo = '2026.12.18.1';
+function dailyCatalog(status = 'progressing', fields = [...Object.values(labels), dayTwo]) {
+  return [
+    [...CATALOG_COLUMNS, ...PROGRESS_COLUMNS].join('\t'),
+    ['event-80646', 'JP', 'CN', 'TW', 'EN', 'Events', '✓', status, '2026-12-17', ...fields].join('\t'),
+  ].join('\n') + '\n';
+}
+
+test('progress labels require four locales and a version, legacy rows remain valid', () => {
+  assert.equal(readCatalog(dailyCatalog('progressing', [])).get('event-80646').translatedThrough, undefined);
+  for (const fields of [['JP', '', 'TW', 'EN', dayTwo], [...Object.values(labels)], [...Object.values(labels), 'foo']]) {
+    assert.throws(() => readCatalog(dailyCatalog('progressing', fields)), /translated_through/);
+  }
+});
+
+test('offline packaging emits a version-bound label and catalog-only can annotate an old manifest', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'story-daily-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const id = 'event-80646';
+  const work = join(dir, 'work');
+  const out = join(dir, 'out');
+  const catalog = join(dir, 'catalog.tsv');
+  const announcements = join(dir, 'announcements.json');
+  const latest = join(out, 'story', id, 'latest.json');
+  const menu = join(out, 'story', 'latest', 'catalog.json');
+  const run = (...args) => execFileAsync(process.execPath, [
+    packagerPath, ...args, '--offline', '--out', out, '--catalog', catalog, '--announcements', announcements,
+  ]);
+  await mkdir(join(work, id), { recursive: true });
+  makeFakeStoryDb(join(work, id, id + '.db'));
+  await writeFile(catalog, dailyCatalog());
+  await writeFile(announcements, '[]');
+  await run(id, work, '--version', dayTwo);
+  const manifest = JSON.parse(await readFile(latest, 'utf8'));
+  assert.deepEqual(manifest.translatedThrough, labels);
+  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(manifest.status, 'progressing');
+  delete manifest.translatedThrough;
+  await writeFile(latest, JSON.stringify(manifest));
+  await run('--catalog-only');
+  const document = JSON.parse(await readFile(menu, 'utf8'));
+  assert.deepEqual(document.chapters[0].translatedThrough, labels);
+  assert.equal(document.chapters[0].dbSha256, manifest.dbSha256);
+  assert.equal(document.schemaVersion, 1);
+  await run(id, '--catalog-metadata-only', '--check');
+  await assert.rejects(run(id, '--check'), e => e.stdout.includes('translatedThrough'));
+  document.chapters[0].translatedThrough.tw = '第三節';
+  await writeFile(menu, JSON.stringify(document));
+  await assert.rejects(run(id, '--check'), (error) => error.stdout.includes('translatedThrough'));
+});
+
+test('only the winning pack supplies progress when the TSV refers to another version', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'story-daily-merge-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const id = 'event-80646';
+  const flags = { baseUrl: 'https://cdn.example', offline: false };
+  const build = async (remote, status = 'progressing') => {
+    const { document } = await buildCatalogDocument(readCatalog(dailyCatalog(status)), dir, flags,
+      async () => Response.json({ chapters: [remote] }));
+    return document.chapters[0];
+  };
+  const oldPack = makeManifest(id, '2026.12.17.1', { status: 'progressing' });
+  assert.equal((await build(oldPack)).translatedThrough, undefined);
+  await mkdir(join(dir, 'story', id), { recursive: true });
+  await writeFile(join(dir, 'story', id, 'latest.json'), JSON.stringify(makeManifest(id, dayTwo, {
+    status: 'progressing', translatedThrough: labels,
+  })));
+  const newer = makeManifest(id, '2026.12.19.1', { status: 'progressing' });
+  assert.equal((await build(newer)).translatedThrough, undefined);
+  newer.translatedThrough = { jp: '第三節', cn: '第三节', tw: '第三節', en: 'Section 3' };
+  assert.deepEqual((await build(newer)).translatedThrough, newer.translatedThrough);
+  // An older machine's TSV cannot promote a different version to finished.
+  const merged = await build(newer, 'finished');
+  assert.equal(merged.status, 'progressing');
+  assert.deepEqual(merged.translatedThrough, newer.translatedThrough);
+  const completed = await build({ ...newer, status: 'finished', translatedThrough: undefined });
+  assert.equal(completed.status, 'finished');
+  assert.equal(completed.translatedThrough, undefined);
+});
 
 function makeFakeStoryDb(dbPath, entryCount = 42) {
   const db = new DatabaseSync(dbPath);
@@ -74,7 +156,7 @@ async function withMockServer(handler, fn) {
   }
 }
 
-test('MacBook package merges live CDN catalog in one request and passes single-chapter --check without old DBs', async () => {
+test('MacBook package checks just the target manifest and merges the menu without other DBs', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'story-pkg-mac-'));
   const remoteInterlude = makeManifest('interlude-91205101', '2026.12.11.1', {
     category: 'Interludes',
@@ -133,7 +215,7 @@ test('MacBook package merges live CDN catalog in one request and passes single-c
         assert.equal(report.manifestSources['interlude-91205101'], 'remote-catalog');
         assert.equal(report.manifestSources['chocolate-705200'], 'local');
         assert.equal(catalogRequests, 1);
-        assert.equal(perChapterRequests, 0);
+        assert.equal(perChapterRequests, 1);
 
         const catalogJson = JSON.parse(await readFile(join(outDir, 'story', 'latest', 'catalog.json'), 'utf8'));
         assert.equal(catalogJson.chapters.length, 2);
@@ -329,4 +411,164 @@ test('fails fast when live CDN is unreachable unless --offline, and emits 0 inst
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+
+test('check reports broken remote-only rows and malformed menus without crashing', async () => {
+  const flags = { metadataOnly: true };
+  const catalog = readCatalog(dailyCatalog());
+  const target = makeManifest('event-80646', dayTwo, { status: 'progressing' });
+  const other = makeManifest('main-501', dayTwo, { dbSize: null });
+  const result = await checkRelease(catalog, 'unused', flags, target.chapterId, { chapters: [target, other] });
+  assert.ok(result.problems.some(problem => problem.includes('main-501: dbSize')));
+  for (const menu of [{}, { chapters: [null] }]) {
+    const check = await checkRelease(catalog, 'unused', flags, target.chapterId, menu);
+    assert.equal(check.ok, false);
+    assert.match(check.problems[0], /invalid catalog/i);
+  }
+});
+
+test('remote-only entries survive and damaged snapshots or conflicting bytes stop a merge', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'story-merge-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const id = 'event-80646';
+  const row = makeManifest(id, dayTwo, { status: 'progressing' });
+  const other = makeManifest('main-501', dayTwo);
+  const build = (snapshot) => buildCatalogDocument(readCatalog(dailyCatalog()), dir,
+    { baseUrl: 'https://cdn.example' }, async () => Response.json(snapshot));
+  const { document } = await build({ chapters: [row, other], minimumAppVersion: '5.1.0' });
+  assert.deepEqual(document.chapters.find(ch => ch.chapterId === other.chapterId), other);
+  assert.equal(document.minimumAppVersion, '5.1.0');
+  await assert.rejects(build({ chapters: [row, row] }), /duplicate/i);
+  await assert.rejects(build({ error: 'oops' }), /catalog/i);
+  await assert.rejects(build({ chapters: [row, { ...other, dbSize: null }] }), /invalid/i);
+  await mkdir(join(dir, 'story', id), { recursive: true });
+  await writeFile(join(dir, 'story', id, 'latest.json'), JSON.stringify({ ...row, dbSha256: 'c'.repeat(64) }));
+  await assert.rejects(build({ chapters: [row] }), /conflict/i);
+});
+
+async function isolatedPack(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'story-safety-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const id = 'event-80646';
+  const work = join(dir, 'work');
+  const out = join(dir, 'out');
+  const catalog = join(dir, 'catalog.tsv');
+  const db = join(work, id, id + '.db');
+  const latest = join(out, 'story', id, 'latest.json');
+  const menu = join(out, 'story', 'latest', 'catalog.json');
+  const board = join(out, 'story', 'latest', 'announcements.json');
+  const run = (...args) => execFileAsync(process.execPath, [
+    packagerPath, ...args, '--out', out, '--catalog', catalog, '--announcements', join(dir, 'absent.json'),
+  ]);
+  await mkdir(dirname(db), { recursive: true });
+  await mkdir(dirname(menu), { recursive: true });
+  await writeFile(catalog, dailyCatalog());
+  await writeFile(board, 'owner managed');
+  makeFakeStoryDb(db);
+  return { run, id, db, work, latest, menu, board, catalog };
+}
+
+test('metadata-only edits one chapter and can retract labels without touching pack or board', async (t) => {
+  const { run, id, work, latest, menu, board, catalog, db } = await isolatedPack(t);
+  const original = await readFile(db);
+  await run(id, work, '--offline', '--version', dayTwo);
+  assert.equal(await readFile(board, 'utf8'), 'owner managed');
+  assert.deepEqual(await readFile(db), original);
+  const initial = JSON.parse(await readFile(menu));
+  const manifest = await readFile(latest, 'utf8');
+  initial.minimumAppVersion = '5.1.0';
+  initial.chapters.push(makeManifest('event-80639', '2026.12.11.1'));
+  await writeFile(menu, JSON.stringify(initial));
+  const metadata = (...args) => run(id, '--offline', '--catalog-metadata-only', ...args);
+  await writeFile(catalog, dailyCatalog('progressing', ['', '', '', '', dayTwo]));
+  await metadata();
+  await metadata('--check');
+  const updated = JSON.parse(await readFile(menu));
+  assert.equal(updated.chapters[0].translatedThrough, undefined);
+  delete initial.chapters[0].translatedThrough;
+  assert.deepEqual({ ...updated, generatedAt: initial.generatedAt }, initial);
+  assert.equal(await readFile(latest, 'utf8'), manifest);
+  await writeFile(catalog, dailyCatalog());
+  await metadata();
+  await metadata('--check');
+  assert.deepEqual(JSON.parse(await readFile(menu)).chapters[0].translatedThrough, labels);
+  const saved = await readFile(menu, 'utf8');
+  await writeFile(catalog, dailyCatalog().replace(dayTwo, '2026.12.19.1'));
+  await assert.rejects(metadata(), /version/i);
+  await assert.rejects(metadata('--check'), e => (e.stdout + e.stderr).includes('version'));
+  assert.equal(await readFile(menu, 'utf8'), saved);
+  assert.equal(await readFile(board, 'utf8'), 'owner managed');
+});
+
+test('explicit version is checked before any local output is replaced', async (t) => {
+  const { run, id, work, latest, menu, board, db } = await isolatedPack(t);
+  const before = await readFile(db);
+  await withMockServer((req, res) => {
+    res.end(JSON.stringify({ chapters: [makeManifest(id, '2026.12.19.1')] }));
+  }, async (url) => {
+    await assert.rejects(run(id, work, '--version', dayTwo, '--base-url', url), /newer|rollback|older/i);
+  });
+  await assert.rejects(readFile(menu), { code: 'ENOENT' });
+  await assert.rejects(readFile(latest), { code: 'ENOENT' });
+  await run(id, work, '--offline', '--version', dayTwo);
+  const saved = await readFile(menu);
+  await assert.rejects(run(id, work, '--offline', '--version', dayTwo), /immutable|already|newer/i);
+  assert.deepEqual(await readFile(menu), saved);
+  assert.deepEqual(await readFile(db), before);
+  assert.equal(await readFile(board, 'utf8'), 'owner managed');
+});
+
+
+test('day one to day two to final keeps older bytes, rolls back on errors and detects staged tampering', async t => {
+  const { run, id, work, latest, menu, board, catalog } = await isolatedPack(t);
+  const dayOne = '2026.12.17.1';
+  await writeFile(catalog, dailyCatalog('progressing', []));
+  const set = (...args) => {
+    const check = runProgress(['check', id, '--catalog', catalog, ...args]);
+    runProgress(['apply', id, '--catalog', catalog, ...args, '--expect', check.fingerprint]);
+  };
+  set('--status', 'progressing', '--version', dayOne,
+    '--jp', '第一節', '--cn', '第一节', '--tw', '第一節', '--en', 'Section 1');
+  const pack = async version => JSON.parse((await run(id, work, '--offline', '--version', version)).stdout);
+  const first = await pack(dayOne);
+  const original = await readFile(first.db);
+  assert.equal(first.translatedThrough.tw, '第一節');
+  assert.equal(JSON.parse(await readFile(menu)).chapters[0].latest, true);
+  set('--status', 'progressing', '--version', dayTwo,
+    '--jp', labels.jp, '--cn', labels.cn, '--tw', labels.tw, '--en', labels.en);
+  const second = await pack(dayTwo);
+  await run(id, '--check', '--version', dayTwo);
+  assert.deepEqual(second.translatedThrough, labels);
+  const savedMenu = await readFile(menu);
+  const savedLatest = await readFile(latest);
+  await writeFile(catalog, (await readFile(catalog, 'utf8')) +
+    'main-555\tJP\tCN\tTW\tEN\tMain Story\t\tfinished\t2026-12-17\n');
+  set('--status', 'finished');
+  await assert.rejects(pack('2026.12.19.1'), /main-555/);
+  assert.deepEqual(await readFile(menu), savedMenu);
+  assert.deepEqual(await readFile(latest), savedLatest);
+  await writeFile(catalog, dailyCatalog());
+  set('--status', 'finished');
+  const last = await pack('2026.12.19.1');
+  const entry = JSON.parse(await readFile(menu)).chapters[0];
+  assert.equal(entry.status, 'finished');
+  assert.ok(!('translatedThrough' in entry));
+  assert.deepEqual(await readFile(first.db), original);
+  assert.equal(await readFile(board, 'utf8'), 'owner managed');
+  await writeFile(last.db + '.sha256', '0'.repeat(64) + '  story.db\n');
+  await assert.rejects(run(id, '--check'), e => e.stdout.includes('story.db.sha256'));
+});
+
+test('an interrupted upload with newer remote latest.json cannot be reused by explicit version', async t => {
+  const { run, id, db, work, menu } = await isolatedPack(t);
+  const before = await readFile(db);
+  await withMockServer((req, res) => {
+    const manifest = makeManifest(id, dayTwo, { status: 'progressing' });
+    res.end(JSON.stringify(req.url.startsWith('/story/latest/') ? { chapters: [] } : manifest));
+  }, async url => {
+    await assert.rejects(run(id, work, '--version', dayTwo, '--base-url', url), /immutable|newer/);
+  });
+  await assert.rejects(readFile(menu), { code: 'ENOENT' });
+  assert.deepEqual(await readFile(db), before);
 });

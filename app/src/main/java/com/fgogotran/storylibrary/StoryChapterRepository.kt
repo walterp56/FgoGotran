@@ -254,6 +254,9 @@ class StoryChapterRepository @Inject constructor(
                 val version = database.contentVersion.ifBlank { chapter.contentVersion.orEmpty() }
                 val entries = database.entryCount
                 database.close()
+                check(chapter.contentVersion.isNullOrBlank() || version == chapter.contentVersion) {
+                    "Chapter version mismatch: catalog=${chapter.contentVersion}, database=$version"
+                }
                 if (chapter.entryCount > 0) {
                     check(entries == chapter.entryCount) {
                         "Entry count mismatch: catalog=${chapter.entryCount}, database=$entries"
@@ -263,6 +266,7 @@ class StoryChapterRepository @Inject constructor(
                 _installState.value = _installState.value.copy(phase = StoryInstallPhase.INSTALLING)
                 invalidateActiveDatabase()
                 storage.install(temp, chapterId)
+                storage.saveProgress(chapterId, chapter.progress().copy(contentVersion = version))
                 // A reopen that raced the move above may have cached the old inode under
                 // the new key; drop it once the replacement is in place.
                 invalidateActiveDatabase()
@@ -307,10 +311,14 @@ class StoryChapterRepository @Inject constructor(
             )
             return
         }
-        val version = database.contentVersion.ifBlank { chapter.contentVersion.orEmpty() }
+        val databaseVersion = database.contentVersion
         database.close()
+        val sha = storage.sha256(file)
+        val version = databaseVersion.ifBlank {
+            if (sha.equals(chapter.dbSha256, ignoreCase = true)) chapter.contentVersion.orEmpty() else ""
+        }
         invalidateActiveDatabase()
-        settingsRepository.setStoryChapter(chapter.chapterId, version, storage.sha256(file))
+        settingsRepository.setStoryChapter(chapter.chapterId, version, sha)
         settingsRepository.setStoryChapterDbEnabled(true)
         _installState.value = StoryInstallUiState(
             chapterId = chapter.chapterId,
@@ -342,10 +350,16 @@ class StoryChapterRepository @Inject constructor(
 
     suspend fun activeVersion(): String = settingsRepository.storyChapterVersion.first()
 
-    /** IDs among [chapters] whose database file already exists on this device. */
-    suspend fun installedChapterIds(chapters: List<StoryCatalogChapter>): Set<String> =
-        chapters.filter { storage.hasChapter(it.chapterId) }
-            .mapTo(mutableSetOf()) { it.chapterId }
+    /** A null value means an older installation with no saved progress. */
+    suspend fun installedChapters(
+        chapters: List<StoryCatalogChapter>,
+        activeId: String
+    ): Map<String, StoryPackProgress?> = withContext(Dispatchers.IO) {
+        val ids = chapters.mapTo(mutableSetOf()) { it.chapterId }
+        // The selected pack remains usable before refresh and when the catalogue is offline.
+        if (activeId.isNotBlank()) ids.add(activeId)
+        ids.filter(storage::hasChapter).associateWith(storage::readProgress)
+    }
 
     /** Stops the running download; the install state returns to idle. */
     fun cancelInstall() {

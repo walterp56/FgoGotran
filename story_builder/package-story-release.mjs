@@ -20,12 +20,13 @@
  */
 
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { loadCatalog } from './lib/story-catalog.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { loadCatalog, validTranslatedThrough } from './lib/story-catalog.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '..');
@@ -39,6 +40,7 @@ const ANNOUNCEMENT_LEVELS = ['info', 'success', 'warning'];
 const usage = 'Usage: node story_builder/package-story-release.mjs <chapter-id> [--version <ver>] ' +
   '[--out <dir>] [--base-url <url>] [--minimum-app-version <ver>] ' +
   '[--keep-old-releases] [--offline] [--allow-unpublished] [--check] [--strict-local] [--pretty]\n' +
+  '       node story_builder/package-story-release.mjs <chapter-id> --catalog-metadata-only [--offline] [--check]\n' +
   '       node story_builder/package-story-release.mjs --catalog-only [--out <dir>] ' +
   '[--base-url <url>] [--minimum-app-version <ver>] ' +
   '[--offline] [--allow-unpublished] [--check] [--strict-local] [--pretty]\n' +
@@ -50,7 +52,7 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 export function parseArgs(argv) {
   const flags = {
     version: '', out: join(repoRoot, 'release', 'cdn'), baseUrl: 'https://cdn.fgogotran.com',
-    minimumAppVersion: '4.1.0', check: false, pretty: false, catalogOnly: false,
+    minimumAppVersion: '', metadataOnly: false, check: false, pretty: false, catalogOnly: false,
     compressExisting: false, keepOldReleases: false,
     catalogPath: defaultCatalogPath, announcementsPath: defaultAnnouncementsPath,
     offline: false, allowUnpublished: false, strictLocal: false,
@@ -71,6 +73,7 @@ export function parseArgs(argv) {
     else if (arg === '--minimum-app-version') { flags.minimumAppVersion = value(index); index++; }
     else if (arg === '--check') flags.check = true;
     else if (arg === '--pretty') flags.pretty = true;
+    else if (arg === '--catalog-metadata-only') flags.metadataOnly = true;
     else if (arg === '--catalog-only') flags.catalogOnly = true;
     else if (arg === '--compress-existing') flags.compressExisting = true;
     else if (arg === '--keep-old-releases') flags.keepOldReleases = true;
@@ -80,6 +83,9 @@ export function parseArgs(argv) {
     else if (arg.startsWith('--')) throw new Error(usage);
     else positional.push(arg);
   }
+  if ([flags.metadataOnly, flags.catalogOnly, flags.compressExisting].filter(Boolean).length > 1 ||
+      (flags.metadataOnly && (positional.length !== 1 || flags.version || flags.allowUnpublished)) ||
+      ((flags.catalogOnly || flags.compressExisting) && positional.length)) throw new Error(usage);
   return { positional, flags };
 }
 
@@ -125,14 +131,46 @@ export function isValidChapterManifest(manifest, expectedChapterId = '') {
   );
 }
 
+const validId = (id) => typeof id === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(id);
+
+function validatePack(chapter) {
+  const id = chapter.chapterId;
+  if (!validId(id) || !isValidChapterManifest(chapter, id) || !parseVersionTuple(chapter.contentVersion) ||
+      !/^[a-f0-9]{64}$/i.test(chapter.dbSha256) ||
+      !['progressing', 'finished'].includes(chapter.status) ||
+      (chapter.dbGzUrl && (!Number.isSafeInteger(chapter.dbGzSize) || chapter.dbGzSize <= 0 ||
+          !/^[a-f0-9]{64}$/i.test(chapter.dbGzSha256))) ||
+      (chapter.translatedThrough !== undefined &&
+        (chapter.status !== 'progressing' || !validTranslatedThrough(chapter.translatedThrough)))) {
+    throw new Error('Invalid chapter manifest for ' + id);
+  }
+  if (chapter.coverage && ['cn', 'tw', 'en'].some(language => {
+    const n = chapter.coverage[language];
+    return !Number.isFinite(n) || n < 0 || n > 1 || (chapter.status === 'finished' && n !== 1);
+  })) throw new Error(id + ': invalid coverage for ' + chapter.status);
+}
+
+function indexCatalog(document, { allowUnavailable = false } = {}) {
+  if (!Array.isArray(document?.chapters) || (document.schemaVersion ?? 1) !== SCHEMA_VERSION ||
+      (document.manifestVersion ?? 1) !== MANIFEST_VERSION) throw new Error('Invalid catalog structure or schema');
+  const byId = new Map();
+  for (const chapter of document.chapters) {
+    const id = chapter?.chapterId;
+    if (!validId(id)) throw new Error('Invalid catalog chapter id');
+    if (byId.has(id)) throw new Error('Duplicate catalog chapter ' + id);
+    if (chapter.available === true) validatePack(chapter);
+    else if (!allowUnavailable || chapter.available !== false) throw new Error('Invalid or unavailable chapter ' + id);
+    byId.set(id, chapter);
+  }
+  return byId;
+}
+
 async function readManifestIfValid(path, expectedChapterId) {
   if (!(await exists(path))) return null;
-  try {
-    const parsed = JSON.parse(await readFile(path, 'utf8'));
-    return isValidChapterManifest(parsed, expectedChapterId) ? parsed : null;
-  } catch {
-    return null;
-  }
+  const parsed = JSON.parse(await readFile(path, 'utf8'));
+  validatePack(parsed);
+  if (parsed.chapterId !== expectedChapterId) throw new Error('Wrong chapter in ' + path);
+  return parsed;
 }
 
 export async function fetchRemoteCatalog(baseUrl, fetchImpl = fetch) {
@@ -147,21 +185,9 @@ export async function fetchRemoteCatalog(baseUrl, fetchImpl = fetch) {
     });
     if (response.status === 404) return { byId: new Map(), ok: true, error: '' };
     if (!response.ok) return { byId: new Map(), ok: false, error: `HTTP ${response.status} from ${url}` };
-    const byId = new Map();
-    try {
-      const parsed = await response.json();
-      if (Array.isArray(parsed?.chapters)) {
-        for (const chapter of parsed.chapters) {
-          if (chapter?.available === true && isValidChapterManifest(chapter, chapter.chapterId)) {
-            byId.set(chapter.chapterId, chapter);
-          }
-        }
-      }
-    } catch {
-      // Malformed remote catalog JSON: return ok=true with an empty map so
-      // per-chapter `story/<id>/latest.json` fallback can self-heal it.
-    }
-    return { byId, ok: true, error: '' };
+    const document = await response.json();
+    const byId = indexCatalog(document, { allowUnavailable: true });
+    return { document, byId, ok: true, error: '' };
   } catch (error) {
     return { byId: new Map(), ok: false, error: `${url}: ${error.message}` };
   }
@@ -178,9 +204,8 @@ export async function fetchRemoteManifest(baseUrl, chapterId, fetchImpl = fetch)
     if (response.status === 404) return { manifest: null, ok: true, error: '' };
     if (!response.ok) return { manifest: null, ok: false, error: `HTTP ${response.status} from ${url}` };
     const parsed = await response.json();
-    if (!isValidChapterManifest(parsed, chapterId)) {
-      return { manifest: null, ok: true, error: '' };
-    }
+    validatePack(parsed);
+    if (parsed.chapterId !== chapterId) throw new Error('Wrong chapter returned for ' + chapterId);
     return { manifest: parsed, ok: true, error: '' };
   } catch (error) {
     return { manifest: null, ok: false, error: `${url}: ${error.message}` };
@@ -209,6 +234,14 @@ function readMeta(db) {
   return meta;
 }
 
+// A TSV correction can annotate an existing pack during --catalog-only.
+// Otherwise keep only the selected manifest's own label, never another version's.
+function translatedThroughFor(row, manifest) {
+  if ((manifest.status ?? row.status) !== 'progressing' || !manifest.contentVersion || manifest.available === false) return undefined;
+  if (row.translatedThroughVersion === manifest.contentVersion) return row.translatedThrough;
+  return validTranslatedThrough(manifest.translatedThrough) ? manifest.translatedThrough : undefined;
+}
+
 function catalogEntry(row, extra) {
   return {
     chapterId: row.chapterId,
@@ -234,58 +267,77 @@ async function mapWithConcurrency(items, limit, fn) {
   return results;
 }
 
+function minimumVersion(...values) {
+  const versions = values.filter(Boolean);
+  if (versions.some(v => !/^\d+\.\d+\.\d+$/.test(v))) throw new Error('Invalid minimumAppVersion');
+  return versions.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0] || '5.0.2';
+}
+
+function assertSamePack(a, b) {
+  if (a?.contentVersion && a.contentVersion === b?.contentVersion &&
+      (a.dbSha256 !== b.dbSha256 || a.dbSize !== b.dbSize || a.entryCount !== b.entryCount)) {
+    throw new Error(a.chapterId + ': conflicting bytes or counts for version ' + a.contentVersion);
+  }
+}
+
+const menuPath = (out) => join(out, 'story', 'latest', 'catalog.json');
+
+async function catalogSources(out, flags, fetchImpl) {
+  const local = await exists(menuPath(out)) ? JSON.parse(await readFile(menuPath(out), 'utf8')) : null;
+  const localById = local ? indexCatalog(local, { allowUnavailable: true }) : new Map();
+  const remote = flags.offline ? null : await fetchRemoteCatalog(flags.baseUrl, fetchImpl);
+  if (remote && (!remote.ok || !remote.document)) {
+    throw new Error('Failed to fetch live catalog: ' + (remote.error || 'missing catalog'));
+  }
+  const remoteById = remote?.byId ?? new Map();
+  for (const [id, chapter] of remoteById) assertSamePack(chapter, localById.get(id));
+  return {
+    local, localById, remoteById, live: remote?.document,
+    minimum: minimumVersion(flags.minimumAppVersion, local?.minimumAppVersion, remote?.document?.minimumAppVersion),
+  };
+}
+
 export async function buildCatalogDocument(catalog, out, flags, fetchImpl = fetch, options = {}) {
-  const { localWinnerId = '' } = options;
+  const sources = options.sources ?? await catalogSources(out, flags, fetchImpl);
+  const { localById, remoteById } = sources;
+  const pending = options.pending;
   const sortedRows = [...catalog.values()].sort((a, b) =>
     (b.order || '').localeCompare(a.order || '') || a.chapterId.localeCompare(b.chapterId));
 
-  let remoteById = new Map();
-  if (!flags.offline) {
-    const remoteCatalog = await fetchRemoteCatalog(flags.baseUrl, fetchImpl);
-    if (!remoteCatalog.ok) {
-      throw new Error(
-        'Failed to fetch live catalog from ' + flags.baseUrl + '/story/latest/catalog.json (' +
-        remoteCatalog.error + '). Pass --offline only if you intentionally want a local-only catalog.'
-      );
-    }
-    remoteById = remoteCatalog.byId;
-  }
-
   const resolvedRows = await mapWithConcurrency(sortedRows, 8, async (row) => {
-    const localPath = join(out, 'story', row.chapterId, 'latest.json');
-    const localManifest = await readManifestIfValid(localPath, row.chapterId);
+    const id = row.chapterId;
+    if (!validId(id)) throw new Error('Invalid chapterId: ' + id);
+    if (pending?.chapterId === id) return { row, manifest: pending, source: 'local' };
 
-    if (row.chapterId === localWinnerId && localManifest) {
-      return { row, manifest: localManifest, source: 'local', remoteError: '' };
+    const local = await readManifestIfValid(join(out, 'story', id, 'latest.json'), id);
+    const previous = localById.get(id);
+    assertSamePack(local, previous);
+    let manifest = local;
+    let source = 'local';
+    if (previous?.available && (!local || previous.contentVersion === local.contentVersion ||
+        compareContentVersion(previous, local) > 0)) {
+      manifest = previous;
+      source = 'local-catalog';
     }
-
-    let remoteManifest = null;
-    let remoteSource = '';
-    let remoteError = '';
-    if (!flags.offline) {
-      if (remoteById.has(row.chapterId)) {
-        remoteManifest = remoteById.get(row.chapterId);
-        remoteSource = 'remote-catalog';
-      } else {
-        const fetched = await fetchRemoteManifest(flags.baseUrl, row.chapterId, fetchImpl);
-        if (!fetched.ok) {
-          remoteError = fetched.error;
-        } else if (fetched.manifest) {
-          remoteManifest = fetched.manifest;
-          remoteSource = 'remote-latest';
-        }
-      }
+    let remote = remoteById.get(id);
+    let remoteSource = 'remote-catalog';
+    if (!flags.offline && !remote?.available) {
+      const fetched = await fetchRemoteManifest(flags.baseUrl, id, fetchImpl);
+      if (!fetched.ok) return { row, remoteError: fetched.error };
+      remote = fetched.manifest;
+      remoteSource = 'remote-latest';
     }
-
-    if (localManifest && remoteManifest) {
-      if (compareContentVersion(localManifest, remoteManifest) < 0) {
-        return { row, manifest: remoteManifest, source: remoteSource, remoteError };
-      }
-      return { row, manifest: localManifest, source: 'local', remoteError };
+    assertSamePack(local, remote);
+    assertSamePack(manifest, remote);
+    if (remote && (!manifest || remote.contentVersion === manifest.contentVersion ||
+        compareContentVersion(remote, manifest) > 0)) {
+      manifest = remote;
+      source = remoteSource;
     }
-    if (localManifest) return { row, manifest: localManifest, source: 'local', remoteError };
-    if (remoteManifest) return { row, manifest: remoteManifest, source: remoteSource, remoteError };
-    return { row, manifest: null, source: 'none', remoteError };
+    if (flags.compressExisting && local?.dbGzUrl && local.contentVersion === manifest?.contentVersion) {
+      manifest = { ...manifest, dbGzUrl: local.dbGzUrl, dbGzSize: local.dbGzSize, dbGzSha256: local.dbGzSha256 };
+    }
+    return { row, manifest, source: manifest ? source : 'none' };
   });
 
   const remoteErrors = resolvedRows
@@ -304,9 +356,16 @@ export async function buildCatalogDocument(catalog, out, flags, fetchImpl = fetc
   for (const { row, manifest, source } of resolvedRows) {
     manifestSources[row.chapterId] = source;
     if (manifest) {
+      // Publishing one new pack must not roll another machine's menu edits back.
+      if (pending && row.chapterId !== pending.chapterId && source === 'remote-catalog') {
+        chapters.push(manifest);
+        continue;
+      }
       chapters.push(catalogEntry(row, {
+        status: manifest.status,
         available: true,
         contentVersion: manifest.contentVersion,
+        translatedThrough: translatedThroughFor(row, manifest),
         dbUrl: manifest.dbUrl,
         dbSha256: manifest.dbSha256,
         dbSize: Number(manifest.dbSize),
@@ -325,6 +384,13 @@ export async function buildCatalogDocument(catalog, out, flags, fetchImpl = fetc
       }));
     }
   }
+  // A checkout may predate a chapter published from another machine.
+  for (const [id, chapter] of new Map([...localById, ...remoteById])) {
+    if (catalog.has(id)) continue;
+    if (!chapter.available) throw new Error('Cannot restore unavailable chapter ' + id);
+    chapters.push(chapter);
+    manifestSources[id] = remoteById.has(id) ? 'remote-catalog' : 'local-catalog';
+  }
   if (missingFinished.length > 0 && !flags.allowUnpublished) {
     throw new Error(
       'Refusing to write catalog.json: finished chapter(s) have no published manifest locally or on ' +
@@ -336,7 +402,7 @@ export async function buildCatalogDocument(catalog, out, flags, fetchImpl = fetc
     document: {
       manifestVersion: MANIFEST_VERSION,
       schemaVersion: SCHEMA_VERSION,
-      minimumAppVersion: flags.minimumAppVersion,
+      minimumAppVersion: sources.minimum,
       baseUrl: flags.baseUrl,
       generatedAt: new Date().toISOString(),
       chapters,
@@ -385,110 +451,197 @@ async function buildAnnouncementsDocument(announcementsFile = defaultAnnouncemen
   };
 }
 
-/** Writes `story/latest/catalog.json` and `story/latest/announcements.json`. */
-async function writeCatalogAndAnnouncements(catalog, flags, fetchImpl = fetch, options = {}) {
-  const { document, manifestSources } = await buildCatalogDocument(catalog, flags.out, flags, fetchImpl, options);
-  const announcements = await buildAnnouncementsDocument(flags.announcementsPath);
-  await mkdir(join(flags.out, 'story', 'latest'), { recursive: true });
-  await writeFile(join(flags.out, 'story', 'latest', 'catalog.json'),
-    JSON.stringify(document, null, 2) + '\n', 'utf8');
-  await writeFile(join(flags.out, 'story', 'latest', 'announcements.json'),
-    JSON.stringify(announcements, null, 2) + '\n', 'utf8');
-  return { document, announcements, manifestSources };
+// Stage each replacement next to its destination. Publish the catalog last.
+async function writeJson(path, data) {
+  await mkdir(dirname(path), { recursive: true });
+  const temp = await mkdtemp(join(dirname(path), '.story-json-'));
+  try {
+    await writeFile(join(temp, 'new.json'), JSON.stringify(data, null, 2) + '\n', 'utf8');
+    await rename(join(temp, 'new.json'), path);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+async function writeCatalog(catalog, flags) {
+  const { document, manifestSources } = await buildCatalogDocument(catalog, flags.out, flags);
+  let announcements;
+  if (flags.catalogOnly) {
+    announcements = await buildAnnouncementsDocument(flags.announcementsPath);
+    await writeJson(join(flags.out, 'story', 'latest', 'announcements.json'), announcements);
+  }
+  await writeJson(menuPath(flags.out), document);
+  return { document, manifestSources, announcements };
+}
+
+// A correction is scoped to an existing pack. The live catalog (offline: the
+// staged catalog) owns every other field, including any future schema-1 keys.
+async function updateMetadata(catalog, flags, id) {
+  const row = catalog.get(id);
+  if (!row || !validId(id)) throw new Error('Unknown chapter: ' + id);
+  const sources = await catalogSources(flags.out, flags, fetch);
+  const document = flags.offline ? sources.local : sources.live;
+  if (!document) throw new Error('Missing catalog baseline for metadata update');
+  const chapter = indexCatalog(document).get(id);
+  if (!chapter) throw new Error('Missing chapter in catalog: ' + id);
+  const manifest = await readManifestIfValid(join(flags.out, 'story', id, 'latest.json'), id);
+  for (const candidate of [manifest, sources.localById.get(id)]) {
+    if (!candidate || candidate.available === false) continue;
+    assertSamePack(chapter, candidate);
+    if (candidate.contentVersion !== chapter.contentVersion &&
+        compareContentVersion(candidate, chapter) > 0) throw new Error(id + ': newer local version');
+  }
+  if (row.status !== chapter.status ||
+      (row.translatedThroughVersion && row.translatedThroughVersion !== chapter.contentVersion)) {
+    throw new Error(id + ': status or progress does not match the selected version');
+  }
+  chapter.titles = catalogEntry(row).titles;
+  chapter.latest = row.latest === 1;
+  const labels = translatedThroughFor(row, chapter);
+  if (labels) chapter.translatedThrough = labels;
+  else delete chapter.translatedThrough;
+  document.generatedAt = new Date().toISOString();
+  const check = await checkRelease(catalog, flags.out, flags, id, document);
+  if (!check.ok) throw new Error(check.problems.join('\n'));
+  await writeJson(menuPath(flags.out), document);
+  return { ok: true, chapterId: id, version: chapter.contentVersion, translatedThrough: labels,
+    catalog: menuPath(flags.out), chaptersInCatalog: document.chapters.length };
 }
 
 const isNonNegativeInt = (value) => typeof value === 'number' && Number.isInteger(value) && value >= 0;
 
-export async function checkRelease(catalog, out, flags, targetChapterId = '') {
+export async function checkRelease(catalog, out, flags, targetChapterId = '', candidate = null) {
   const problems = [];
-  problems.push(...await checkAnnouncements(out, flags.announcementsPath));
+  if (flags.catalogOnly || !targetChapterId) problems.push(...await checkAnnouncements(out, flags.announcementsPath));
   if (targetChapterId && !catalog.has(targetChapterId)) {
     problems.push('catalog.tsv has no row for ' + targetChapterId);
   }
   const catalogJsonPath = join(out, 'story', 'latest', 'catalog.json');
-  if (!(await exists(catalogJsonPath))) {
+  if (!candidate && !(await exists(catalogJsonPath))) {
     return { ok: false, problems: ['missing ' + catalogJsonPath] };
   }
-  const document = JSON.parse(await readFile(catalogJsonPath, 'utf8'));
+  const document = candidate ?? JSON.parse(await readFile(catalogJsonPath, 'utf8'));
+  try { indexCatalog(document, { allowUnavailable: true }); } catch (e) { problems.push(e.message); }
+  if (!Array.isArray(document?.chapters) || document.chapters.some(chapter => !chapter)) {
+    return { ok: false, problems };
+  }
   const byId = new Map(document.chapters.map((chapter) => [chapter.chapterId, chapter]));
   const localDbChecked = [];
   const metadataOnlyChecked = [];
-  for (const row of catalog.values()) {
-    const chapter = byId.get(row.chapterId);
-    if (!chapter) { problems.push('catalog.json is missing ' + row.chapterId); continue; }
-    if (chapter.titles.jp !== row.jpTitle || chapter.titles.cn !== row.cnTitle ||
-      chapter.titles.tw !== row.twTitle || chapter.titles.en !== row.enTitle) {
-      problems.push(row.chapterId + ': catalog.json titles differ from catalog.tsv');
+  if (!flags.metadataOnly) {
+    for (const id of catalog.keys()) if (!byId.has(id)) problems.push('catalog.json is missing ' + id);
+  }
+  if (targetChapterId && !byId.has(targetChapterId)) problems.push('Missing chapter ' + targetChapterId);
+  for (const chapter of document.chapters) {
+    const id = chapter.chapterId;
+    if (!validId(id)) { problems.push('Invalid chapterId'); continue; }
+    const target = targetChapterId === id;
+    const row = catalog.get(id);
+    const checkSource = row && (target || !targetChapterId);
+    if (checkSource) {
+      if (!isDeepStrictEqual(chapter.titles, catalogEntry(row).titles)) problems.push(id + ': catalog.json titles differ from catalog.tsv');
+      if (!flags.metadataOnly && chapter.category !== row.category) problems.push(id + ': category differs');
+      if (chapter.latest !== (row.latest === 1)) problems.push(id + ': latest differs');
+      if (target && chapter.status !== row.status) problems.push(id + ': status differs');
+      if (target && row.translatedThroughVersion && row.translatedThroughVersion !== chapter.contentVersion) {
+        problems.push(id + ': progress version differs from catalog');
+      }
+      if (row.translatedThroughVersion === chapter.contentVersion && chapter.status === 'progressing' &&
+          !isDeepStrictEqual(chapter.translatedThrough, row.translatedThrough)) {
+        problems.push(id + ': translatedThrough differs from catalog.tsv for this version');
+      }
     }
-    if (chapter.category !== row.category) problems.push(row.chapterId + ': category differs');
-    if (chapter.latest !== (row.latest === 1)) problems.push(row.chapterId + ': latest differs');
-    if (chapter.status !== row.status) problems.push(row.chapterId + ': status differs');
+    if (chapter.available && !parseVersionTuple(chapter.contentVersion)) {
+      problems.push(id + ': invalid contentVersion');
+      continue;
+    }
     if (!isNonNegativeInt(chapter.dbSize)) {
-      problems.push(row.chapterId + ': dbSize must be a non-negative integer, got ' + JSON.stringify(chapter.dbSize));
+      problems.push(id + ': dbSize must be a non-negative integer, got ' + JSON.stringify(chapter.dbSize));
     }
     if (!isNonNegativeInt(chapter.dbGzSize)) {
-      problems.push(row.chapterId + ': dbGzSize must be a non-negative integer, got ' + JSON.stringify(chapter.dbGzSize));
+      problems.push(id + ': dbGzSize must be a non-negative integer, got ' + JSON.stringify(chapter.dbGzSize));
     }
     if (!isNonNegativeInt(chapter.entryCount)) {
-      problems.push(row.chapterId + ': entryCount must be a non-negative integer, got ' + JSON.stringify(chapter.entryCount));
+      problems.push(id + ': entryCount must be a non-negative integer, got ' + JSON.stringify(chapter.entryCount));
     }
     if (!chapter.available) {
-      if (row.status === 'finished' && !flags.allowUnpublished) {
-        problems.push(row.chapterId + ': finished chapter is available=false in catalog.json');
+      if (target || (chapter.status === 'finished' && !flags.allowUnpublished)) {
+        problems.push(id + ': chapter is available=false in catalog.json');
       }
       continue;
     }
-    if (!chapter.contentVersion) problems.push(row.chapterId + ': missing contentVersion');
-    if (!chapter.dbUrl) problems.push(row.chapterId + ': missing dbUrl');
-    if (!chapter.dbSha256) problems.push(row.chapterId + ': missing dbSha256');
-    if (!(chapter.dbSize > 0)) problems.push(row.chapterId + ': dbSize must be > 0 when available');
-    if (!(chapter.entryCount > 0)) problems.push(row.chapterId + ': entryCount must be > 0 when available');
+    if (target && flags.version && flags.version !== chapter.contentVersion) problems.push(id + ': unexpected version');
+    const manifest = await readManifestIfValid(join(out, 'story', id, 'latest.json'), id);
+    if (manifest?.contentVersion === chapter.contentVersion) {
+      for (const key of ['dbSha256', 'dbSize', 'entryCount', 'status']) {
+        if (chapter[key] !== manifest[key]) problems.push(id + ': ' + key + ' differs from chapter manifest');
+      }
+      if (target && !flags.metadataOnly) {
+        for (const key of ['translatedThrough', 'titles', 'latest', 'category', 'order', 'dbUrl',
+          'dbGzUrl', 'dbGzSize', 'dbGzSha256', 'coverage']) {
+          if (!isDeepStrictEqual(chapter[key], manifest[key])) problems.push(id + ': ' + key + ' differs from chapter manifest');
+        }
+      }
+    } else if (target && !flags.metadataOnly) problems.push(id + ': chapter manifest version missing or different');
+    if (!chapter.contentVersion) problems.push(id + ': missing contentVersion');
+    if (!chapter.dbUrl) problems.push(id + ': missing dbUrl');
+    if (!chapter.dbSha256) problems.push(id + ': missing dbSha256');
+    if (!(chapter.dbSize > 0)) problems.push(id + ': dbSize must be > 0 when available');
+    if (!(chapter.entryCount > 0)) problems.push(id + ': entryCount must be > 0 when available');
 
-    const dbPath = join(out, 'story', row.chapterId, 'releases', String(chapter.contentVersion ?? ''), 'story.db');
+    const dbPath = join(out, 'story', id, 'releases', String(chapter.contentVersion ?? ''), 'story.db');
     const hasLocalDb = Boolean(chapter.contentVersion) && await exists(dbPath);
-    const requireLocalDb = Boolean(flags.strictLocal || (targetChapterId && row.chapterId === targetChapterId));
+    const requireLocalDb = Boolean(flags.strictLocal || (target && !flags.metadataOnly));
     if (!hasLocalDb) {
       if (requireLocalDb) {
-        problems.push(row.chapterId + ': missing ' + dbPath);
+        problems.push(id + ': missing ' + dbPath);
       } else {
-        metadataOnlyChecked.push(row.chapterId);
+        metadataOnlyChecked.push(id);
       }
       continue;
     }
-    localDbChecked.push(row.chapterId);
+    localDbChecked.push(id);
     const bytes = await readFile(dbPath);
-    if (sha256(bytes) !== chapter.dbSha256) problems.push(row.chapterId + ': dbSha256 mismatch');
-    if (bytes.length !== chapter.dbSize) problems.push(row.chapterId + ': dbSize mismatch');
+    if (sha256(bytes) !== chapter.dbSha256) problems.push(id + ': dbSha256 mismatch');
+    if (bytes.length !== chapter.dbSize) problems.push(id + ': dbSize mismatch');
+    if (target && !flags.metadataOnly) {
+      const checksum = dbPath + '.sha256';
+      if (!(await exists(checksum)) || (await readFile(checksum, 'utf8')).trim() !== chapter.dbSha256 + '  story.db') {
+        problems.push(id + ': story.db.sha256 differs from catalog');
+      }
+    }
     if (chapter.dbGzUrl) {
-      const gzPath = join(out, 'story', row.chapterId, 'releases', chapter.contentVersion, 'story.db.gz');
+      const gzPath = join(out, 'story', id, 'releases', chapter.contentVersion, 'story.db.gz');
       if (!(await exists(gzPath))) {
-        problems.push(row.chapterId + ': missing ' + gzPath);
+        problems.push(id + ': missing ' + gzPath);
       } else {
         const gzBytes = await readFile(gzPath);
         if (Number(chapter.dbGzSize ?? 0) !== gzBytes.length) {
-          problems.push(row.chapterId + ': dbGzSize mismatch');
+          problems.push(id + ': dbGzSize mismatch');
         }
         if (chapter.dbGzSha256 && sha256(gzBytes) !== chapter.dbGzSha256) {
-          problems.push(row.chapterId + ': dbGzSha256 mismatch');
+          problems.push(id + ': dbGzSha256 mismatch');
         }
         try {
           const unzipped = gunzipSync(gzBytes);
           if (unzipped.length !== chapter.dbSize) {
-            problems.push(row.chapterId + ': gzip payload size mismatch');
+            problems.push(id + ': gzip payload size mismatch');
           }
           if (sha256(unzipped) !== chapter.dbSha256) {
-            problems.push(row.chapterId + ': gzip payload sha mismatch');
+            problems.push(id + ': gzip payload sha mismatch');
           }
         } catch (error) {
-          problems.push(row.chapterId + ': gzip is unreadable (' + error.message + ')');
+          problems.push(id + ': gzip is unreadable (' + error.message + ')');
         }
       }
     }
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
       const meta = readMeta(db);
+      if (meta.chapter_id && meta.chapter_id !== id) problems.push(id + ': DB belongs to another chapter');
+      if (meta.status && meta.status !== chapter.status) problems.push(id + ': DB status differs');
       if (Number(meta.entry_count) !== chapter.entryCount) {
-        problems.push(row.chapterId + ': entryCount differs from DB meta');
+        problems.push(id + ': entryCount differs from DB meta');
       }
       // New packs describe the rendered side of `[&male:female]` rows. The table is
       // optional for older packs, but when the pack claims variants they must exist.
@@ -498,20 +651,20 @@ export async function checkRelease(catalog, out, flags, targetChapterId = '') {
           "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entry_variants'"
         ).get();
         if (!hasVariants) {
-          problems.push(row.chapterId + ': variant_count is set but entry_variants is missing');
+          problems.push(id + ': variant_count is set but entry_variants is missing');
         } else {
           const actual = db.prepare('SELECT COUNT(1) AS count FROM entry_variants').get();
           if (Number(actual?.count) !== variantCount) {
-            problems.push(row.chapterId + ': entry_variants count differs from meta');
+            problems.push(id + ': entry_variants count differs from meta');
           }
         }
       }
       if (meta.content_version !== chapter.contentVersion) {
-        problems.push(row.chapterId + ': DB content_version differs from catalog');
+        problems.push(id + ': DB content_version differs from catalog');
       }
       const integrity = db.prepare('PRAGMA integrity_check').get();
       if (!integrity || Object.values(integrity)[0] !== 'ok') {
-        problems.push(row.chapterId + ': integrity_check failed');
+        problems.push(id + ': integrity_check failed');
       }
     } finally {
       db.close();
@@ -584,7 +737,7 @@ async function compressExisting(catalog, flags) {
       gzPercentage: Number(((gzBytes.length / bytes.length) * 100).toFixed(1)),
     });
   }
-  const written = await writeCatalogAndAnnouncements(catalog, flags);
+  const written = await writeCatalog(catalog, flags);
   return {
     ok: true,
     compressExisting: true,
@@ -594,21 +747,51 @@ async function compressExisting(catalog, flags) {
   };
 }
 
-/**
- * Removes every older `releases/<version>` folder for one chapter so the packaged
- * tree, and therefore a folder upload, contains only the newest date folder. The
- * version pattern keeps unrelated files/directories untouched.
- */
-async function pruneOldReleases(releasesDir, currentVersion) {
-  if (!(await exists(releasesDir))) return [];
-  const removed = [];
-  for (const name of await readdir(releasesDir)) {
-    if (name === currentVersion) continue;
-    if (!/^\d{4}\.\d{2}\.\d{2}\.\d+$/.test(name)) continue;
-    await rm(join(releasesDir, name), { recursive: true, force: true });
-    removed.push(name);
+// Validate explicit versions as well as automatically allocated ones before
+// creating a release. Version identity never depends on generatedAt.
+async function selectVersion(chapterId, releasesDir, flags, sources) {
+  const known = [
+    sources.remoteById.get(chapterId), sources.localById.get(chapterId),
+    await readManifestIfValid(join(dirname(releasesDir), 'latest.json'), chapterId),
+  ].filter(x => x?.contentVersion);
+  if (await exists(releasesDir)) {
+    for (const name of await readdir(releasesDir)) {
+      if (parseVersionTuple(name)) known.push({ contentVersion: name });
+    }
   }
-  return removed;
+  if (!flags.offline && (!flags.version || !known.some(pack =>
+    compareContentVersion(pack, { contentVersion: flags.version }) >= 0))) {
+    // latest.json can be ahead of the shared menu after an interrupted upload.
+    const fetched = await fetchRemoteManifest(flags.baseUrl, chapterId);
+    if (!fetched.ok) throw new Error('Failed to verify latest.json: ' + fetched.error);
+    if (fetched.manifest) known.push(fetched.manifest);
+  }
+  const newest = known.sort((a, b) => compareContentVersion(b, a))[0];
+  const version = flags.version || await nextVersion(releasesDir, newest);
+  if (!parseVersionTuple(version)) throw new Error('Invalid version: ' + version);
+  if (newest && compareContentVersion({ contentVersion: version }, newest) <= 0) {
+    throw new Error(chapterId + ': immutable pack requires a newer version than ' + newest.contentVersion);
+  }
+  return version;
+}
+
+function stampCopy(path, row, version) {
+  const db = new DatabaseSync(path);
+  try {
+    const meta = readMeta(db);
+    if (meta.chapter_id && meta.chapter_id !== row.chapterId) throw new Error('Database belongs to a different chapter');
+    if (meta.status && meta.status !== row.status) throw new Error('DB status differs from catalog, rebuild first');
+    const stamp = db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)');
+    stamp.run('content_version', version);
+    stamp.run('packaged_at', new Date().toISOString());
+    if (db.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok') throw new Error('DB integrity_check failed');
+    return {
+      entryCount: Number(meta.entry_count),
+      coverage: { cn: Number(meta.coverage_cn), tw: Number(meta.coverage_tw), en: Number(meta.coverage_en) },
+    };
+  } finally {
+    db.close();
+  }
 }
 
 async function main(argv) {
@@ -623,10 +806,16 @@ async function main(argv) {
     return;
   }
 
+  if (flags.metadataOnly) {
+    const result = await updateMetadata(catalog, flags, positional[0]);
+    console.log(JSON.stringify(result, null, flags.pretty ? 2 : 0));
+    return;
+  }
+
   // Catalog and announcement board only: no chapter database is packaged or
   // versioned, so a translation update can be announced without a release.
   if (flags.catalogOnly) {
-    const written = await writeCatalogAndAnnouncements(catalog, flags);
+    const written = await writeCatalog(catalog, flags);
     const report = {
       ok: true,
       catalogOnly: true,
@@ -661,100 +850,66 @@ async function main(argv) {
 
   const chapterRoot = join(flags.out, 'story', chapterId);
   const releasesDir = join(chapterRoot, 'releases');
-  let remoteChapterManifest = null;
-  if (!flags.version && !flags.offline) {
-    const fetched = await fetchRemoteManifest(flags.baseUrl, chapterId);
-    if (!fetched.ok) {
-      throw new Error(
-        'Failed to check remote latest.json for ' + chapterId + ' (' + fetched.error +
-        '). Pass --version or --offline to override.'
-      );
-    }
-    remoteChapterManifest = fetched.manifest;
+  const sources = await catalogSources(flags.out, flags, fetch);
+  const version = await selectVersion(chapterId, releasesDir, flags, sources);
+  if (row.translatedThroughVersion && row.translatedThroughVersion !== version) {
+    throw new Error(chapterId + ': progress version differs from package version ' + version);
   }
-  const version = flags.version || (await nextVersion(releasesDir, remoteChapterManifest));
-  if (!/^\d{4}\.\d{2}\.\d{2}\.\d+$/.test(version)) {
-    throw new Error('version must look like 2026.11.24.1, got ' + version);
-  }
-
-  // Stamp the version into the DB so the file describes itself.
-  const writable = new DatabaseSync(dbPath);
-  const meta = readMeta(writable);
-  const stamp = writable.prepare(
-    'INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
-  stamp.run('content_version', version);
-  stamp.run('packaged_at', new Date().toISOString());
-  const integrity = writable.prepare('PRAGMA integrity_check').get();
-  if (!integrity || Object.values(integrity)[0] !== 'ok') throw new Error('DB integrity_check failed');
-  const entryCount = Number(meta.entry_count);
-  const coverage = {
-    cn: Number(meta.coverage_cn), tw: Number(meta.coverage_tw), en: Number(meta.coverage_en),
-  };
-  writable.close();
 
   const releaseDir = join(releasesDir, version);
-  await mkdir(releaseDir, { recursive: true });
   const publishedDb = join(releaseDir, 'story.db');
-  await copyFile(dbPath, publishedDb);
-  const bytes = await readFile(publishedDb);
-  const digest = sha256(bytes);
-  await writeFile(join(releaseDir, 'story.db.sha256'), digest + '  story.db\n', 'utf8');
-  const gzBytes = gzipSync(bytes, { level: 9 });
-  const gzDigest = sha256(gzBytes);
-  await writeFile(join(releaseDir, 'story.db.gz'), gzBytes);
-
-  const dbUrl = flags.baseUrl + '/story/' + chapterId + '/releases/' + version + '/story.db';
-  const chapterManifest = {
-    manifestVersion: MANIFEST_VERSION,
-    schemaVersion: SCHEMA_VERSION,
-    minimumAppVersion: flags.minimumAppVersion,
-    generatedAt: new Date().toISOString(),
-    chapterId,
-    titles: { jp: row.jpTitle, cn: row.cnTitle, tw: row.twTitle, en: row.enTitle },
-    category: row.category,
-    latest: row.latest === 1,
-    status: row.status,
-    order: row.order,
-    contentVersion: version,
-    dbUrl,
-    dbSha256: digest,
-    dbSize: bytes.length,
-    dbGzUrl: dbUrl + '.gz',
-    dbGzSize: gzBytes.length,
-    dbGzSha256: gzDigest,
-    entryCount,
-    coverage,
-  };
-  await writeFile(join(chapterRoot, 'latest.json'), JSON.stringify(chapterManifest, null, 2) + '\n', 'utf8');
-
-  const written = await writeCatalogAndAnnouncements(catalog, flags, fetch, { localWinnerId: chapterId });
-  const document = written.document;
-  const prunedReleases = flags.keepOldReleases
-    ? []
-    : await pruneOldReleases(releasesDir, version);
-
-  const report = {
-    ok: true,
-    chapterId,
-    version,
-    db: publishedDb,
-    dbBytes: bytes.length,
-    dbSha256: digest,
-    dbUrl,
-    dbGz: join(releaseDir, 'story.db.gz'),
-    dbGzBytes: gzBytes.length,
-    dbGzSha256: gzDigest,
-    dbGzUrl: dbUrl + '.gz',
-    entryCount,
-    status: row.status,
-    latest: row.latest === 1,
-    prunedReleases,
-    chaptersInCatalog: document.chapters.length,
-    published: document.chapters.filter((chapter) => chapter.available).map((chapter) => chapter.chapterId),
-    manifestSources: written.manifestSources,
-    announcements: written.announcements.announcements.length,
-  };
-  console.log(flags.pretty ? JSON.stringify(report, null, 2) : JSON.stringify(report));
+  const latestPath = join(chapterRoot, 'latest.json');
+  const previous = await exists(latestPath) ? await readFile(latestPath, 'utf8') : null;
+  await mkdir(releasesDir, { recursive: true });
+  const stage = await mkdtemp(join(releasesDir, '.pack-'));
+  try {
+    const stagedDb = join(stage, 'story.db');
+    await copyFile(dbPath, stagedDb);
+    const { entryCount, coverage } = stampCopy(stagedDb, row, version);
+    const bytes = await readFile(stagedDb);
+    const digest = sha256(bytes);
+    await writeFile(join(stage, 'story.db.sha256'), digest + '  story.db\n', 'utf8');
+    const gzBytes = gzipSync(bytes, { level: 9 });
+    const gzDigest = sha256(gzBytes);
+    await writeFile(join(stage, 'story.db.gz'), gzBytes);
+    const dbUrl = flags.baseUrl + '/story/' + chapterId + '/releases/' + version + '/story.db';
+    const chapterManifest = catalogEntry(row, {
+      manifestVersion: MANIFEST_VERSION, schemaVersion: SCHEMA_VERSION,
+      minimumAppVersion: sources.minimum, generatedAt: new Date().toISOString(),
+      contentVersion: version,
+      translatedThrough: translatedThroughFor(row, { contentVersion: version }),
+      dbUrl, dbSha256: digest, dbSize: bytes.length,
+      dbGzUrl: dbUrl + '.gz', dbGzSize: gzBytes.length, dbGzSha256: gzDigest,
+      entryCount, coverage,
+    });
+    validatePack(chapterManifest);
+    const { document, manifestSources } = await buildCatalogDocument(catalog, flags.out, flags, fetch,
+      { pending: chapterManifest, sources });
+    indexCatalog(document, { allowUnavailable: true });
+    await rename(stage, releaseDir);
+    try {
+      await writeJson(latestPath, chapterManifest);
+      const check = await checkRelease(catalog, flags.out, flags, chapterId, document);
+      if (!check.ok) throw new Error(check.problems.join('\n'));
+      await writeJson(menuPath(flags.out), document);
+    } catch (error) {
+      if (previous === null) await rm(latestPath, { force: true });
+      else await writeJson(latestPath, JSON.parse(previous));
+      await rename(releaseDir, stage);
+      throw error;
+    }
+    const report = {
+      ok: true, chapterId, version, db: publishedDb, dbBytes: bytes.length, dbSha256: digest, dbUrl,
+      dbGz: publishedDb + '.gz', dbGzBytes: gzBytes.length, dbGzSha256: gzDigest, entryCount,
+      status: row.status, translatedThrough: chapterManifest.translatedThrough, latest: row.latest === 1,
+      prunedReleases: [], chaptersInCatalog: document.chapters.length,
+      published: document.chapters.filter(chapter => chapter.available).map(chapter => chapter.chapterId),
+      manifestSources,
+    };
+    console.log(JSON.stringify(report, null, flags.pretty ? 2 : 0));
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

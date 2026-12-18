@@ -11,6 +11,7 @@ import {
   parseCatalog,
   validateProposal,
 } from '../title-proposal.mjs';
+import { PROGRESS_COLUMNS, readCatalog } from '../lib/story-catalog.mjs';
 
 const row = (chapterId, jp, cn, tw, en) =>
   [chapterId, jp, cn, tw, en, 'Main Story', '', 'finished', '2026-12-05'].join('\t');
@@ -22,6 +23,37 @@ test('parses the catalog header and rows', () => {
   assert.equal(parsed.rows.length, 1);
   assert.equal(parsed.rows[0].chapter_id, 'main-500');
   assert.equal(parsed.rows[0].en_title, 'EN');
+});
+
+test('new daily events opt into progressing and latest while title-only edits retain metadata and quotes', () => {
+  const text = catalog([row('main-500', 'J', 'C', 'T', 'E')]).replaceAll('\n', '\r\n');
+  const proposal = { chapter_id: 'event-123', titles: { jp: 'J', cn: 'C', tw: 'T', en: 'The "Return"' } };
+  const added = applyProposal(text, proposal, { status: 'progressing', latest: true, order: '2026-12-17' });
+  assert.equal(added.text, text + 'event-123\tJ\tC\tT\t"The ""Return"""\tEvents\t✓\tprogressing\t2026-12-17\r\n');
+  const entry = readCatalog(added.text).get('event-123');
+  assert.equal(entry.status, 'progressing');
+  assert.equal(entry.latest, 1);
+  assert.equal(entry.enTitle, proposal.titles.en);
+  const edited = applyProposal(added.text, { ...proposal, titles: { ...proposal.titles, en: 'Again' } });
+  assert.equal(edited.text, added.text.replace('"The ""Return"""', '"Again"'));
+  assert.throws(() => applyProposal(added.text, proposal, { status: 'finished' }), /new chapters only/);
+  assert.throws(() => applyProposal(text, proposal, { status: 'unknown' }), /status/);
+});
+
+test('title edits and new rows preserve optional daily progress columns', () => {
+  const text = [
+    [...catalogHeader, ...PROGRESS_COLUMNS].join('\t'),
+    row('main-500', 'JP', 'CN', 'TW', 'EN'),
+    'event-80646\tJP\tCN\tTW\tEN\tEvents\t✓\tprogressing\t2026-12-17\t第二節\t第二节\t第二節\tSection 2\t2026.12.18.1',
+  ].join('\n');
+  const titles = { jp: 'JP2', cn: 'CN2', tw: 'TW2', en: 'EN2' };
+  const edited = applyProposal(text, { chapter_id: 'event-80646', titles });
+  const added = applyProposal(edited.text, { chapter_id: 'event-99999', titles });
+  assert.equal(parseCatalog(added.text).rows.length, 3);
+  const entry = readCatalog(added.text).get('event-80646');
+  assert.equal(entry.enTitle, 'EN2');
+  assert.equal(entry.translatedThrough.tw, '第二節');
+  assert.equal(entry.translatedThroughVersion, '2026.12.18.1');
 });
 
 test('rejects duplicate chapter rows', () => {

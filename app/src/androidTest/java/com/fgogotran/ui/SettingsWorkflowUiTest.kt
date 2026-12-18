@@ -49,6 +49,7 @@ import com.fgogotran.data.SettingsRepository
 import com.fgogotran.storylibrary.StoryCatalogChapter
 import com.fgogotran.storylibrary.StoryInstallUiState
 import com.fgogotran.ui.component.StoryChapterCard
+import com.fgogotran.ui.component.StoryChapterState
 import com.fgogotran.ui.screen.DiagnosticActions
 import com.fgogotran.ui.screen.SettingsScreen
 import com.fgogotran.ui.screen.TranslationPreferencesScreen
@@ -311,11 +312,13 @@ class SettingsWorkflowUiTest {
         list.performScrollToKey("filters")
         category.assertIsSelected()
         list.performScrollToIndex(0)
-        if (chapter.isNotBlank()) text(R.string.story_library_switch_title).assertExists()
+        if (chapter.isNotBlank()) {
+            compose.onNodeWithContentDescription(activity.getString(R.string.story_library_switch_title)).assertExists()
+        }
         text(R.string.story_library_settings_button).performClick()
         text(R.string.story_library_api_fallback_title).assertIsDisplayed()
         // The chapter card remains composed underneath the modal.
-        compose.onAllNodesWithText(activity.getString(R.string.story_library_switch_title))
+        compose.onAllNodesWithContentDescription(activity.getString(R.string.story_library_switch_title))
             .assertCountEquals(if (chapter.isNotBlank()) 1 else 0)
         check(runBlocking { repo.storyChapterId.first() } == chapter)
         check(runBlocking { repo.storyChapterDbEnabled.first() } == enabled)
@@ -335,8 +338,12 @@ class SettingsWorkflowUiTest {
                                 dbSha256 = "0".repeat(64), dbSize = 12
                             ),
                             title = "Chapter", categoryLabel = "Event", statusText = "Ready",
-                            statusColor = MaterialTheme.colorScheme.primary, installed = false, active = false,
-                            upToDate = false, install = StoryInstallUiState(), onOpenDetail = {},
+                            statusColor = MaterialTheme.colorScheme.primary,
+                            state = StoryChapterState(
+                                selected = false, enabled = false, installed = false,
+                                upToDate = false, downloadable = true
+                            ),
+                            install = StoryInstallUiState(), onOpenDetail = {},
                             onDownload = { downloads++ }, onApply = {}, onCancel = {}
                         )
                     }

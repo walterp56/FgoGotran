@@ -95,13 +95,26 @@ kana in CN/TW, Han in English, titles longer than 100 characters, and—for an
 interlude—a title that does not start with the localized servant name and
 ` — `.
 
-`apply` changes the `cn_title`, `tw_title`, and `en_title` cells for the named
-chapter. If the proposal contains `jp`, it also changes `jp_title`; otherwise it
-preserves the JP title. It preserves the header, category, latest flag, status,
-order, and every other catalog row.
+For a new chapter, supply all four titles. The coordinator chooses the release
+state before creating the row. For a daily event, use the same options on
+both commands.
 
-After applying titles, rebuild the chapter DB and package the release because
-the titles are copied into the DB metadata and the CDN manifest. For a
-title-only menu correction where the DB content is unchanged, `--catalog-only`
-is sufficient to refresh the catalog; rebuild the DB only when the DB metadata
-must also be versioned.
+```sh
+node story_builder/title-proposal.mjs check <chapter-id> <title-json> --status progressing --latest true
+node story_builder/title-proposal.mjs apply <chapter-id> <title-json> --status progressing --latest true
+```
+
+Keep section labels out of the title proposal. The coordinator records them
+separately using [catalog progress](README.md#day-by-day-progress).
+Use `finished` only for a confirmed complete chapter.
+
+For an existing chapter, omit the creation flags. `apply` updates the
+`cn_title`, `tw_title` and `en_title` cells and the optional `jp_title`. It
+preserves the status, latest flag, order, category, five progress cells and
+other chapters.
+
+For an approved menu-only correction, use
+`node story_builder/package-story-release.mjs <chapter-id> --catalog-metadata-only`
+and verify with the same command plus `--check`. Leave the DB, chapter
+manifest and announcement board unchanged. Rebuild and package a new version
+only when DB metadata must also be versioned.

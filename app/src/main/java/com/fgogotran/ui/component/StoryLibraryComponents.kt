@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -33,7 +35,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,13 +62,18 @@ import com.fgogotran.ui.theme.LocalFgoDarkTheme
  * With no active chapter it turns into the onboarding card that points at the catalogue.
  */
 @Composable
-fun StoryActiveChapterHero(
+internal fun StoryActiveChapterHero(
     chapter: StoryCatalogChapter?,
     title: String,
     statusText: String,
     statusColor: Color,
+    latestText: String?,
+    latestColor: Color,
     enabled: Boolean,
+    install: StoryInstallUiState,
     onChangeChapter: () -> Unit,
+    onOpenDetail: () -> Unit,
+    onUpdate: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -78,115 +89,111 @@ fun StoryActiveChapterHero(
         )
     }
     val borderColor = if (dark) Color(0x2E90CAF9) else MaterialTheme.colorScheme.outlineVariant
-
-    Box(
+    val details = stringResource(R.string.story_library_details)
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(background)
             .border(1.dp, borderColor, shape)
-            .padding(14.dp)
+            .then(if (chapter != null) Modifier.clickable(onClickLabel = details, onClick = onOpenDetail) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (chapter == null && title.isBlank()) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = stringResource(R.string.story_library_no_chapter),
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(
-                    text = stringResource(R.string.story_library_no_chapter_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Button(
-                    onClick = onChangeChapter,
-                    shape = FgoUiStyle.buttonShape
-                ) { Text(stringResource(R.string.story_library_browse_chapters)) }
-            }
-            return@Box
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(if (enabled) FgoUiColors.success else MaterialTheme.colorScheme.onSurfaceVariant)
-                )
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    text = stringResource(R.string.story_library_active_chapter_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.weight(1f))
-                HeroPill(
-                    text = stringResource(
-                        if (enabled) R.string.story_library_enabled_badge
-                        else R.string.story_library_disabled_badge
-                    ),
-                    color = if (enabled) FgoUiColors.success else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(stringResource(R.string.story_library_no_chapter), style = MaterialTheme.typography.titleMedium)
             Text(
-                text = title,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            val japaneseTitle = chapter?.titles?.jp.orEmpty()
-            if (japaneseTitle.isNotBlank() && japaneseTitle != title) {
-                Text(
-                    text = japaneseTitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Text(
-                text = statusText,
+                text = stringResource(R.string.story_library_no_chapter_body),
                 style = MaterialTheme.typography.bodySmall,
-                color = statusColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.story_library_switch_title),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Button(onClick = onChangeChapter, shape = FgoUiStyle.buttonShape) {
+                Text(stringResource(R.string.story_library_browse_chapters))
+            }
+            return@Column
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(7.dp).clip(CircleShape)
+                    .background(if (enabled) FgoUiColors.success else MaterialTheme.colorScheme.onSurfaceVariant)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(
+                    if (enabled) R.string.story_library_active_chapter_label else R.string.story_library_paused
+                ),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val switchLabel = stringResource(R.string.story_library_switch_title)
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggleEnabled,
+                modifier = Modifier.semantics { contentDescription = switchLabel }
+            )
+        }
+        Text(text = title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        val japaneseTitle = chapter?.titles?.jp.orEmpty()
+        if (japaneseTitle.isNotBlank() && japaneseTitle != title) {
+            Text(
+                text = japaneseTitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (latestText != null && chapter != null) {
+            if (statusText == latestText && statusText.isNotBlank()) {
+                StatusRow(stringResource(R.string.story_library_updated_badge), statusText, statusColor)
+            } else {
+                StatusRow(
+                    stringResource(R.string.story_library_installed_version),
+                    statusText.ifBlank { stringResource(R.string.story_library_local_unknown) },
+                    statusColor
                 )
-                Spacer(Modifier.width(8.dp))
-                Switch(checked = enabled, onCheckedChange = onToggleEnabled)
+                StatusRow(stringResource(R.string.story_library_latest_version), latestText, latestColor)
+            }
+            if (install.busy && install.chapterId == chapter.chapterId) {
+                StoryProgressBar(installFraction(install))
+                Text(installPhaseText(install), style = MaterialTheme.typography.bodySmall)
+            } else {
+                val failed = install.chapterId == chapter.chapterId && install.phase == StoryInstallPhase.FAILED
+                if (failed) InstallError(install)
+                Button(
+                    onClick = onUpdate,
+                    enabled = !install.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = FgoUiStyle.buttonShape
+                ) {
+                    Text(stringResource(if (failed) R.string.story_library_retry else R.string.story_library_update_apply))
+                }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = statusText,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = statusColor
+                )
+                if (chapter != null) {
+                    Text(
+                        text = "$details ›",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = FgoUiColors.blueText,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun HeroPill(text: String, color: Color) {
-    Surface(
-        color = color.copy(alpha = 0.12f),
-        shape = CircleShape,
-        border = BorderStroke(1.dp, color.copy(alpha = 0.35f))
-    ) {
-        Text(
-            text = text,
-            color = color,
-            fontSize = 10.sp,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-        )
     }
 }
 
 /**
- * One-line announcement strip; tapping expands the full board inline.
+ * Announcement summary; tapping expands the full board inline.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StoryAnnouncementStrip(
     announcements: List<StoryAnnouncement>,
@@ -197,53 +204,56 @@ fun StoryAnnouncementStrip(
 ) {
     if (announcements.isEmpty()) return
     val latest = announcements.first()
-
+    val toggleLabel = stringResource(
+        if (expanded) R.string.story_library_collapse_announcements else R.string.story_library_expand_announcements
+    )
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = FgoUiColors.cardColors(),
-        border = FgoUiStyle.cardBorder
+        border = libraryBorder()
     ) {
         Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggleExpanded)
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable(onClickLabel = toggleLabel, onClick = onToggleExpanded)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Box(
-                    Modifier
-                        .width(3.dp)
-                        .height(16.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(MaterialTheme.colorScheme.primary)
-                )
-                Spacer(Modifier.width(9.dp))
-                Text(
-                    text = stringResource(R.string.story_library_announcements),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = latest.title.forLanguage(languageTag),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = announcementColor(latest.level),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = latest.displayDate,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = if (expanded) "▴" else "▾",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 6.dp)
-                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier.width(3.dp).height(16.dp).clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                        Text(
+                            text = stringResource(R.string.story_library_announcements),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
+                    Text(
+                        text = latest.displayDate + if (expanded) "  ▴" else "  ▾",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                }
+                if (!expanded) {
+                    Text(
+                        text = latest.title.forLanguage(languageTag),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineBreak = LineBreak.Heading),
+                        color = announcementColor(latest.level),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             AnimatedVisibility(visible = expanded) {
                 Column(
@@ -253,19 +263,18 @@ fun StoryAnnouncementStrip(
                     announcements.forEachIndexed { index, item ->
                         if (index > 0) HorizontalDivider()
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = item.title.forLanguage(languageTag),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = announcementColor(item.level),
-                                    modifier = Modifier.weight(1f)
-                                )
+                            if (index > 0) {
                                 Text(
                                     text = item.displayDate,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            Text(
+                                text = item.title.forLanguage(languageTag),
+                                style = MaterialTheme.typography.titleSmall.copy(lineBreak = LineBreak.Heading),
+                                color = announcementColor(item.level)
+                            )
                             Text(
                                 text = item.body.forLanguage(languageTag),
                                 style = MaterialTheme.typography.bodySmall,
@@ -289,16 +298,15 @@ private fun announcementColor(level: String): Color = when (level) {
 /**
  * Catalogue card: emblem, title, status and the one primary action for that chapter.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun StoryChapterCard(
+internal fun StoryChapterCard(
     chapter: StoryCatalogChapter,
     title: String,
     categoryLabel: String,
     statusText: String,
     statusColor: Color,
-    installed: Boolean,
-    active: Boolean,
-    upToDate: Boolean,
+    state: StoryChapterState,
     install: StoryInstallUiState,
     onOpenDetail: () -> Unit,
     onDownload: () -> Unit,
@@ -306,33 +314,20 @@ fun StoryChapterCard(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val busy = install.chapterId == chapter.chapterId && when (install.phase) {
-        StoryInstallPhase.DOWNLOADING,
-        StoryInstallPhase.VERIFYING,
-        StoryInstallPhase.INSTALLING -> true
-        else -> false
-    }
-    val failed = install.chapterId == chapter.chapterId &&
-        install.phase == StoryInstallPhase.FAILED
-    val downloadable = StoryCatalogRules.isDownloadable(chapter)
-    val newest = StoryCatalogRules.isNewest(chapter)
-
+    val busy = install.chapterId == chapter.chapterId && install.busy
+    val failed = install.chapterId == chapter.chapterId && install.phase == StoryInstallPhase.FAILED
     val meta = buildAnnotatedString {
-        append(categoryLabel)
-        append(" · ")
+        if (categoryLabel.isNotBlank()) append("$categoryLabel · ")
         withStyle(SpanStyle(color = statusColor)) { append(statusText) }
     }
-
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenDetail),
+        modifier = modifier.fillMaxWidth().clickable(onClick = onOpenDetail),
         shape = RoundedCornerShape(16.dp),
         colors = FgoUiColors.cardColors(),
-        border = if (active) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        border = if (state.selected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
         } else {
-            FgoUiStyle.cardBorder
+            libraryBorder()
         }
     ) {
         Column(
@@ -340,134 +335,153 @@ fun StoryChapterCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(11.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 StoryEmblem(chapter = chapter)
-                Spacer(Modifier.weight(1f))
-                if (newest) {
-                    StoryBadge(
-                        text = stringResource(R.string.story_library_badge_newest),
-                        color = MaterialTheme.colorScheme.onTertiary,
-                        container = MaterialTheme.colorScheme.tertiary
-                    )
-                }
-                if (installed && !active) {
-                    StoryBadge(
-                        text = stringResource(R.string.story_library_downloaded_badge),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        container = Color.Transparent,
-                        border = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (chapter.titles.jp.isNotBlank() && chapter.titles.jp != title) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(text = title, style = MaterialTheme.typography.titleSmall.copy(lineBreak = LineBreak.Heading), fontWeight = FontWeight.SemiBold)
+                    if (chapter.titles.jp.isNotBlank() && chapter.titles.jp != title) {
+                        Text(
+                            text = chapter.titles.jp,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Text(
-                        text = chapter.titles.jp,
+                        text = meta,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-
-            Text(
-                text = meta,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
             if (busy) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    StoryProgressBar(installFraction(install))
+                StoryProgressBar(installFraction(install))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = installPhaseText(install),
+                        modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
+                        color = FgoUiColors.blueText
                     )
+                    TextButton(colors = FgoUiColors.textButtonColors(), onClick = onCancel) {
+                        Text(stringResource(R.string.story_library_cancel))
+                    }
                 }
-            }
-            if (failed) {
-                Text(
-                    text = stringResource(R.string.story_library_error, install.error),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                when {
-                    busy -> {
-                        Spacer(Modifier.weight(1f))
-                        TextButton(
-                            colors = FgoUiColors.textButtonColors(),
-                            onClick = onCancel
-                        ) { Text(stringResource(R.string.story_library_cancel)) }
+            } else {
+                if (failed) InstallError(install)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FlowRow(
+                        modifier = Modifier.align(Alignment.CenterVertically).padding(end = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (StoryCatalogRules.isNewest(chapter)) {
+                            StoryBadge(
+                                text = stringResource(R.string.story_library_badge_newest),
+                                color = MaterialTheme.colorScheme.onTertiary,
+                                container = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                        if (state.installed && !state.selected) {
+                            StoryBadge(
+                                text = stringResource(R.string.story_library_downloaded_badge),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                container = Color.Transparent,
+                                border = MaterialTheme.colorScheme.outline
+                            )
+                        }
                     }
-                    failed -> {
-                        Spacer(Modifier.weight(1f))
-                        Button(
-                            onClick = onDownload,
-                            shape = FgoUiStyle.buttonShape
-                        ) { Text(stringResource(R.string.story_library_retry)) }
-                    }
-                    active && upToDate -> {
-                        Text(
-                            text = "✓ " + stringResource(R.string.story_library_applied_badge),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = FgoUiColors.success
+                    when {
+                        state.primary != null || failed -> ChapterActionButton(
+                            state, failed, !install.busy, onApply, onDownload
                         )
-                        Spacer(Modifier.weight(1f))
-                    }
-                    installed && !active -> {
-                        Spacer(Modifier.weight(1f))
-                        Button(
-                            onClick = onApply,
-                            shape = FgoUiStyle.buttonShape
-                        ) { Text(stringResource(R.string.story_library_apply)) }
-                    }
-                    active -> {
-                        Spacer(Modifier.weight(1f))
-                        Button(
-                            onClick = onDownload,
-                            shape = FgoUiStyle.buttonShape
-                        ) { Text(stringResource(R.string.story_library_update)) }
-                    }
-                    downloadable -> {
-                        Spacer(Modifier.weight(1f))
-                        Button(
-                            onClick = onDownload,
-                            shape = FgoUiStyle.buttonShape
-                        ) { Text(stringResource(R.string.story_library_download_apply)) }
-                    }
-                    else -> {
-                        Text(
+                        state.selected -> Text(
+                            text = selectedChapterLabel(state, compact = true),
+                            color = if (state.applied) FgoUiColors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        else -> Text(
                             text = stringResource(R.string.story_library_unavailable),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(Modifier.weight(1f))
                     }
+                }
+                if (state.offerLocalCopy) {
+                    LocalCopyButton(!install.busy, onApply, Modifier.align(Alignment.End))
                 }
             }
         }
     }
 }
+
+@Composable
+internal fun selectedChapterLabel(state: StoryChapterState, compact: Boolean): String =
+    if (state.applied) {
+        "✓ " + stringResource(if (compact) R.string.story_library_applied_badge else R.string.story_library_status_applied)
+    } else {
+        stringResource(R.string.story_library_selected_off)
+    }
+
+@Composable
+internal fun ChapterActionButton(
+    state: StoryChapterState,
+    failed: Boolean,
+    enabled: Boolean,
+    onApply: () -> Unit,
+    onDownload: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val action = state.primary
+    val label = when {
+        failed -> R.string.story_library_retry
+        action == StoryAction.UPDATE -> R.string.story_library_update_apply
+        action == StoryAction.DOWNLOAD -> R.string.story_library_download_apply
+        action == StoryAction.APPLY -> R.string.story_library_apply
+        else -> return
+    }
+    Button(
+        modifier = modifier,
+        enabled = enabled,
+        onClick = if (!failed && action == StoryAction.APPLY) onApply else onDownload,
+        shape = FgoUiStyle.buttonShape
+    ) {
+        Text(stringResource(label), textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+internal fun LocalCopyButton(enabled: Boolean, onApply: () -> Unit, modifier: Modifier = Modifier) {
+    TextButton(
+        modifier = modifier,
+        enabled = enabled,
+        onClick = onApply,
+        colors = FgoUiColors.textButtonColors()
+    ) {
+        Text(stringResource(R.string.story_library_apply_local), textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+internal fun InstallError(install: StoryInstallUiState) {
+    Text(
+        text = stringResource(R.string.story_library_error, install.error),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+internal fun libraryBorder() = BorderStroke(
+    1.dp, if (LocalFgoDarkTheme.current) Color(0xFF505050) else MaterialTheme.colorScheme.outlineVariant
+)
 
 @Composable
 private fun StoryBadge(
@@ -484,7 +498,7 @@ private fun StoryBadge(
         Text(
             text = text,
             color = color,
-            fontSize = 9.5.sp,
+            style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
         )

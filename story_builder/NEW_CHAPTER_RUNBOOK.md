@@ -13,8 +13,10 @@ git status --short
 git log -3 --oneline
 ```
 
-Commit the current agent/validator/app changes first, so a translation run is not
-mixed with code changes.
+Keep existing edits separate from the translation run. Record HEAD, changed
+paths, approved chapter ID, current version and DB hash. Do not commit or
+publish without authorization. On a daily update, begin with the baseline
+checks in [section 10](#10-day-by-day-re-release) before preparing the TSV.
 
 Before `prepare`, verify the chapter's Atlas script completeness with
 [ATLAS_SCRIPT_UPDATE_VERIFICATION.md](ATLAS_SCRIPT_UPDATE_VERIFICATION.md). The
@@ -264,24 +266,34 @@ node story_builder/story-translation.mjs status <chapter-id>
 
 The chapter ID is `event-<event-id>` for an event, `main-<war-id>` for Main
 Story, `interlude-<quest-id>` for an interlude, or `chocolate-<servantId>` for
-one servant's chocolate chapter, matching the work folder. Run these exact
-commands directly (do **not** probe `--help` in a high-context session):
+one servant's chocolate chapter, matching the work folder. After `approve db`,
+the coordinator chooses a new immutable version above the previous release.
+Compare the local catalog and the live CDN first. If the same version has
+different digests, or a newer published pack supersedes the working baseline,
+stop and reconcile the chapter. Never repackage an already published version.
 
-```powershell
-# 1. Prepare, check, and apply titles (works even when <chapter-id> is not in catalog.tsv yet —
-#    apply automatically appends a properly formatted 9-column row):
-node story_builder/title-proposal.mjs context <chapter-id> --pretty > story_builder/work/<chapter-id>/title-context.json
-# Write story_builder/work/<chapter-id>/chapter-title.json, then:
-node story_builder/title-proposal.mjs check <chapter-id> story_builder/work/<chapter-id>/chapter-title.json
-node story_builder/title-proposal.mjs apply <chapter-id> story_builder/work/<chapter-id>/chapter-title.json
+For a new chapter, create a [title proposal](title-agent.md) with all four
+titles. The example below creates a daily event. Substitute the actual chapter
+ID and proposal path for placeholders. For a confirmed complete chapter, use
+`--status finished` and choose the appropriate latest flag. For an existing
+row, skip this step unless the title itself needs correction.
 
-# 2. Build and verify SQLite DB:
+```sh
+node story_builder/title-proposal.mjs context <chapter-id> --pretty
+# Prepare the proposal under story_builder/work/<chapter-id>/chapter-title.json.
+node story_builder/title-proposal.mjs check <chapter-id> <title-json> --status progressing --latest true
+node story_builder/title-proposal.mjs apply <chapter-id> <title-json> --status progressing --latest true
+```
+
+Before the DB build, follow [catalog progress](README.md#day-by-day-progress)
+to preview, review and apply the confirmed state and range. Use the exact
+same version for the pack. Check the diff against the approved chapter.
+If another process changed the TSV, obtain a fresh preview.
+
+```sh
 node story_builder/build-story-db.mjs <chapter-id>
 node story_builder/build-story-db.mjs <chapter-id> --check
-
-# 3. Package a new immutable version and verify:
-node story_builder/package-story-release.mjs <chapter-id> `
-  --version YYYY.MM.DD.1 --minimum-app-version 5.0.2
+node story_builder/package-story-release.mjs <chapter-id> --version <new-version> --keep-old-releases
 node story_builder/package-story-release.mjs <chapter-id> --check
 ```
 
@@ -296,27 +308,39 @@ node story_builder/package-story-release.mjs --compress-existing
 
 That mode does not bump `contentVersion` and leaves `dbUrl`/`dbSha256` unchanged.
 
-Packaging prunes older `releases/<version>/` folders locally unless
-`--keep-old-releases` is passed, and automatically merges other chapters from
-the live CDN (`<baseUrl>/story/latest/catalog.json`, with per-chapter
-`story/<id>/latest.json` fallback) so packaging on another machine (e.g., PC vs
-MacBook) preserves every previously published chapter without keeping release
-metadata in git (pass `--offline` for local-only builds).
-The automatic publisher
-(`.\scripts\release-story.ps1 -S3Uri ...`) uploads `story.db`, `story.db.gz`,
-`story.db.sha256`, `latest.json`, `announcements.json`, and `catalog.json`
-(catalog last), then removes older `releases/<version>/` prefixes in S3 unless
-`-KeepOldReleases` is passed. `-KeepOldReleases` also keeps the older local
-release folders.
-
-Do not overwrite a version that users may already have cached. Use a new
-`contentVersion`.
+Both Node and PowerShell keep prior local releases. The PowerShell publisher
+also retains remote versions by default. If publication is separately
+approved, use [the matching staged command](README.md#verifying-the-staged-output)
+with `-UseStaged` to upload the validated pack files, chapter manifest and
+finally the shared menu. Recheck the reviewed version and SHA-256 before upload. Verify the live version, SHA-256, status and section labels
+before reporting success. Never infer publication from a local build.
 
 ## 8. Catalog (and user-owned announcements)
 
-Add one row to `story_builder/catalog.tsv` for the new chapter (using
-`title-proposal.mjs apply` above). The generated catalog points the App at
-`latest`.
+Compare `story/<chapter-id>/latest.json` and the corresponding row in
+`story/latest/catalog.json` under `release/cdn/` after a new build. Confirm
+the expected version, filenames, hashes, entry count, status and progress.
+For `progressing`, compare each localized label to the verified range.
+For `finished`, require the whole chapter and no `translatedThrough`.
+Verify that other published chapters remain available. Report local DB
+checks separately from checks of remote metadata. If the live catalog is
+unavailable or malformed, stop publication. Only use `--offline` for
+isolated testing with a separate output root.
+
+For an approved correction to a title or cutoff on an existing version,
+use the matching TSV row and the following menu-only commands.
+
+```sh
+node story_builder/package-story-release.mjs <chapter-id> --catalog-metadata-only
+node story_builder/package-story-release.mjs <chapter-id> --catalog-metadata-only --check
+```
+
+Only the target metadata and menu generation time should change. Verify
+the unchanged DB version and digest. Preserve the chapter manifest, other
+chapters and both announcement files. If the diff is broader, stop and
+report it. A subsequent handoff must carry the matching TSV correction.
+The separate `--catalog-only` mode rewrites **both** the catalog and board.
+Use `--catalog-only --check` to check the board when that work is in scope.
 
 For an interlude, the four title cells must follow
 `<localized servant name> — <localized chapter title>`, matching the chocolate
@@ -334,14 +358,19 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 .\gradlew.bat :app:assembleDebug
 ```
 
-On a test device:
+On a separately authorized test device, using an isolated test catalog:
 
 1. Refresh the catalog.
 2. Download the new chapter; the app tries `story.db.gz` first and falls back to
    `story.db` if the compressed copy is missing or unreadable.
 3. Confirm the old pack is not deleted until the new one verifies.
 4. Open the chapter and test a few dialogue/choice rows.
-5. Update to a newer release and confirm the atomic replacement.
+5. With Section 1 installed, load a menu offering Section 2. Verify the active
+   card still reflects Section 1 and the detail sheet identifies the newer
+   version. A legacy installation without saved progress may only indicate
+   an update. Test a failed update, then a successful replacement. Only the
+   verified new install should advance the active range. Check all three UI
+   languages and the final `finished` state.
 6. Temporarily point the catalog at a version without `dbGzUrl` (or remove the
    `.gz`) and confirm the download still succeeds through `story.db`.
 
@@ -350,15 +379,43 @@ publication.
 
 ## 10. Day-by-day re-release
 
-One DB per chapter remains the rule.
+Use one DB per chapter. Follow the existing chat approval gates on every
+run. Neither a new day nor complete coverage of the current DB proves the
+game has released every quest.
 
-1. Run `prepare` again for the same event ID.
-2. Diff the new `source-inventory.json` against the previous release.
-3. Translate only added/changed `entry_id`s.
-4. Append the new chapter-sheet/term decisions.
-5. Bump `contentVersion`, rebuild the one DB, validate, package.
-6. Update `story_builder/catalog.tsv` if needed and the private release record (do not edit `story_builder/announcements.json`).
-7. The App downloads the full new DB and verifies before replacing the old one.
+1. **Every day.** Check the event's release schedule and
+   [Atlas verification procedure](ATLAS_SCRIPT_UPDATE_VERIFICATION.md).
+   Enumerate every phase script and any war-level script. Check every ID's
+   metadata and raw text, compare the JP `/info` hash with the latest data
+   commit, and recheck the hash at the end. Report missing IDs. On Day 1,
+   follow the new-pack flow and create the daily row as `progressing` at
+   section 7 after `approve db`. The next two steps cover later updates.
+2. **Later days.** On Windows or MacBook, confirm the same chapter ID,
+   prior release version, source inventory, accepted multilingual TSV,
+   chapter sheet and ledger. If prior work is missing, stop before
+   preparation and recover that baseline. The CDN pack alone cannot
+   supply the editable translation history.
+3. After `approve tsv`, preserve the previous inventory and verify the new
+   Atlas revision. Run `node story_builder/story-library.mjs prepare <event-id> <fresh-work-dir>`
+   in a separate private work directory. An existing directory may return
+   `already_prepared` without refreshing the inventory. Diff all script
+   and entry IDs. Review removals, preserve unchanged translations, and
+   reconcile the refreshed inventory with the working TSV before proceeding.
+4. After `approve translation`, translate only added or changed rows. Verify
+   the last continuous section shared by CN, TW and EN, starting with the
+   prologue. Check choices and required names. A gap in any locale prevents
+   advancing beyond that point. Keep the previous cutoff if still valid.
+5. **Final review.** Confirm all planned releases, branches and extra quests
+   are accounted for. If completion is uncertain, retain `progressing`.
+   Once all locales and the release scope are verified, propose
+   `--status finished` to clear the five progress fields in step 6.
+   Do not infer this change from the word “Finale”.
+6. After `approve db`, apply the decision with the progress tool and run
+   sections 7–8. For an unknown or withdrawn range, use `--clear` with
+   the exact version. Prefer correcting an erroneous label when possible.
+   The menu can omit a withdrawn label while the active card still displays
+   the same version's previously saved range. Record the decision and
+   comparison privately.
 
 Suggested private release record:
 
@@ -367,6 +424,8 @@ Suggested private release record:
   "chapterId": "<chapter-id>",
   "contentVersion": "YYYY.MM.DD.2",
   "previousVersion": "YYYY.MM.DD.1",
+  "status": "progressing",
+  "translatedThrough": {"jp": "第二節", "cn": "第二节", "tw": "第二節", "en": "Section 2"},
   "addedScripts": [],
   "changedScripts": [],
   "addedEntries": 0,

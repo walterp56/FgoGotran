@@ -11,10 +11,13 @@
  *   node story_builder/title-proposal.mjs check <chapter-id> <proposal.json>
  *   node story_builder/title-proposal.mjs apply <chapter-id> <proposal.json>
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTsv } from './lib/story-catalog.mjs';
+import {
+  CATALOG_COLUMNS, STATUSES, catalogCell, catalogTable, commitCatalog, parseTsv, readCatalog, replaceCatalogCells,
+} from './lib/story-catalog.mjs';
 import { approxS2T } from './lib/glossary-matcher.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -23,33 +26,13 @@ const workDir = join(scriptDir, 'work');
 
 const usage =
   'Usage: node story_builder/title-proposal.mjs context <chapter-id> [--pretty] | ' +
-  'check <chapter-id> <proposal.json> | apply <chapter-id> <proposal.json>';
+  'check|apply <chapter-id> <proposal.json> [--status progressing|finished] [--latest true|false]';
 
-export const catalogHeader = [
-  'chapter_id',
-  'jp_title',
-  'cn_title',
-  'tw_title',
-  'en_title',
-  'category',
-  'latest',
-  'status',
-  'order',
-];
-const titleColumns = { jp: 1, cn: 2, tw: 3, en: 4 };
+export const catalogHeader = CATALOG_COLUMNS;
 
 export function parseCatalog(text) {
-  const lines = text.split(/\r?\n/).filter((line) => line.length > 0);
-  if (lines.length === 0) throw new Error('catalog.tsv is empty');
-  const header = lines[0].split('\t');
-  if (header.join('\t') !== catalogHeader.join('\t')) throw new Error('unexpected catalog header');
-  const rows = lines.slice(1).map((line, index) => {
-    const columns = line.split('\t');
-    if (columns.length !== header.length) {
-      throw new Error('catalog.tsv row ' + (index + 2) + ' has ' + columns.length + ' columns');
-    }
-    return Object.fromEntries(header.map((name, column) => [name, columns[column]]));
-  });
+  const { header, records } = catalogTable(text);
+  const rows = records.map(({ values }) => Object.fromEntries(header.map((name, i) => [name, values[i] ?? ''])));
   return { header, rows };
 }
 
@@ -305,22 +288,14 @@ export function validateProposal(proposal, chapterId, servantNames = null) {
 export function applyProposal(text, proposal, options = {}) {
   const parsed = parseCatalog(text);
   const existingRow = findOptionalChapterRow(parsed, proposal.chapter_id);
-  const lines = text.split(/\r?\n/);
   if (existingRow) {
-    let changed = false;
-    for (let index = 0; index < lines.length; index++) {
-      if (!lines[index].startsWith(proposal.chapter_id + '\t')) continue;
-      const columns = lines[index].split('\t');
-      if (columns.length !== catalogHeader.length) throw new Error('catalog row has an unexpected shape');
-      if (typeof proposal.titles.jp === 'string') columns[titleColumns.jp] = proposal.titles.jp;
-      columns[titleColumns.cn] = proposal.titles.cn;
-      columns[titleColumns.tw] = proposal.titles.tw;
-      columns[titleColumns.en] = proposal.titles.en;
-      lines[index] = columns.join('\t');
-      changed = true;
+    if (options.status !== undefined || options.latest !== undefined) {
+      throw new Error('status and latest are for new chapters only, use catalog-progress for existing rows');
     }
-    if (!changed) throw new Error('catalog row for ' + proposal.chapter_id + ' was not found');
-    return { text: lines.join('\n'), row: existingRow, created: false };
+    const { jp, cn, tw, en } = proposal.titles;
+    const changes = { cn_title: cn, tw_title: tw, en_title: en };
+    if (typeof jp === 'string') changes.jp_title = jp;
+    return { text: replaceCatalogCells(text, proposal.chapter_id, changes), row: existingRow, created: false };
   }
 
   const jpTitle = proposal.titles?.jp;
@@ -329,6 +304,9 @@ export function applyProposal(text, proposal, options = {}) {
   }
   const category = options.category || proposal.category || defaultCategoryForChapter(proposal.chapter_id);
   const order = options.order || proposal.order || defaultOrderForChapter(proposal.chapter_id, options.inventory);
+  const status = options.status ?? 'finished';
+  if (!STATUSES.has(status)) throw new Error('status must be finished or progressing');
+  if (options.latest !== undefined && typeof options.latest !== 'boolean') throw new Error('latest must be boolean');
   const newColumns = [
     proposal.chapter_id,
     jpTitle,
@@ -336,14 +314,15 @@ export function applyProposal(text, proposal, options = {}) {
     proposal.titles.tw,
     proposal.titles.en,
     category,
-    '',
-    'finished',
+    options.latest ? '✓' : '',
+    status,
     order,
   ];
-  const nonEmpty = lines.filter((line) => line.length > 0);
-  nonEmpty.push(newColumns.join('\t'));
+  const eol = text.match(/\r?\n/)?.[0] ?? '\n';
+  const line = newColumns.map((cell) => catalogCell(cell)).join('\t');
+  const updated = text.endsWith('\n') ? text + line + eol : text + eol + line;
   const newRow = Object.fromEntries(catalogHeader.map((name, i) => [name, newColumns[i]]));
-  return { text: nonEmpty.join('\n') + '\n', row: newRow, created: true };
+  return { text: updated, row: newRow, created: true };
 }
 
 function readProposal(path) {
@@ -360,6 +339,8 @@ function main(argv) {
   }
   if (command !== 'check' && command !== 'apply') throw new Error(usage);
   if (!proposalPath) throw new Error(usage);
+  const { values } = parseArgs({ args: rest, options: { status: { type: 'string' }, latest: { type: 'string' } } });
+  if (values.latest !== undefined && !['true', 'false'].includes(values.latest)) throw new Error(usage);
   const proposal = readProposal(proposalPath);
   const problems = validateProposal(
     proposal,
@@ -372,16 +353,16 @@ function main(argv) {
     return;
   }
   const text = readFileSync(catalogPath, 'utf8');
-  if (command === 'check') {
-    process.stdout.write(JSON.stringify({ ok: true, chapterId, titles: proposal.titles }) + '\n');
-    return;
-  }
   const result = applyProposal(text, proposal, {
     category: defaultCategoryForChapter(chapterId),
     inventory: readInventory(chapterId),
+    status: values.status,
+    latest: values.latest === undefined ? undefined : values.latest === 'true',
   });
-  writeFileSync(catalogPath, result.text, 'utf8');
-  process.stdout.write(JSON.stringify({ ok: true, chapterId, created: result.created, titles: proposal.titles }) + '\n');
+  const row = readCatalog(result.text).get(chapterId);
+  if (command === 'apply') commitCatalog(catalogPath, text, result.text);
+  process.stdout.write(JSON.stringify({ ok: true, chapterId, created: result.created,
+    titles: proposal.titles, status: row.status, latest: Boolean(row.latest) }) + '\n');
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

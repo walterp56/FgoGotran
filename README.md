@@ -43,7 +43,7 @@
 <br />
 
 > [!NOTE]
-> On Android 11+, installation may be blocked by Google Play Protect. If needed, install [APKMirror Installer](https://play.google.com/store/apps/details?id=com.apkmirror.helper.prod) first, then install FgoGotran.
+> Use [APKMirror Installer](https://play.google.com/store/apps/details?id=com.apkmirror.helper.prod) to install FgoGotran if Google Play Protect blocks the installation, if the package is split, or if the accessibility service cannot be enabled.
 
 ---
 

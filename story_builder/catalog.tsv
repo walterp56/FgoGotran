@@ -1,4 +1,4 @@
-chapter_id	jp_title	cn_title	tw_title	en_title	category	latest	status	order
+chapter_id	jp_title	cn_title	tw_title	en_title	category	latest	status	order	translated_through_jp	translated_through_cn	translated_through_tw	translated_through_en	translated_through_version
 event-80639	真冬の水着スペシャル ぐだぐだぷにぷにウォーズ！ ～史上最低の爆弾娘～	真冬的泳装特别篇 唠唠叨叨软绵绵大战！～史上最差劲的炸弹少女～	真冬的泳裝特別篇 嘮嘮叨叨軟綿綿大戰！～史上最差勁的炸彈少女～	Midwinter Swimsuit Special: GUDAGUDA Puni Puni Wars! ~The Worst Bomb Girl in History~	Events		finished	2026-11-11
 main-501	運命の三女神編 郷愁永巡刻盤 パスト・カルデア	命运三女神篇 乡愁永巡刻盘 过去·迦勒底	命運三女神篇 鄉愁永巡刻盤 過去·迦勒底	The Three Fates: Nostalgia's Ever-Spinning Record, Past Chaldea	Main Story		finished	2026-12-01
 interlude-91104701	渡辺綱 — 鬼と修羅と華と華	渡边纲 — 鬼与修罗与花与花	渡邊綱 — 鬼與修羅與華與華	Watanabe-no-Tsuna — Oni, Shura, and Two Blossoms	Interludes		finished	2026-12-01
@@ -15,4 +15,4 @@ chocolate-1002000	フローラ — チョコレートの花園	芙萝拉 — 巧
 chocolate-705200	呼延灼（バーサーカー） — 呼延灼アイランドチョコ	呼延灼（Berserker） — 呼延灼爱之乐园巧克力	呼延灼（Berserker） — 呼延灼愛之樂園巧克力	Huyan Zhuo (Berserker) — Huyan Zhuo's Island Choco	Valentine		finished	2026-02-14
 chocolate-205400	ラーヴァ／ティアマト（アーチャー） — 本日の紅茶	幼体／提亚马特（Archer） — 今天的红茶	幼体／提亞馬特（Archer） — 今天的紅茶	Larva/Tiamat (Archer) — Today's Black Tea	Valentine		finished	2026-02-14
 chocolate-1102200	終わりのエリザベート — キングエリザチョコ	终结之伊丽莎白 — 王者伊丽莎巧克力	終結之伊麗莎白 — 王者伊麗莎巧克力	Elisabeth of the End — King Eliza Chocolate	Valentine		finished	2026-02-14
-event-80646	清麗の夜は仄かな淡雪のようで	清丽之夜，恍若朦胧薄雪	清麗之夜，恍若朦朧薄雪	A Night of Pure Elegance, Like a Faint Light Snowfall	Events	✓	progressing	2026-12-17
+event-80646	清麗の夜は仄かな淡雪のようで	清丽之夜，恍若朦胧薄雪	清麗之夜，恍若朦朧薄雪	A Night of Pure Elegance, Like a Faint Light Snowfall	Events	✓	progressing	2026-12-17	第二節	第二节	第二節	Section 2	2026.12.18.1

@@ -2,6 +2,7 @@ package com.fgogotran.storylibrary
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
@@ -23,6 +24,17 @@ import javax.inject.Singleton
 class StoryChapterStorage @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
+    private val progress by lazy { context.getSharedPreferences("story_pack_progress", Context.MODE_PRIVATE) }
+
+    fun saveProgress(chapterId: String, value: StoryPackProgress) {
+        progress.edit().putString(safeId(chapterId), Json.encodeToString(StoryPackProgress.serializer(), value)).apply()
+    }
+
+    fun readProgress(chapterId: String): StoryPackProgress? = runCatching {
+        val encoded = progress.getString(safeId(chapterId), null) ?: return null
+        Json.decodeFromString(StoryPackProgress.serializer(), encoded)
+    }.getOrNull()
+
     fun directory(): File = File(context.filesDir, DIRECTORY_NAME).apply { mkdirs() }
 
     fun chapterFile(chapterId: String): File = File(directory(), "${safeId(chapterId)}.db")
@@ -48,6 +60,7 @@ class StoryChapterStorage @Inject constructor(
         if (file.exists() && !file.delete()) {
             throw IOException("Unable to delete chapter database: ${file.absolutePath}")
         }
+        progress.edit().remove(safeId(chapterId)).apply()
         deleteSidecars(file)
         val download = downloadFile(chapterId)
         if (download.exists() && !download.delete()) {

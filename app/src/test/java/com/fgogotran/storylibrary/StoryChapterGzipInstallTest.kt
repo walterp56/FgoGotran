@@ -138,6 +138,38 @@ class StoryChapterGzipInstallTest {
         assertFalse(storage.downloadGzFile(CHAPTER).exists())
     }
 
+    @Test
+    fun `only a verified update advances progress`() = runBlocking {
+        val first = chapter().copy(status = "progressing", translatedThrough = StoryChapterTitles(tw = "第一節"))
+        repository.downloadAndApply(first)
+        assertEquals(repository.installState.value.error, StoryInstallPhase.DONE, repository.installState.value.phase)
+        assertEquals(first.progress(), storage.readProgress(CHAPTER))
+        val second = first.copy(contentVersion = "day-2", translatedThrough = StoryChapterTitles(tw = "第二節"))
+        val reopened = StoryChapterRepository(settings, StoryChapterStorage(app))
+        reopened.applyInstalled(second)
+        assertEquals(reopened.installState.value.error, StoryInstallPhase.DONE, reopened.installState.value.phase)
+        assertEquals(first.progress(), reopened.installedChapters(emptyList(), CHAPTER)[CHAPTER])
+        assertEquals(first.progress(), reopened.installedChapters(listOf(second), "")[CHAPTER])
+        assertEquals(first.contentVersion, reopened.activeVersion())
+
+        // Even a verified hash cannot attach day 2 metadata to a DB stamped day 1.
+        reopened.downloadAndApply(second)
+        assertEquals(StoryInstallPhase.FAILED, reopened.installState.value.phase)
+        assertEquals(first.progress(), storage.readProgress(CHAPTER))
+        assertEquals(first.contentVersion, reopened.activeVersion())
+
+        rawDatabase = buildDatabase(File(app.cacheDir, "updated.db"), "day-2")
+        reopened.downloadAndApply(second.copy(
+            dbGzUrl = null, dbSha256 = rawDatabase.sha256(), dbSize = rawDatabase.size.toLong()
+        ))
+        assertEquals(StoryInstallPhase.DONE, reopened.installState.value.phase)
+        assertEquals(second.contentVersion, reopened.activeVersion())
+        assertEquals(second.progress(), storage.readProgress(CHAPTER))
+        reopened.removeChapter(CHAPTER)
+        assertEquals(null, storage.readProgress(CHAPTER))
+        assertFalse(storage.hasChapter(CHAPTER))
+    }
+
     private fun chapter(): StoryCatalogChapter = StoryCatalogChapter(
         chapterId = CHAPTER,
         titles = StoryChapterTitles(jp = "テスト"),
@@ -152,7 +184,7 @@ class StoryChapterGzipInstallTest {
         entryCount = 1
     )
 
-    private fun buildDatabase(file: File): ByteArray {
+    private fun buildDatabase(file: File, version: String = "gzip-test"): ByteArray {
         file.parentFile?.mkdirs()
         file.delete()
         val db = SQLiteDatabase.openOrCreateDatabase(file, null)
@@ -189,7 +221,7 @@ class StoryChapterGzipInstallTest {
                     "script_id TEXT NOT NULL, seq INTEGER NOT NULL, jp_norm TEXT NOT NULL)"
             )
             meta(db, "chapter_id", CHAPTER)
-            meta(db, "content_version", "gzip-test")
+            meta(db, "content_version", version)
             meta(db, "status", "finished")
             meta(db, "normalization", "fgogotran-ocr-v3")
             meta(db, "entry_count", "1")

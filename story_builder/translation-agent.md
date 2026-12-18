@@ -360,9 +360,17 @@ not create separate visible Part chapters. For a re-release:
   untouched unless the Japanese source itself changed.
 - Reuse the chapter sheet and term ledger; append new names/address decisions
   instead of inventing a new style.
-- Run `check` only on the new/changed batches, then rebuild and validate the
-  full pack. Record the new `contentVersion`, added scripts/entries, and locale
-  coverage in the private release notes.
+- Run `check` on changed batches. Report the last continuous section verified
+  for each locale and any missing script, choice, required speaker name or
+  dialogue row. Identify blockers by ID and keep private dialogue out of chat.
+- The coordinator checks the common cutoff across CN, TW and EN. If Section 3
+  is incomplete in one locale, keep the shared cutoff at Section 2, provided
+  all earlier material is verified. A full dialogue ratio alone cannot
+  establish that the game has released every quest.
+- Hand off to the [operator](CHAT_OPERATOR_HANDBOOK.md#gate-3--build-db).
+  After `approve db`, the coordinator owns catalog changes, full-pack
+  validation and the private version record. Translation workers write only
+  their assigned responses.
 - Old responses are not a source of truth after a release; apply only the new
   responses for the changed rows.
 

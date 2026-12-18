@@ -17,12 +17,19 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -45,33 +52,38 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fgogotran.R
 import com.fgogotran.data.SettingsRepository
+import com.fgogotran.localization.AppLanguageManager
 import com.fgogotran.storylibrary.StoryCatalogChapter
 import com.fgogotran.storylibrary.StoryCatalogRules
 import com.fgogotran.storylibrary.StoryChapterCategory
 import com.fgogotran.storylibrary.StoryChapterRepository
+import com.fgogotran.storylibrary.StoryPackProgress
+import com.fgogotran.storylibrary.StoryTranslationStatus
 import com.fgogotran.ui.component.StoryActiveChapterHero
 import com.fgogotran.ui.component.StoryAnnouncementStrip
 import com.fgogotran.ui.component.StoryChapterCard
 import com.fgogotran.ui.component.StoryChapterDetailSheet
 import com.fgogotran.ui.component.StorySettingsSheet
+import com.fgogotran.ui.component.displayState
+import com.fgogotran.ui.component.libraryBorder
 import com.fgogotran.ui.theme.FgoUiColors
 import com.fgogotran.ui.theme.FgoUiStyle
 import kotlinx.coroutines.launch
 
 private enum class StoryFilter(val labelRes: Int) {
     NEWEST(R.string.story_library_category_newest),
+    DOWNLOADED(R.string.story_library_filter_downloaded),
     MAIN_STORY(R.string.story_library_category_main_story),
     EVENTS(R.string.story_library_category_events),
     INTERLUDES(R.string.story_library_category_interludes),
-    VALENTINE(R.string.story_library_category_valentine),
-    DOWNLOADED(R.string.story_library_filter_downloaded);
+    VALENTINE(R.string.story_library_category_valentine);
 
     fun matches(chapter: StoryCatalogChapter, installedIds: Set<String>): Boolean = when (this) {
         NEWEST -> StoryCatalogRules.isNewest(chapter)
@@ -116,21 +128,58 @@ fun StoryLibraryScreen(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var detailChapterId by rememberSaveable { mutableStateOf("") }
     var deleteChapterId by rememberSaveable { mutableStateOf("") }
-    var installedIds by remember { mutableStateOf(emptySet<String>()) }
+    var installedPacks by remember { mutableStateOf(emptyMap<String, StoryPackProgress?>()) }
+    val installedIds = installedPacks.keys
     var installedRefresh by remember { mutableStateOf(0) }
 
-    // Opening the page is the refresh signal: a new announcement or chapter should
-    // not wait for the 10-minute catalogue TTL.
-    LaunchedEffect(Unit) {
+    val snackbar = remember { SnackbarHostState() }
+    val staleMessage = stringResource(R.string.story_library_refresh_stale)
+    val boardError = stringResource(R.string.story_library_refresh_board_failed)
+    var refreshRequest by remember { mutableStateOf(0) }
+    val refreshing = catalog.loading || announcements.loading
+    val refresh: () -> Unit = { if (!refreshing) refreshRequest++ }
+    LaunchedEffect(refreshRequest) {
         repository.refreshCatalog(force = true)
+        val result = repository.catalogState.value
+        if (result.loaded && result.error.isNotBlank()) {
+            launch { snackbar.showSnackbar(staleMessage) }
+        }
         repository.refreshAnnouncements(force = true)
+        if (result.error.isBlank() && repository.announcementsState.value.error.isNotBlank()) {
+            snackbar.showSnackbar(boardError)
+        }
     }
-    LaunchedEffect(catalog.chapters, install.chapterId, install.phase, installedRefresh) {
-        installedIds = repository.installedChapterIds(catalog.chapters)
+    fun download(chapter: StoryCatalogChapter) {
+        scope.launch {
+            repository.downloadAndApply(chapter)
+            installedRefresh++
+        }
+    }
+    fun applyLocal(chapter: StoryCatalogChapter) {
+        scope.launch {
+            repository.applyInstalled(chapter)
+            installedRefresh++
+        }
+    }
+    fun stateFor(chapter: StoryCatalogChapter) = chapter.displayState(
+        selected = chapter.chapterId == activeChapterId,
+        enabled = enabled,
+        installed = chapter.chapterId in installedIds,
+        localVersion = if (chapter.chapterId == activeChapterId) activeVersion
+            else installedPacks[chapter.chapterId]?.contentVersion
+    )
+    LaunchedEffect(catalog.chapters, activeChapterId, install.chapterId, install.phase, installedRefresh) {
+        installedPacks = repository.installedChapters(catalog.chapters, activeChapterId)
     }
 
     val hasChapter = activeChapterId.isNotBlank()
     val activeChapter = catalog.chapters.firstOrNull { it.chapterId == activeChapterId }
+    // The section name is part of a UI sentence. Keep it in the same language as the prefix.
+    val language = AppLanguageManager.effectiveLanguageTag(LocalContext.current)
+    val activeStatus = StoryCatalogRules.activeProgress(
+        activeChapter, activeVersion, installedPacks[activeChapterId]
+    )?.display(language)
+    val updateStatus = activeChapter?.takeIf { stateFor(it).updateAvailable }?.progress()?.display(language)
     val activeTitle = activeChapter
         ?.let { StoryCatalogRules.title(it, targetLocale) }
         ?.ifBlank { activeChapterId }
@@ -157,6 +206,7 @@ fun StoryLibraryScreen(
     val deleteChapter = catalog.chapters.firstOrNull { it.chapterId == deleteChapterId }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
@@ -168,10 +218,11 @@ fun StoryLibraryScreen(
                     )
                 },
                 navigationIcon = {
-                    TextButton(colors = FgoUiColors.textButtonColors(), onClick = onBack) {
-                        Text(
-                            text = "‹ " + stringResource(R.string.story_library_back),
-                            color = FgoUiColors.blueText
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.story_library_back),
+                            tint = FgoUiColors.blueText
                         )
                     }
                 },
@@ -185,19 +236,20 @@ fun StoryLibraryScreen(
                             color = FgoUiColors.blueText
                         )
                     }
-                    TextButton(
-                        colors = FgoUiColors.textButtonColors(),
-                        onClick = {
-                            scope.launch {
-                                repository.refreshCatalog(force = true)
-                                repository.refreshAnnouncements(force = true)
-                            }
+                    IconButton(onClick = refresh, enabled = !refreshing) {
+                        if (refreshing) {
+                            val description = stringResource(R.string.story_library_refreshing)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp).semantics { contentDescription = description },
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                Icons.Filled.Refresh,
+                                contentDescription = stringResource(R.string.story_library_refresh_short),
+                                tint = FgoUiColors.blueText
+                            )
                         }
-                    ) {
-                        Text(
-                            text = stringResource(R.string.story_library_refresh_short),
-                            color = FgoUiColors.blueText
-                        )
                     }
                 }
             )
@@ -215,14 +267,15 @@ fun StoryLibraryScreen(
                 StoryActiveChapterHero(
                     chapter = activeChapter,
                     title = activeTitle,
-                    statusText = if (activeChapter != null) {
-                        chapterStatusText(activeChapter)
-                    } else {
-                        ""
-                    },
-                    statusColor = if (activeChapter != null) chapterStatusColor(activeChapter) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    statusText = activeStatus?.let { chapterStatusText(it) }.orEmpty(),
+                    statusColor = activeStatus?.let { chapterStatusColor(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                    latestText = updateStatus?.let { chapterStatusText(it) },
+                    latestColor = updateStatus?.let { chapterStatusColor(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
                     enabled = enabled,
+                    install = install,
                     onChangeChapter = scrollToCatalogue,
+                    onOpenDetail = { detailChapterId = activeChapterId },
+                    onUpdate = { activeChapter?.let { download(it) } },
                     onToggleEnabled = { checked -> scope.launch { repository.setEnabled(checked) } }
                 )
             }
@@ -270,6 +323,10 @@ fun StoryLibraryScreen(
                     items(StoryFilter.entries) { option ->
                         FilterChip(
                             selected = filter == option && queryText.isBlank(),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             onClick = {
                                 query = ""
                                 filter = option
@@ -281,16 +338,23 @@ fun StoryLibraryScreen(
             }
 
             item(key = "section") {
-                Text(
-                    text = if (queryText.isNotBlank()) {
-                        stringResource(R.string.story_library_search_results)
-                    } else {
-                        stringResource(filter.labelRes)
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    letterSpacing = 1.sp
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(
+                            if (queryText.isNotBlank()) R.string.story_library_search_results else filter.labelRes
+                        ),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (catalog.loaded) {
+                        Text(
+                            text = stringResource(R.string.story_library_count, visibleChapters.size),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             if (catalog.error.isNotBlank() && !catalog.loaded) {
@@ -299,12 +363,7 @@ fun StoryLibraryScreen(
                         text = stringResource(R.string.story_library_error, catalog.error),
                         isError = true,
                         action = stringResource(R.string.story_library_retry),
-                        onAction = {
-                            scope.launch {
-                                repository.refreshCatalog(force = true)
-                                repository.refreshAnnouncements(force = true)
-                            }
-                        }
+                        onAction = refresh
                     )
                 }
             } else if (!catalog.loaded && catalog.loading) {
@@ -346,32 +405,20 @@ fun StoryLibraryScreen(
 
             items(visibleChapters, key = { it.chapterId }) { chapter ->
                 val chapterTitle = StoryCatalogRules.title(chapter, targetLocale)
-                val installed = chapter.chapterId in installedIds
-                val active = chapter.chapterId == activeChapterId
-                val upToDate = active && activeVersion == chapter.contentVersion.orEmpty()
+                val state = stateFor(chapter)
+                val status = chapter.progress().display(language)
+                val label = chapterStatusText(status)
                 StoryChapterCard(
                     chapter = chapter,
                     title = chapterTitle,
                     categoryLabel = chapterCategoryLabel(chapter),
-                    statusText = chapterStatusText(chapter),
-                    statusColor = chapterStatusColor(chapter),
-                    installed = installed,
-                    active = active,
-                    upToDate = upToDate,
+                    statusText = if (state.updateAvailable) stringResource(R.string.story_library_latest_status, label) else label,
+                    statusColor = chapterStatusColor(status),
+                    state = state,
                     install = install,
                     onOpenDetail = { detailChapterId = chapter.chapterId },
-                    onDownload = {
-                        scope.launch {
-                            repository.downloadAndApply(chapter)
-                            installedRefresh++
-                        }
-                    },
-                    onApply = {
-                        scope.launch {
-                            repository.applyInstalled(chapter)
-                            installedRefresh++
-                        }
-                    },
+                    onDownload = { download(chapter) },
+                    onApply = { applyLocal(chapter) },
                     onCancel = { repository.cancelInstall() }
                 )
             }
@@ -383,37 +430,29 @@ fun StoryLibraryScreen(
             apiFallback = apiFallback,
             apiReady = apiReady,
             hasChapter = hasChapter,
+            libraryEnabled = enabled,
             onApiFallbackChange = { checked -> scope.launch { settingsRepository.setStoryChapterApiFallback(checked) } },
             onDismiss = { showSettings = false }
         )
     }
 
     if (detailChapter != null) {
+        val state = stateFor(detailChapter)
+        val status = detailChapter.progress().display(language)
+        val localStatus = if (state.selected) activeStatus else installedPacks[detailChapterId]?.display(language)
         StoryChapterDetailSheet(
             chapter = detailChapter,
             title = StoryCatalogRules.title(detailChapter, targetLocale),
             categoryLabel = chapterCategoryLabel(detailChapter),
-            statusText = chapterStatusText(detailChapter),
-            statusColor = chapterStatusColor(detailChapter),
-            done = StoryCatalogRules.isFinished(detailChapter),
-            installed = detailChapter.chapterId in installedIds,
-            active = detailChapter.chapterId == activeChapterId,
-            upToDate = detailChapter.chapterId == activeChapterId &&
-                activeVersion == detailChapter.contentVersion.orEmpty(),
+            status = status,
+            statusText = chapterStatusText(status),
+            statusColor = chapterStatusColor(status),
+            installedStatus = if (localStatus != null) chapterStatusText(localStatus) else null,
+            state = state,
             install = install,
             onDismiss = { detailChapterId = "" },
-            onDownload = {
-                scope.launch {
-                    repository.downloadAndApply(detailChapter)
-                    installedRefresh++
-                }
-            },
-            onApply = {
-                scope.launch {
-                    repository.applyInstalled(detailChapter)
-                    installedRefresh++
-                }
-            },
+            onDownload = { download(detailChapter) },
+            onApply = { applyLocal(detailChapter) },
             onCancel = { repository.cancelInstall() },
             onDelete = {
                 detailChapterId = ""
@@ -486,7 +525,7 @@ private fun StatusCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = FgoUiColors.cardColors(),
-        border = FgoUiStyle.cardBorder
+        border = libraryBorder()
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -516,17 +555,18 @@ private fun chapterCategoryLabel(chapter: StoryCatalogChapter): String = when (S
 }
 
 @Composable
-private fun chapterStatusText(chapter: StoryCatalogChapter): String = stringResource(
-    if (StoryCatalogRules.isFinished(chapter)) {
-        R.string.story_library_status_finished
-    } else {
-        R.string.story_library_status_progressing
-    }
-)
+private fun chapterStatusText(status: StoryTranslationStatus): String = when (status) {
+    StoryTranslationStatus.Finished -> stringResource(R.string.story_library_status_finished)
+    StoryTranslationStatus.Translating -> stringResource(R.string.story_library_status_progressing)
+    is StoryTranslationStatus.Through -> stringResource(R.string.story_library_status_through, status.label)
+}
 
 @Composable
-private fun chapterStatusColor(chapter: StoryCatalogChapter) =
-    if (StoryCatalogRules.isFinished(chapter)) FgoUiColors.success else FgoUiColors.warning
+private fun chapterStatusColor(status: StoryTranslationStatus) = when (status) {
+    StoryTranslationStatus.Finished -> FgoUiColors.success
+    StoryTranslationStatus.Translating -> FgoUiColors.warning
+    is StoryTranslationStatus.Through -> FgoUiColors.blueText
+}
 
 private fun StoryCatalogChapter.matchesQuery(query: String): Boolean =
     StoryCatalogRules.matchesQuery(this, query)

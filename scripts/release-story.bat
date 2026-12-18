@@ -9,7 +9,8 @@ if defined FGOGOTRAN_AWS_CLI set PUBLISH_ARGS=%PUBLISH_ARGS% -AwsCli "%FGOGOTRAN
 echo release-story options:
 echo   Set FGOGOTRAN_S3_URI and FGOGOTRAN_CLOUDFRONT_DISTRIBUTION_ID to publish and invalidate automatically.
 echo   Pass -ChapterId event-80639 -Version 2026.11.24.1 to name the release explicitly.
-echo   Older releases/version folders are pruned by default; pass -KeepOldReleases to keep them.
+echo   Pass -CatalogMetadataOnly -ChapterId ID for a metadata-only catalog update.
+echo   Old releases are retained by default.
 echo.
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0release-story.ps1" %PUBLISH_ARGS% %*
 set "EXIT_CODE=%ERRORLEVEL%"
