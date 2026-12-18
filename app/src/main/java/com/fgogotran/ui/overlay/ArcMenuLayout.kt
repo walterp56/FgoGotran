@@ -48,7 +48,8 @@ internal object ArcMenuGeometry {
         for (capacity in MAX_CAPACITY downTo 1) {
             val angles = if (capacity == 1) listOf(-45f, 45f) else
                 List(capacity + 1) { -90f + it * 180f / capacity }
-            val directedAngles = angles.map { if (openRight) it else it + 180f }
+            // Mirror horizontally so moving the button never reverses the menu order.
+            val directedAngles = angles.map { if (openRight) it else 180f - it }
             place(bounds, anchorX, anchorY, pillWidth, pillHeight, navigationSize, directedAngles,
                 allowFlattening)?.let { return it }
         }

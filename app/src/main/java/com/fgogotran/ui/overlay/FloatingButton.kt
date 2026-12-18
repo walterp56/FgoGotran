@@ -129,7 +129,7 @@ fun FloatingButton(
         targetValue = if (pressed) pressedAlpha else idleAlpha,
         label = "floatingButtonAlpha"
     )
-    val glyphColor = Color(0xFFF1F4F8).copy(alpha = if (pressed) 1f else 0.95f)
+    val glyphColor = Color(0xFFE7EBF0).copy(alpha = if (pressed) 1f else 0.95f)
     val hapticFeedback = LocalHapticFeedback.current
     val view = LocalView.current
     val rawTouchPosition = remember(view) { FloatArray(2) }

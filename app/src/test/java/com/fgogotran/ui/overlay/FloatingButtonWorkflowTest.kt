@@ -104,7 +104,7 @@ class FloatingButtonWorkflowTest {
         assertTrue(button.contains("val baseColor = Color(0xFF182335)"))
         assertTrue(button.contains("val idleAlpha = 0.80f"))
         assertTrue(button.contains("val pressedAlpha = 0.95f"))
-        assertTrue(button.contains("val glyphColor = Color(0xFFF1F4F8).copy(alpha = if (pressed) 1f else 0.95f)"))
+        assertTrue(button.contains("val glyphColor = Color(0xFFE7EBF0).copy(alpha = if (pressed) 1f else 0.95f)"))
         assertEquals(2, Regex("(?:contentColor|color) = glyphColor").findAll(button).count())
         assertTrue(button.contains("BorderStroke(1.dp, Color(0xFFA8B8CE).copy(alpha = 0.45f))"))
         assertTrue(button.contains("if (showFailureRing) BorderStroke(3.dp, failureColor) else"))
@@ -117,10 +117,14 @@ class FloatingButtonWorkflowTest {
         assertTrue(failure.contains("!fromUserTap || !TranslationTrigger.canUserTapTranslate()"))
         assertFalse(failure.contains("restoreDockedButton"))
         val menu = source("ui/overlay/FloatingArcMenu.kt")
-        assertTrue(menu.contains("private val MENU_ACCENT_COLOR = Color(0xFF76518F)"))
-        assertEquals(3, Regex("MENU_ACCENT_COLOR").findAll(menu).count())
-        assertFalse(menu.contains("Color(0xFF075F66)"))
-        assertTrue(menu.contains("SCRIM_ALPHA = 0.18f"))
+        assertTrue(menu.contains("private val MenuSurface = Color.White"))
+        assertTrue(menu.contains("private val MenuAccent = Color(0xFF76518F)"))
+        assertTrue(menu.contains("private val MenuText = Color(0xFF333333)"))
+        assertTrue(menu.contains("selected -> MenuAccent"))
+        assertTrue(menu.contains("selected -> Color.White"))
+        assertFalse(menu.substringAfter("private fun ArcSector(").substringBefore("private fun MenuGlyph(")
+            .contains("Canvas("))
+        assertTrue(menu.contains("SCRIM_ALPHA = 0.08f"))
     }
 
     private fun source(relativePath: String): String = listOf(

@@ -354,16 +354,19 @@ class SettingsWorkflowUiTest {
         compose.runOnIdle { check(clears == 1 && downloads == 1) }
     }
 
-    @Test fun shortArcSkipsDisabledPagesAndAnnouncesState() = withActivity { activity ->
+    @Test fun shortArcReturnsToAutoFromBattleAndAnnouncesLiveState() = withActivity { activity ->
         val server = mutableStateOf(SettingsRepository.GAME_SERVER_JP)
         val live = mutableStateOf(false)
+        val battle = mutableStateOf(true)
+        var chosen: TranslationMode? = null
         var dismissals = 0
         instrumentation.runOnMainSync {
             activity.setContent {
                 FgoGotranTheme(darkTheme = true) {
                     Box(Modifier.height(260.dp)) {
-                        FloatingArcMenu(TranslationMode.MANUAL, false, false,
-                            server.value, live.value, 28, 220, { dismissals++ }, {}, {}, {},
+                        FloatingArcMenu(TranslationMode.AUTO, battle.value, false,
+                            server.value, live.value, 28, 220, { dismissals++ },
+                            { chosen = it; battle.value = false }, { battle.value = true }, {},
                             { live.value = it }, {}, {}, {})
                     }
                 }
@@ -374,12 +377,23 @@ class SettingsWorkflowUiTest {
         fun count() = (2..9).single { total -> compose.onAllNodesWithContentDescription(
             activity.getString(R.string.menu_page, 1, total)).fetchSemanticsNodes().isNotEmpty() }
         val jp = count()
-        check(jp > 2)
-        compose.onNodeWithText(activity.getString(R.string.menu_log)).assertIsEnabled()
+        val auto = compose.onNodeWithText(activity.getString(R.string.menu_auto))
+        val fight = compose.onNodeWithText(activity.getString(R.string.menu_battle))
+        fight.assertIsSelected()
+        auto.assertIsNotSelected().performClick()
+        compose.runOnIdle { check(chosen == TranslationMode.AUTO) }
+        auto.assertIsSelected()
+        fight.assertIsNotSelected().performClick()
+        fight.assertIsSelected()
         nav(1, jp).performClick()
-        compose.runOnIdle { server.value = SettingsRepository.GAME_SERVER_EN }
+        compose.runOnIdle {
+            battle.value = false
+            server.value = SettingsRepository.GAME_SERVER_EN
+        }
         val other = count()
-        check(other < jp)
+        check(other <= jp)
+        fight.assertDoesNotExist()
+        auto.assertIsSelected()
         val toggle = compose.onNodeWithText(activity.getString(R.string.menu_live))
         toggle.assertIsDisplayed().assertIsOff().performClick()
         toggle.assertIsOn()

@@ -55,8 +55,8 @@ class OverlayUiSizingWorkflowTest {
         assertTrue(menu.contains("results.none { it.hasVisualOverflow }"))
         assertTrue(menu.contains("WindowInsets.safeDrawing"))
         assertTrue(menu.contains("ArcMenuGeometry.layout("))
-        assertTrue(menu.contains("val groupSizes = listOf(features.size, modes.size)"))
-        assertTrue(menu.contains("ArcMenuGeometry.pageIndices(layout.capacity, groupSizes) { allSlots[it].enabled }"))
+        assertTrue(menu.contains("ArcMenuAction.pages(layout.capacity, translationMode, isJapaneseServer)"))
+        assertTrue(menu.contains("maxOf(48f, navCaptionSize)"))
         assertTrue(menu.contains("remember(pages) { mutableStateOf(0) }"))
         assertTrue(menu.contains("page = (page + 1) % pages.size"))
         assertFalse(menu.contains("fontScale *"))
@@ -65,15 +65,18 @@ class OverlayUiSizingWorkflowTest {
     @Test
     fun `menu keeps callbacks selected states and Japanese feature availability`() {
         val menu = source("ui/overlay/FloatingArcMenu.kt")
-        for (callback in listOf("onClick = onHistory", "onClick = onCrop", "onClick = onBattleSelect",
-            "onLiveVoiceToggle(!liveVoiceTranslationEnabled)", "onModeChange(TranslationMode.MANUAL)",
-            "onModeChange(TranslationMode.SEMI_AUTO)", "onModeChange(TranslationMode.AUTO)", "onClick = onClose")) {
+        for (callback in listOf("LOG -> onHistoryClick()", "CROP -> onCropTranslateClick()",
+            "BATTLE -> onBattleModeSelect()", "SUMMON -> onDialogueModeSelect()",
+            "LIVE -> onLiveVoiceTranslationToggle(!liveVoiceTranslationEnabled)",
+            "onTranslationModeChange(checkNotNull(action.storyMode))", "STOP -> onCloseClick()")) {
             assertTrue(menu.contains(callback), callback)
         }
-        assertTrue(menu.contains("enabled = isJapaneseServer"))
-        assertTrue(menu.contains("selected = !battleModeActive && translationMode == TranslationMode.MANUAL"))
-        assertTrue(menu.contains("selected = battleModeActive"))
-        assertTrue(menu.contains("toggleOn = liveVoiceTranslationEnabled"))
+        assertTrue(menu.contains("battleModeActive -> ArcMenuAction.BATTLE"))
+        assertTrue(menu.contains("dialogueModeActive -> ArcMenuAction.SUMMON"))
+        assertTrue(menu.contains("else -> ArcMenuAction.story(translationMode)"))
+        assertTrue(menu.contains("Modifier.selectable(selected = selected"))
+        assertTrue(menu.contains("Modifier.toggleable(value = liveEnabled"))
+        assertTrue(menu.contains("SettingsRepository.normalizeGameServer(gameServer) == SettingsRepository.GAME_SERVER_JP"))
         assertFalse(menu.contains("TranslationTrigger"))
     }
 

@@ -61,7 +61,7 @@ import javax.inject.Singleton
  * - Adds a [androidx.compose.ui.platform.ComposeView] to the WindowManager
  * - Renders the [FloatingButton] composable inside it
  * - Handles drag-to-reposition via [onDrag]
- * - Requests translation on tap and shows the popup [FloatingArcMenu] on long press
+ * - Routes taps to translation or the menu and opens [FloatingArcMenu] on long press
  * - Persists button position via DataStore
  *
  * The overlay uses [WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY]
@@ -519,12 +519,10 @@ class FgoRunnerOverlay @Inject constructor(
         }
         if (cropLoadingJob?.isCompleted == false) return
 
-        if (ocrWorkflowState.isSubtitle) {
-            return
-        }
-
-        if (!TranslationTrigger.canUserTapTranslate()) {
-            FgoLogger.debug(tag, "Floating button tap ignored while full auto translation is enabled")
+        if (ocrWorkflowState.isSubtitle || !TranslationTrigger.canUserTapTranslate()) {
+            // A completed Crop result can still intercept touches above the menu.
+            cancelCropMode()
+            showArcMenu()
             return
         }
 
@@ -849,9 +847,6 @@ class FgoRunnerOverlay @Inject constructor(
     /** Called when the user holds the floating button (not drags). */
     private fun onButtonLongClick() {
         if (dockedSide != null) return
-        if (floatingMenuHost != null) {
-            dismissMenu()
-        }
         showArcMenu()
     }
 

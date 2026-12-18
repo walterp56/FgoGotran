@@ -8,6 +8,23 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ArcMenuGeometryTest {
+    @Test fun `moving the button to the other side mirrors the arc without reversing the order`() {
+        for (height in listOf(240f, 360f)) {
+            val bounds = ArcMenuRect(8f, 8f, 772f, height - 8f)
+            fun arc(x: Float) = assertNotNull(ArcMenuGeometry.layout(
+                bounds, x, height / 2, 64f, 48f, 48f, allowFlattening = true
+            ))
+            val left = arc(48f)
+            val right = arc(732f)
+            assertEquals(5, left.capacity)
+            assertEquals(left.capacity, right.capacity)
+            (left.actions + left.navigation).zip(right.actions + right.navigation).forEach { (a, b) ->
+                assertEquals(a.top, b.top, EPSILON)
+                assertEquals(780f - a.right, b.left, EPSILON)
+            }
+        }
+    }
+
     @Test fun `non JP skips only pages with no usable actions`() {
         val pageCounts = listOf(5, 3, 3, 2, 2)
         for (capacity in 1..5) {
