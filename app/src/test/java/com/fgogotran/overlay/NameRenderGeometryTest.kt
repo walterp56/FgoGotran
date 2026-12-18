@@ -5,10 +5,10 @@ import kotlin.test.assertEquals
 
 class NameRenderGeometryTest {
     @Test
-    fun `name text size is fixed per target`() {
-        assertEquals(56f, NameRenderGeometry.textSize("zh-Hans"))
-        assertEquals(56f, NameRenderGeometry.textSize("zh-Hant"))
-        assertEquals(64f, NameRenderGeometry.textSize("en"))
+    fun `name text size is fixed per target and matches single-language dialogue`() {
+        assertEquals(53f, NameRenderGeometry.textSize("zh-Hans"))
+        assertEquals(53f, NameRenderGeometry.textSize("zh-Hant"))
+        assertEquals(61f, NameRenderGeometry.textSize("en"))
     }
 
     @Test

@@ -18,10 +18,20 @@ import com.fgogotran.data.SettingsRepository
  */
 internal object VisualTextMetrics {
     private const val INK_PROBE = "Hg"
+    private const val CAP_PROBE = "H"
+    private const val CN_INK_PROBE = "国汉永"
+    private const val TD_INK_PROBE = "國漢永"
 
     fun isEnglishTarget(targetLanguage: String): Boolean =
         SettingsRepository.normalizeTargetLanguage(targetLanguage) ==
             SettingsRepository.TARGET_LANGUAGE_ENGLISH
+
+    private fun scriptInkProbe(targetLanguage: String): String =
+        when (SettingsRepository.normalizeTargetLanguage(targetLanguage)) {
+            SettingsRepository.TARGET_LANGUAGE_ENGLISH -> INK_PROBE
+            SettingsRepository.TARGET_LANGUAGE_TRADITIONAL -> TD_INK_PROBE
+            else -> CN_INK_PROBE
+        }
 
     /**
      * Baseline that puts the painted ink box top at [top].
@@ -38,14 +48,24 @@ internal object VisualTextMetrics {
         return baselineForInkTop(paint, top, text)
     }
 
+    /**
+     * Single-language dialogue first-row baseline aligned to the fixed script ink top (matching
+     * FGO's native y=878.6 reference line across CN, TD, and EN without per-line baseline jitter).
+     */
+    fun baselineForMonoDialogueTop(
+        paint: Paint,
+        top: Float,
+        targetLanguage: String
+    ): Float = baselineForInkTop(paint, top, scriptInkProbe(targetLanguage))
+
     fun baselineForInkTop(paint: Paint, top: Float, text: String): Float {
         val bounds = inkBounds(paint, text) ?: return top - paint.fontMetrics.ascent
         return top - bounds.top
     }
 
     /**
-     * Speaker name plate: the English target centres the painted name inside the plate, while every
-     * other target keeps the tuned `top - ascent + offset` formula from the previous release.
+     * Speaker name plate: English centres on a fixed cap-height probe so names with descenders
+     * (g/p/y) keep the same baseline as names without, matching CN/TD and native FGO alignment.
      */
     fun baselineForName(
         paint: Paint,
@@ -57,9 +77,29 @@ internal object VisualTextMetrics {
         if (!isEnglishTarget(targetLanguage)) {
             return area.top - paint.fontMetrics.ascent + legacyOffset
         }
-        val bounds = inkBounds(paint, text)
+        val bounds = inkBounds(paint, CAP_PROBE) ?: inkBounds(paint, text)
             ?: return area.top - paint.fontMetrics.ascent + legacyOffset
         return area.centerY() - (bounds.top + bounds.bottom) / 2f
+    }
+
+    /**
+     * Single-language choice baseline: CN/TD keeps the pixel-matched legacy formula (within 0.5px
+     * of FGO), while English centres cap-height inside the inner choice plate so descenders do not
+     * push English choices noticeably lower.
+     */
+    fun baselineForChoice(
+        paint: Paint,
+        slotCenterY: Float,
+        plateCenterY: Float,
+        scale: Float,
+        targetLanguage: String
+    ): Float {
+        if (!isEnglishTarget(targetLanguage)) {
+            return slotCenterY + paint.textSize / 3f + 4f * scale
+        }
+        val bounds = inkBounds(paint, CAP_PROBE)
+            ?: return slotCenterY + paint.textSize / 3f + 4f * scale
+        return plateCenterY - (bounds.top + bounds.bottom) / 2f
     }
 
     /** Height of the painted text block; legacy metric height for every non-English target. */

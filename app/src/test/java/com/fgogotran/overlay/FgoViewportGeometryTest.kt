@@ -81,9 +81,9 @@ class FgoViewportGeometryTest {
     @Test
     fun `four K names and expanded plate retain their reference proportions`() {
         val scale = FgoViewportGeometry.referenceScale(3840, 2400)
-        assertEquals(112f, NameRenderGeometry.textSize("zh-Hans") * scale)
-        assertEquals(112f, NameRenderGeometry.textSize("zh-Hant") * scale)
-        assertEquals(128f, NameRenderGeometry.textSize("en") * scale)
+        assertEquals(106f, NameRenderGeometry.textSize("zh-Hans") * scale)
+        assertEquals(106f, NameRenderGeometry.textSize("zh-Hant") * scale)
+        assertEquals(122f, NameRenderGeometry.textSize("en") * scale)
         assertEquals(
             1760f,
             NameRenderGeometry.plateRight(

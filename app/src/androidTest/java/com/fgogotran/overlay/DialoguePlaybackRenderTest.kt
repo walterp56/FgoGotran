@@ -52,7 +52,7 @@ class DialoguePlaybackRenderTest {
             isSubpixelText = true
             isLinearText = true
         }
-        val sizes = listOf(DialogueSize.NORMAL to 31f, DialogueSize.SMALL to 30f, DialogueSize.LARGE to 40f)
+        val sizes = listOf(DialogueSize.NORMAL to 31f, DialogueSize.SMALL to 31f, DialogueSize.LARGE to 31f, DialogueSize.EXTRA_LARGE to 31f)
         try {
             for ((locale, translated) in listOf("zh-Hans" to "出发吧。", "zh-Hant" to "出發吧。", "en" to "Let's go.")) {
                 for ((size, expectedSize) in sizes) {

@@ -3,52 +3,65 @@ package com.fgogotran.overlay
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class BilingualChoiceGeometryTest {
-    @Test fun `Chinese and English readings gain preferred height without expanding the plane`() {
-        for ((bodyTop, lastInkBottom, readingInk) in listOf(
-            Triple(19f, 100f, RubyEndAlignment.InkBounds(0f, -17f, 80f, 1f)),
-            Triple(20f, 99f, RubyEndAlignment.InkBounds(0f, -15f, 90f, 4f))
-        )) {
-            val shift = BilingualChoiceGeometry.downwardShift(lastInkBottom, 111f, 4f, 1f)
-            val gap = 53f * RubyTextPainter.GAP_RATIO
-            fun fitReading(availableHeight: Float) = assertNotNull(RubyEndAlignment.fit(
-                21.2f, 200f, 0f, availableHeight
-            ) { size ->
-                val factor = size / 21.2f
-                RubyEndAlignment.InkBounds(readingInk.left * factor, readingInk.top * factor,
-                    readingInk.right * factor, readingInk.bottom * factor)
-            })
-            assertTrue(fitReading(bodyTop - gap).textSize < 21.2f)
-            assertEquals(21.2f, fitReading(bodyTop + shift - gap).textSize)
-            assertEquals(6f, shift)
-            assertTrue(lastInkBottom + shift + 4f <= 111f)
+    private val chinese = BilingualDialogueGeometry.Metrics(
+        translation = BilingualDialogueGeometry.TextMetrics(41.88f, 3.88f, 46.28f),
+        original = BilingualDialogueGeometry.TextMetrics(25.36f, 0f, 27.0f),
+        rubyHeight = 20f, rubyGap = 3f, translationToOriginalGap = 4f, beforeRubyGap = 2f
+    )
+    private val english = BilingualDialogueGeometry.Metrics(
+        translation = BilingualDialogueGeometry.TextMetrics(37.1f, 0f, 48.1f),
+        original = BilingualDialogueGeometry.TextMetrics(25.36f, 0f, 27.0f),
+        rubyHeight = 20.2f, rubyGap = 3f, translationToOriginalGap = 4f, beforeRubyGap = 2f
+    )
+
+    @Test fun `choice pair keeps fixed translation-to-original gap and full ruby headroom across languages`() {
+        for (metrics in listOf(chinese, english)) {
+            val layout = assertNotNull(BilingualChoiceGeometry.layout(352f, 468f, 4f, metrics))
+            assertEquals(4f, layout.originalInkTop - layout.translationInkBottom, 0.001f)
+            assertTrue(layout.translationInkTop - metrics.rubyGap - metrics.rubyHeight >= layout.minimumRubyTop - 0.001f)
+            assertTrue(layout.originalInkBottom + 4f <= 468f)
         }
     }
 
-    @Test fun `Japanese descender and shadow limit movement at the existing lower edge`() {
-        val shift = BilingualChoiceGeometry.downwardShift(104.5f, 111f, 4f, 1f)
-        assertEquals(2.5f, shift)
-        assertEquals(111f, 104.5f + shift + 4f)
+    @Test fun `choice pair centres vertically when extra plate height exceeds ruby headroom`() {
+        val compact = chinese.copy(rubyHeight = 8f)
+        val layout = assertNotNull(BilingualChoiceGeometry.layout(352f, 468f, 4f, compact))
+        val topMargin = layout.translationInkTop - 352f
+        val bottomMargin = (468f - 4f) - layout.originalInkBottom
+        assertEquals(topMargin, bottomMargin, 0.001f)
     }
 
-    @Test fun `no bottom clearance means no additional movement`() {
-        assertEquals(0f, BilingualChoiceGeometry.downwardShift(107f, 111f, 4f, 1f))
-        assertEquals(0f, BilingualChoiceGeometry.downwardShift(108f, 111f, 4f, 1f))
+    @Test fun `overflowing plate returns null so caller can shrink cleanly`() {
+        assertNull(BilingualChoiceGeometry.layout(352f, 430f, 4f, english))
     }
 
-    @Test fun `both baselines move together and preserve their gap across viewport scales`() {
-        for (scale in listOf(2f / 3f, 1f, 2f, 4f)) {
-            val shift = BilingualChoiceGeometry.downwardShift(100f * scale, 111f * scale, 4f * scale, scale)
-            val translationBaseline = 65f * scale
-            val originalBaseline = 100f * scale
-            assertEquals(6f * scale, shift, 0.001f)
-            assertEquals(35f * scale,
-                (originalBaseline + shift) - (translationBaseline + shift), 0.001f)
-            val limited = BilingualChoiceGeometry.downwardShift(104.5f * scale, 111f * scale, 4f * scale, scale)
-            assertEquals(2.5f * scale, limited, 0.001f)
+    @Test fun `layout scales linearly across viewport scales`() {
+        val base = assertNotNull(BilingualChoiceGeometry.layout(352f, 468f, 4f, english))
+        for (scale in listOf(2f / 3f, 1.5f, 2f)) {
+            val scaledMetrics = english.copy(
+                translation = english.translation.copy(
+                    baseline = english.translation.baseline * scale,
+                    inkTop = english.translation.inkTop * scale,
+                    inkBottom = english.translation.inkBottom * scale
+                ),
+                original = english.original.copy(
+                    baseline = english.original.baseline * scale,
+                    inkTop = english.original.inkTop * scale,
+                    inkBottom = english.original.inkBottom * scale
+                ),
+                rubyHeight = english.rubyHeight * scale,
+                rubyGap = english.rubyGap * scale,
+                translationToOriginalGap = english.translationToOriginalGap * scale,
+                beforeRubyGap = english.beforeRubyGap * scale
+            )
+            val scaled = assertNotNull(BilingualChoiceGeometry.layout(352f * scale, 468f * scale, 4f * scale, scaledMetrics))
+            assertEquals(base.translationBaseline * scale, scaled.translationBaseline, 0.001f)
+            assertEquals(base.originalBaseline * scale, scaled.originalBaseline, 0.001f)
+            assertEquals(4f * scale, scaled.originalInkTop - scaled.translationInkBottom, 0.001f)
         }
     }
-
 }

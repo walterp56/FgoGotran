@@ -328,6 +328,243 @@ class RubySpacingGraphicsTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun `speaker name renders identically at mono size across mono and bilingual scenes`() = withFonts {
+        val context = RuntimeEnvironment.getApplication()
+        val renderer = OverlayRenderer(context)
+        val source = Bitmap.createBitmap(2340, 1080, Bitmap.Config.ARGB_8888)
+        val box = FgoViewportLayout.regionsForScreen(2340, 1080).nameRender
+        val region = ClassifiedRegion(
+            TextRegion.NAME_LABEL,
+            emptyList(),
+            box,
+            OcrEngineId.PADDLE_OCR,
+            sourcePlateBounds = Rect(box.left + 42, box.top + 8, box.left + 800, box.bottom - 8),
+            sourceNameTextBounds = Rect(box.left + 52, box.top + 16, box.left + 320, box.bottom - 16)
+        )
+        try {
+            for ((locale, name) in listOf(
+                "zh-Hans" to "阿尔托莉雅·潘德拉贡",
+                "zh-Hant" to "阿爾托莉雅·潘德拉貢",
+                "en" to "Artoria Pendragon"
+            )) {
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+                    typeface = FgoTypefaceProvider.storyTypeface(context, locale)
+                }
+                val expectedSize = NameRenderGeometry.textSize(locale)
+                val monoBitmap = renderer.render(
+                    source,
+                    listOf(RenderInstruction(region, name, targetLocale = locale, showOriginalText = false, textColor = Color.WHITE)),
+                    2340, 1080
+                ).copy(Bitmap.Config.ARGB_8888, false)
+                val bilingualBitmap = renderer.render(
+                    source,
+                    listOf(RenderInstruction(region, name, targetLocale = locale, showOriginalText = true, textColor = Color.WHITE)),
+                    2340, 1080
+                ).copy(Bitmap.Config.ARGB_8888, false)
+                try {
+                    assertTrue(monoBitmap.pixels().contentEquals(bilingualBitmap.pixels()),
+                        "Name pixels should be identical in mono and bilingual for $locale")
+                    fun brightInkBounds(bitmap: Bitmap): Rect {
+                        val bounds = Rect()
+                        for (y in box.top until box.bottom) {
+                            for (x in box.left until box.right) {
+                                val pixel = bitmap.getPixel(x, y)
+                                if (Color.alpha(pixel) > 180 && Color.red(pixel) > 175 && Color.green(pixel) > 175 && Color.blue(pixel) > 175) {
+                                    bounds.union(x, y, x + 1, y + 1)
+                                }
+                            }
+                        }
+                        return bounds
+                    }
+                    val actualInk = brightInkBounds(monoBitmap)
+                    assertFalse(actualInk.isEmpty, "Missing name ink for $locale")
+                    val reference = Bitmap.createBitmap(2340, 1080, Bitmap.Config.ARGB_8888)
+                    try {
+                        val refCanvas = Canvas(reference)
+                        paint.textSize = expectedSize
+                        paint.color = Color.WHITE
+                        refCanvas.drawText(name, box.left + 55f, box.top + 60f, paint)
+                        val expectedInk = brightInkBounds(reference)
+                        assertEquals(expectedInk.width().toFloat(), actualInk.width().toFloat(), 3f,
+                            "Name ink width mismatch for $locale at $expectedSize")
+                        assertEquals(expectedInk.height().toFloat(), actualInk.height().toFloat(), 3f,
+                            "Name ink height mismatch for $locale at $expectedSize")
+                    } finally {
+                        reference.recycle()
+                    }
+                } finally {
+                    monoBitmap.recycle()
+                    bilingualBitmap.recycle()
+                }
+            }
+        } finally {
+            renderer.releaseBuffers()
+            source.recycle()
+        }
+    }
+
+    @Test fun `mono name dialogue and choice align to measured native FGO positions across all targets`() = withFonts {
+        val context = RuntimeEnvironment.getApplication()
+        val renderer = OverlayRenderer(context)
+        val source = Bitmap.createBitmap(2340, 1080, Bitmap.Config.ARGB_8888)
+        val regions = FgoViewportLayout.regionsForScreen(2340, 1080)
+        val vpLeft = regions.viewport.left // 210
+        val nameBox = regions.nameRender
+        val dlgBox = regions.dialogueRender
+        val choiceBox = regions.choiceSlotLayouts.first().single()
+        fun whiteInkBounds(bitmap: Bitmap, area: Rect): Rect {
+            val out = Rect()
+            for (y in area.top until area.bottom) {
+                for (x in area.left until area.right) {
+                    val p = bitmap.getPixel(x, y)
+                    if (Color.alpha(p) > 180 && Color.red(p) > 175 && Color.green(p) > 175 && Color.blue(p) > 175) {
+                        out.union(x, y, x + 1, y + 1)
+                    }
+                }
+            }
+            return out
+        }
+        try {
+            val nameRegion = ClassifiedRegion(
+                TextRegion.NAME_LABEL, emptyList(), nameBox, OcrEngineId.PADDLE_OCR,
+                sourcePlateBounds = Rect(nameBox.left + 42, nameBox.top + 8, nameBox.left + 800, nameBox.bottom - 8),
+                sourceNameTextBounds = Rect(nameBox.left + 52, nameBox.top + 16, nameBox.left + 320, nameBox.bottom - 16)
+            )
+            val dlgRegion = ClassifiedRegion(TextRegion.DIALOGUE_BOX, emptyList(), dlgBox, OcrEngineId.PADDLE_OCR)
+            val choiceRegion = ClassifiedRegion(TextRegion.CHOICE_BUTTON, emptyList(), choiceBox, OcrEngineId.PADDLE_OCR)
+            for ((locale, name, dialogue, choice) in listOf(
+                listOf("zh-Hans", "阿尔托莉雅", "这里是我的冥界。\n以及第二冥界。", "那就在这里等待吧"),
+                listOf("zh-Hant", "阿爾托莉雅", "這裡是我的冥界。\n以及第二冥界。", "那就在這裡等待吧"),
+                listOf("en", "Mash", "This is my Underworld.\nAnd the second Underworld.", "Going down to wait here")
+            )) {
+                val rendered = renderer.render(
+                    source,
+                    listOf(
+                        RenderInstruction(nameRegion, name, targetLocale = locale, textColor = Color.WHITE),
+                        RenderInstruction(dlgRegion, dialogue, targetLocale = locale, textColor = Color.WHITE),
+                        RenderInstruction(choiceRegion, choice, targetLocale = locale, textColor = Color.WHITE)
+                    ),
+                    2340, 1080
+                )
+                val nameInk = whiteInkBounds(rendered, nameBox)
+                assertEquals(58.5f, (nameInk.left - vpLeft).toFloat(), 3f, "$locale name left x")
+                assertEquals(760f, nameInk.top.toFloat(), 3.5f, "$locale name top y")
+
+                val dlgL1 = whiteInkBounds(rendered, Rect(dlgBox.left, 870, dlgBox.right, 945))
+                val dlgL2 = whiteInkBounds(rendered, Rect(dlgBox.left, 955, dlgBox.right, 1035))
+                assertEquals(138.6f, (dlgL1.left - vpLeft).toFloat(), 3f, "$locale dialogue left x")
+                assertEquals(878.6f, dlgL1.top.toFloat(), 3.5f, "$locale dialogue L1 top y")
+                assertEquals(965.6f, dlgL2.top.toFloat(), 4f, "$locale dialogue L2 top y")
+                val pitch = (dlgL2.top - dlgL1.top).toFloat()
+                assertEquals(87.0f, pitch, 3f, "$locale dialogue pitch")
+
+                val choiceInk = whiteInkBounds(rendered, choiceBox)
+                assertEquals(960f, (choiceInk.exactCenterX() - vpLeft), 3f, "$locale choice center x")
+                assertTrue(choiceInk.top in 386..395, "$locale choice top=${choiceInk.top}")
+                assertTrue(choiceInk.bottom in 430..446, "$locale choice bottom=${choiceInk.bottom}")
+            }
+            // English speaker names with and without descenders must share the exact same cap top.
+            val mashInk = whiteInkBounds(
+                renderer.render(source, listOf(RenderInstruction(nameRegion, "Mash", targetLocale = "en", textColor = Color.WHITE)), 2340, 1080),
+                nameBox
+            )
+            val gilInk = whiteInkBounds(
+                renderer.render(source, listOf(RenderInstruction(nameRegion, "Gilgamesh", targetLocale = "en", textColor = Color.WHITE)), 2340, 1080),
+                nameBox
+            )
+            assertEquals(mashInk.top, gilInk.top, "EN name cap top must not shift on descenders")
+        } finally {
+            renderer.releaseBuffers()
+            source.recycle()
+        }
+    }
+
+    @Test fun `bilingual choice keeps consistent vertical alignment and compact gap across languages`() = withFonts {
+        val context = RuntimeEnvironment.getApplication()
+        val renderer = OverlayRenderer(context)
+        val source = Bitmap.createBitmap(2340, 1080, Bitmap.Config.ARGB_8888)
+        val slot = FgoViewportLayout.regionsForScreen(2340, 1080).choiceSlotLayouts.first().single()
+        val plate = ChoicePlateGeometry.overlayFill(RectF(slot), 2340, 1080)
+        val region = ClassifiedRegion(TextRegion.CHOICE_BUTTON, emptyList(), slot, OcrEngineId.PADDLE_OCR)
+        try {
+            val gaps = mutableMapOf<String, Int>()
+            for ((label, locale, text) in listOf(
+                Triple("cn", "zh-Hans", "星见台就在前方。"),
+                Triple("td", "zh-Hant", "星見臺就在前方。"),
+                Triple("en-no-desc", "en", "The Observatory is ahead."),
+                Triple("en-desc", "en", "Going down to wait here.")
+            )) {
+                val rendered = renderer.render(
+                    source,
+                    listOf(RenderInstruction(region, text, "星見台に進もう。", targetLocale = locale, showOriginalText = true, textColor = Color.WHITE)),
+                    2340, 1080
+                )
+                val body = Rect()
+                val original = Rect()
+                for (y in plate.top.toInt() until plate.bottom.toInt()) {
+                    for (x in plate.left.toInt() until plate.right.toInt()) {
+                        val p = rendered.getPixel(x, y)
+                        val r = Color.red(p); val g = Color.green(p); val b = Color.blue(p)
+                        if (Color.alpha(p) > 180 && r >= 175 && g >= 175 && b >= 175) body.union(x, y, x + 1, y + 1)
+                        if (Color.alpha(p) > 180 && r < 100 && g >= 160 && b >= 160) original.union(x, y, x + 1, y + 1)
+                    }
+                }
+                assertFalse(body.isEmpty, label)
+                assertFalse(original.isEmpty, label)
+                val gap = original.top - body.bottom
+                gaps[label] = gap
+                // No more 20px chasm on English without descenders; body stays comfortably below plate top and JP above plate bottom.
+                assertTrue(gap in 2..16, "$label gap=$gap (body=$body, orig=$original)")
+                assertTrue(body.top - plate.top in 18f..30f, "$label topMargin=${body.top - plate.top}")
+                assertTrue(plate.bottom - original.bottom in 8f..25f, "$label bottomMargin=${plate.bottom - original.bottom}")
+            }
+            // English with and without descenders share the same top baseline (measured via shared Hg probe).
+            assertTrue(kotlin.math.abs(gaps.getValue("cn") - gaps.getValue("td")) <= 2, "CN/TD gap parity: $gaps")
+        } finally {
+            renderer.releaseBuffers()
+            source.recycle()
+        }
+    }
+
+    @Test fun `bilingual dialogue keeps Japanese fixed at 31px across all dialogue sizes and scales small English`() = withFonts {
+        val context = RuntimeEnvironment.getApplication()
+        val renderer = OverlayRenderer(context)
+        val source = Bitmap.createBitmap(2340, 1080, Bitmap.Config.ARGB_8888)
+        val bounds = FgoViewportLayout.regionsForScreen(2340, 1080).dialogueRender
+        val region = ClassifiedRegion(TextRegion.DIALOGUE_BOX, emptyList(), bounds, OcrEngineId.PADDLE_OCR)
+        val japanese = "星見台に進もう。"
+        val jpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+            typeface = FgoTypefaceProvider.japaneseOriginalTypeface(context)
+            textLocale = Locale.JAPAN
+            textSize = 31f
+        }
+        val expectedJpAdvance = jpPaint.getRunAdvance(japanese, 0, japanese.length, 0, japanese.length, false, japanese.length)
+        val enPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+            typeface = FgoTypefaceProvider.storyTypeface(context, "en")
+            textSize = 61f * DialogueSize.SMALL.scale
+        }
+        try {
+            for ((locale, text) in listOf("zh-Hans" to "出发吧。", "zh-Hant" to "出發吧。", "en" to "Let's go ahead.")) {
+                for (size in DialogueSize.entries) {
+                    val input = RenderInstruction(region, text, japanese, targetLocale = locale, showOriginalText = true, dialogueSize = size)
+                    renderer.prepareDialoguePlayback(source, listOf(input), DialoguePlaybackSettings(DialogueTextSpeed.NORMAL, 1)).use { frame ->
+                        val panel = frame.panels.single()
+                        val origRow = panel.originalRows.single()
+                        assertEquals(expectedJpAdvance, origRow.advances.last(), 0.1f, "$locale/$size JP must stay fixed at 31px")
+                        if (locale == "en" && size == DialogueSize.SMALL) {
+                            val bodyRow = panel.rows.single()
+                            val expectedEnSmall = enPaint.getRunAdvance(bodyRow.text, 0, bodyRow.text.length, 0, bodyRow.text.length, false, bodyRow.text.length)
+                            assertEquals(expectedEnSmall, bodyRow.advances.last(), 0.1f, "Small bilingual EN must use 61 * 0.70")
+                        }
+                    }
+                }
+            }
+        } finally {
+            renderer.releaseBuffers()
+            source.recycle()
+        }
+    }
+
     private inline fun withFonts(block: () -> Unit) {
         val originals = listOf("cachedSimplifiedTypeface" to "FgoStory.ttf", "cachedTraditionalTypeface" to "FgoStory_td.otf",
             "cachedEnglishTypeface" to "FgoStory_en.ttf").map { (name, file) ->

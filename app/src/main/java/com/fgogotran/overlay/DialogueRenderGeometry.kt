@@ -31,7 +31,7 @@ internal object DialogueRenderGeometry {
         top = (cover.top - 8f * scale).coerceAtLeast(panel.top)
     )
 
-    const val LINE_HEIGHT_MULTIPLIER_CN = 1.57f
+    const val LINE_HEIGHT_MULTIPLIER_CN = 1.64f
     const val LINE_HEIGHT_MULTIPLIER_EN = 1.46f
 
     /** English clear box extends upward so the first-line ruby above the text is covered. */
