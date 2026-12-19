@@ -10,10 +10,8 @@ import com.fgogotran.ocr.FgoStoryTextPalette
  * Conservative checks run only when >= 2 boxes exist:
  * 1. Dim background gate: uses FGO's calibrated story ink (excluding the lighter blue name-plate
  *    fill itself and inset from the cyan top/bottom borders) while never emptying the list.
- * 2. Detached right-tail & non-glyph gate: once anchored near FGO's left-aligned speaker origin,
- *    drops boxes past an impossibly wide gap (> 1.8x plate height) AND drops detached secondary
- *    boxes (> 0.5x plate height) that fail FGO's name-glyph shadow check when the left anchor
- *    passes it (e.g. bright hand/sleeve scenery misread as trailing letters like "MN").
+ * 2. Stop at a gap over 1.8 plate heights. Within that range, only prune a broad, unshadowed
+ *    final box at the fading right edge when it also lacks clear text-coloured pixels.
  */
 internal object NamePlateBoxFilter {
     fun isNamePlateForegroundPixel(pixel: Int): Boolean {
@@ -23,11 +21,30 @@ internal object NamePlateBoxFilter {
         return FgoStoryTextPalette.isDialogueInk(r, g, b) || FgoStoryTextPalette.isRedInk(r, g, b)
     }
 
+    // Pale artwork can pass the broad neutral-ink test (e.g. RGB 144,171,200). Protect the
+    // same white cores as the story text mask, plus coloured ink and the dim-red fallback.
+    private fun isTextCore(pixel: Int): Boolean {
+        val r = (pixel shr 16) and 0xff
+        val g = (pixel shr 8) and 0xff
+        val b = pixel and 0xff
+        return minOf(r, g, b) >= 170 ||
+            FgoStoryTextPalette.isColoredInk(r, g, b) || FgoStoryTextPalette.isRedInk(r, g, b)
+    }
+
     fun hasNamePlateInkSupport(
         box: DialogueBackgroundBoxFilter.BoxBounds,
         pixels: IntArray,
         width: Int,
         height: Int
+    ): Boolean = hasInkSupport(box, pixels, width, height, STRONG_FOREGROUND_PIXELS, ::isNamePlateForegroundPixel)
+
+    private inline fun hasInkSupport(
+        box: DialogueBackgroundBoxFilter.BoxBounds,
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        sufficientPixels: Int,
+        isInk: (Int) -> Boolean
     ): Boolean {
         val left = box.left.coerceIn(0, width)
         val top = box.top.coerceIn(0, height)
@@ -42,9 +59,9 @@ internal object NamePlateBoxFilter {
         for (y in top until bottom) {
             val rowOffset = y * width
             for (x in left until right) {
-                if (isNamePlateForegroundPixel(pixels[rowOffset + x])) {
+                if (isInk(pixels[rowOffset + x])) {
                     foregroundCount++
-                    if (foregroundCount >= STRONG_FOREGROUND_PIXELS) return true
+                    if (foregroundCount >= sufficientPixels) return true
                 }
             }
         }
@@ -97,9 +114,7 @@ internal object NamePlateBoxFilter {
             return afterDimFilter
         }
 
-        // Step 2: once anchored near FGO's left-aligned speaker origin, prune detached right-tail
-        // noise (> 1.8x plate height) and non-glyph scenery boxes when the left anchor has
-        // verified FGO glyph drop-shadow support (protecting narrow punctuation fragments).
+        // Step 2: once anchored near FGO's left-aligned speaker origin, prune right-tail noise.
         val firstIndex = afterDimFilter.first()
         val firstBox = boxes[firstIndex]
         if (firstBox.left > height) {
@@ -108,8 +123,7 @@ internal object NamePlateBoxFilter {
 
         val anchorHasGlyphSupport = hasGlyphSupport(firstIndex)
         val maxAllowedGap = (height * MAX_NAME_BOX_GAP_HEIGHT_RATIO).toInt()
-        val nonGlyphDropGap = (height * NON_GLYPH_SECONDARY_GAP_HEIGHT_RATIO).toInt()
-        val minNonGlyphDropWidth = height / 2
+        val edgeMargin = maxOf(1, height / 10)
         val kept = mutableListOf(firstIndex)
         var previousRight = firstBox.right
         for (i in 1 until afterDimFilter.size) {
@@ -119,10 +133,15 @@ internal object NamePlateBoxFilter {
             if (gap > maxAllowedGap) {
                 break
             }
-            val candidateWidth = candidateBox.right - candidateBox.left
-            val isNonGlyphScenery = anchorHasGlyphSupport &&
-                !hasGlyphSupport(candidateIndex) &&
-                (gap > nonGlyphDropGap || candidateWidth >= minNonGlyphDropWidth)
+            // A missing shadow alone is inconclusive for a dot, short word or suffix. The
+            // Semiramis hand fills a wide box right up to the plate edge, after the name.
+            val isNonGlyphScenery = i == afterDimFilter.lastIndex &&
+                candidateBox.right >= width - edgeMargin &&
+                candidateBox.right - candidateBox.left >= height &&
+                anchorHasGlyphSupport && !hasGlyphSupport(candidateIndex) &&
+                !hasInkSupport(
+                    interiorBounds(candidateBox, height), pixels, width, height, MIN_FOREGROUND_PIXELS, ::isTextCore
+                )
             if (isNonGlyphScenery) {
                 continue
             }
@@ -142,5 +161,4 @@ internal object NamePlateBoxFilter {
     private const val STRONG_FOREGROUND_PIXELS = 24
     private const val MIN_FOREGROUND_RATIO = 0.005f
     private const val MAX_NAME_BOX_GAP_HEIGHT_RATIO = 1.8f
-    private const val NON_GLYPH_SECONDARY_GAP_HEIGHT_RATIO = 0.5f
 }

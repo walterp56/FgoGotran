@@ -1,6 +1,7 @@
 package com.fgogotran.accessibility
 
 import com.fgogotran.ocr.DialogueBackgroundBoxFilter
+import com.fgogotran.ocr.DialogueBackgroundBoxFilter.BoxBounds
 import com.fgogotran.ocr.FgoStoryTextPalette
 import java.io.InputStream
 import kotlin.test.Test
@@ -76,6 +77,45 @@ class NamePlateBoxFilterTest {
         )
 
         assertEquals(listOf(0), kept)
+    }
+
+    @Test
+    fun `a weak middle dot remains between words on both sides of the old width cutoff`() {
+        for (height in listOf(41, 55, 82, 109)) {
+            val width = 7 * height
+            val pixels = IntArray(width * height) { rgb(79, 120, 176) }
+            val left = BoxBounds(0, 0, 3 * height, height)
+            val right = BoxBounds(4 * height, 0, width, height)
+            paintRect(pixels, width, 8, 10, left.right - 4, height - 8, rgb(245, 245, 245))
+            paintRect(pixels, width, right.left + 4, 10, width - 8, height - 8, rgb(245, 245, 245))
+            val x = left.right + 4
+            paintRect(pixels, width, x + 6, height / 2, x + 12, height / 2 + 5, rgb(220, 220, 220))
+            for (dotWidth in (height / 2 - 1)..(height / 2 + 1)) {
+                val dot = BoxBounds(x, 0, x + dotWidth, height)
+                val kept = NamePlateBoxFilter.keepIndices(listOf(left, dot, right), pixels, width, height) { it != 1 }
+                assertEquals(listOf(0, 1, 2), kept, "height=$height dotWidth=$dotWidth")
+            }
+        }
+    }
+
+    @Test
+    fun `only a broad unsupported final box at the plate edge can be pruned inside the gap limit`() {
+        val height = 82
+        val width = 524
+        val pixels = IntArray(width * height) { rgb(144, 171, 200) }
+        val first = BoxBounds(7, 0, 313, 74)
+        fun keep(box: BoxBounds) = NamePlateBoxFilter.keepIndices(
+            listOf(first, box), pixels, width, height
+        ) { it == 0 }
+
+        assertEquals(listOf(0, 1), keep(BoxBounds(338, 0, 480, 74))) // away from edge
+        assertEquals(listOf(0, 1), keep(BoxBounds(450, 0, 523, 74))) // short suffix
+        val edge = BoxBounds(338, 0, 523, 74)
+        assertEquals(listOf(0), keep(edge))
+        for (color in FgoStoryTextPalette.samples.map { it.renderColor } + rgb(110, 24, 24)) {
+            paintRect(pixels, width, 380, 30, 383, 32, color)
+            assertEquals(listOf(0, 1), keep(edge), "colour=$color")
+        }
     }
 
     @Test

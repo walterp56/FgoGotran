@@ -9,6 +9,8 @@ import com.fgogotran.util.pixelBounds
 import com.fgogotran.util.read
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Pixel-based checks for FGO story UI markers.
@@ -277,7 +279,7 @@ class BackgroundDetector @Inject constructor() {
 
     /**
      * One-shot report for the continue diamond: strict shape and component evidence.
-     * Both verdicts are computed from the same component pass.
+     * Only a missed, edge-connected marker can trigger a second pass for fallback evidence.
      */
     fun dialogueCompleteMarkerReport(bitmap: Bitmap, markerRegion: Rect): DialogueMarkerReport =
         dialogueCompleteMarkerReport(bitmap, markerRegion, bitmap.framePixels())
@@ -301,9 +303,13 @@ class BackgroundDetector @Inject constructor() {
         val regionWidth = baseBounds.width()
         val regionHeight = baseBounds.height()
         val shapeVisible = components.any { it.matchesStrictShape(regionWidth, regionHeight) }
-        val evidence = components.any { component ->
+        val componentEvidence = components.any { component ->
             component.matchesDiamondEvidence(regionWidth, regionHeight)
         }
+        // Never promote a recovered shape to strict: that would bypass choice detection.
+        val edgeEvidence = !shapeVisible && !componentEvidence &&
+            hasEdgeDiamond(markerPixels, baseBounds, markerProfile, components)
+        val evidence = componentEvidence || edgeEvidence
         val componentSummary = components
             .joinToString("; ") { component ->
                 "px=${component.pixels},size=${component.width}x${component.height}," +
@@ -316,7 +322,8 @@ class BackgroundDetector @Inject constructor() {
         FgoLogger.debug(
             tag,
             "Dialogue complete marker visible=$shapeVisible markerShape=$shapeVisible bounds=$baseBounds " +
-                "componentEvidence=$evidence evidence=$evidence components=[$componentSummary]"
+                "componentEvidence=$componentEvidence edgeEvidence=$edgeEvidence " +
+                "evidence=$evidence components=[$componentSummary]"
         )
         return DialogueMarkerReport(
             shapeVisible = shapeVisible,
@@ -402,10 +409,52 @@ class BackgroundDetector @Inject constructor() {
 
     }
 
+    private fun hasEdgeDiamond(
+        pixels: FramePixelReader.Region,
+        bounds: Rect,
+        profile: MarkerColorProfile?,
+        components: List<MarkerComponent>
+    ): Boolean {
+        val w = bounds.width()
+        val h = bounds.height()
+        val joined = components.singleOrNull {
+            it.height * 2 >= h && it.height < h && (it.minY == 0 || it.maxY == h - 1)
+        } ?: return false
+
+        // In the reference 64x121 ROI, AUTO occupies the first 8 rows and the scene
+        // below the panel starts at row 108. Keep the original coordinates and colour profile.
+        val first = (h * 8f / 121f).roundToInt()
+        val end = (h * 108f / 121f).roundToInt()
+        return markerComponents(pixels, bounds, profile, first, end).any { part ->
+            val atJoin = if (joined.minY == 0) part.minY == first else part.maxY == end - 1
+            atJoin && part.minX >= joined.minX && part.maxX <= joined.maxX &&
+                part.matchesDiamondEvidence(w, h) && part.compactness <= 0.55f &&
+                part.width.toFloat() / w in 0.55f..0.75f && part.height.toFloat() / h in 0.48f..0.65f &&
+                abs(part.centerX - (w - 1) / 2f) <= w * 0.10f &&
+                part.hasTaperedTips { x, y ->
+                    isCompleteMarkerPixel(pixels.getPixel(bounds.left + x, bounds.top + y), profile)
+                }
+        }
+    }
+
+    // Both tips must narrow relative to the shoulders. A hollow rectangle also has low fill.
+    private fun MarkerComponent.hasTaperedTips(lit: (Int, Int) -> Boolean): Boolean {
+        fun span(y: Int): Int {
+            val left = (minX..maxX).firstOrNull { lit(it, y) } ?: return 0
+            return (maxX downTo left).first { lit(it, y) } - left + 1
+        }
+        val tip = height / 10
+        val shoulder = height / 3
+        return span(minY + tip) in 1..(span(minY + shoulder) * 3 / 4) &&
+            span(maxY - tip) in 1..(span(maxY - shoulder) * 3 / 4)
+    }
+
     private fun markerComponents(
         pixels: FramePixelReader.Region,
         bounds: Rect,
-        markerProfile: MarkerColorProfile?
+        markerProfile: MarkerColorProfile?,
+        firstRow: Int = 0,
+        endRow: Int = bounds.height()
     ): List<MarkerComponent> {
         val width = bounds.width()
         val height = bounds.height()
@@ -416,7 +465,7 @@ class BackgroundDetector @Inject constructor() {
 
         fun index(x: Int, y: Int): Int = y * width + x
 
-        for (localY in 0 until height) {
+        for (localY in firstRow until endRow) {
             for (localX in 0 until width) {
                 val seedIndex = index(localX, localY)
                 if (visited[seedIndex]) continue
@@ -444,7 +493,7 @@ class BackgroundDetector @Inject constructor() {
                     minY = minOf(minY, y)
                     maxY = maxOf(maxY, y)
 
-                    for (ny in maxOf(0, y - 1)..minOf(height - 1, y + 1)) {
+                    for (ny in maxOf(firstRow, y - 1)..minOf(endRow - 1, y + 1)) {
                         for (nx in maxOf(0, x - 1)..minOf(width - 1, x + 1)) {
                             val nextIndex = index(nx, ny)
                             if (visited[nextIndex]) continue

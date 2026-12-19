@@ -4256,14 +4256,19 @@ class Translator @Inject constructor(
         if (translated.isBlank()) return true
         if (translated.length > NAME_BOX_MAX_TRANSLATED_LENGTH) return true
         if (translated.any(::isJapaneseKana)) return true
-        if (isEnglishTarget(targetLanguage) &&
+        val english = isEnglishTarget(targetLanguage)
+        if (english &&
             (EnglishNameValidation.containsCjkOrKana(translated) ||
                 !EnglishNameValidation.hasLatinLetter(translated))
         ) {
             return true
         }
         if (!hasAllowedVisibleNamePunctuation(sourceText, translated)) return true
-        if (normalizeNameLookup(sourceText) == normalizeNameLookup(translated)) return true
+        // A Chinese label can match the Japanese spelling exactly. OCR folding alone is insufficient.
+        val sameHanName = !english && sourceText == translated && translated.codePoints().allMatch {
+            Character.isIdeographic(it) && Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN
+        }
+        if (!sameHanName && normalizeNameLookup(sourceText) == normalizeNameLookup(translated)) return true
 
         val normalizedPlayerName = TextNormalizer.normalizeForTranslation(playerName)
         if (normalizedPlayerName.isNotBlank() &&

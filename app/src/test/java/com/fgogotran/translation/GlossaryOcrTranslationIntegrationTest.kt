@@ -431,6 +431,59 @@ class GlossaryOcrTranslationIntegrationTest {
         assertFalse(requests.single().contains("ocr-glossary"), "correction policy belongs in keys, not prompts")
     }
 
+    @Test(timeout = 30_000) fun unchangedHanNameNeedsOnlyTheSceneRequestInChinese() = runBlocking {
+        settings.setTargetLanguage("zh-Hant")
+        val input = SceneTranslateInput("店員", "らっしゃっせー。", emptyList())
+        answers += """{"name":"店員","dialogue":"歡迎光臨。"}"""
+        val previous = settings.cacheEnabled.first()
+        settings.setCacheEnabled(false)
+        val scene = try {
+            translator.translateScene(input)
+        } finally {
+            settings.setCacheEnabled(previous)
+        }
+        assertEquals(1, requests.size)
+        assertEquals("店員", scene.name?.translatedText)
+        assertEquals("歡迎光臨。", scene.dialogue?.translatedText)
+    }
+
+    @Test(timeout = 30_000) fun unchangedHanNamesSurviveCacheReadsAndNameOnlyRepair() = runBlocking {
+        settings.setCacheEnabled(true)
+        for ((target, name) in listOf("zh-Hant" to "店員", "zh-Hans" to "老人")) {
+            settings.setTargetLanguage(target)
+            val input = SceneTranslateInput(name, null, emptyList())
+            answers += """{"name":"$name"}"""
+            assertEquals(name, translator.translateScene(input).name?.translatedText)
+            val cached = translator.translateScene(input).name
+            assertEquals(name, cached?.translatedText)
+            assertTrue(cached?.cached == true)
+        }
+        assertEquals(2, requests.size)
+
+        answers += """{"name":"マシュ"}"""
+        answers += "少年"
+        val repaired = translator.translateScene(SceneTranslateInput("少年", null, emptyList()))
+        assertEquals("少年", repaired.name?.translatedText)
+        assertEquals(4, requests.size)
+    }
+
+    @Test(timeout = 30_000) fun unchangedNameExceptionRequiresExactHanAndChineseAndPreservesIdentityChecks() = runBlocking {
+        suspend fun expectRepair(source: String, returned: String, replacement: String) {
+            val before = requests.size
+            answers += """{"name":"$returned"}"""
+            answers += replacement
+            val scene = translator.translateScene(SceneTranslateInput(source, null, emptyList()))
+            assertEquals(before + 2, requests.size, source)
+            assertEquals(replacement, scene.name?.translatedText, source)
+        }
+        expectRepair("謎の男", "謎の男", "神秘男子")
+        expectRepair("村人A", "村人A", "村民A")
+        expectRepair("村・人", "村人", "村民")
+        expectRepair("阿信", "阿信", "信先生") // Chinese name of a different known character.
+        settings.setTargetLanguage("en")
+        expectRepair("店員", "店員", "Clerk")
+    }
+
     @Test(timeout = 30_000) fun oldWrongNameCacheCannotOverrideCorrectedDatabaseHit() = runBlocking {
         // Reproduce the old path with repair disabled, using real cache keys and writes.
         val cache = Translator::class.java.getDeclaredField("glossaryOcrCorrector")
