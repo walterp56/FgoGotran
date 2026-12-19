@@ -30,14 +30,26 @@ class BackgroundDetector @Inject constructor() {
         private const val MIN_CHOICE_RIGHT_ANCHOR_DARK_RATIO = 0.48f
         private const val MIN_CHOICE_HEIGHT = 30
         private const val MAX_CHOICE_LIGHT_GAP_ROWS = 3
-        private const val MIN_FIXED_CHOICE_SLOT_DARK_RATIO = 0.46f
+        private const val MIN_FIXED_CHOICE_SLOT_DARK_RATIO = 0.72f
         private const val MIN_FIXED_CHOICE_RAW_OVERLAP_RATIO = 0.22f
-        private const val MIN_FIXED_CHOICE_BORDER_RATIO = 0.08f
-        private const val MIN_PARTIAL_FIXED_CHOICE_DARK_RATIO = 0.42f
-        private const val MIN_PARTIAL_FIXED_CHOICE_HEIGHT_RATIO = 0.36f
+        private const val MIN_FIXED_CHOICE_BEVEL_RATIO = 0.72f
+        private const val MIN_PARTIAL_FIXED_CHOICE_DARK_RATIO = 0.72f
+        private const val MIN_PARTIAL_FIXED_CHOICE_HEIGHT_RATIO = 0.80f
         private const val MAX_PARTIAL_FIXED_CHOICE_HEIGHT_RATIO = 1.10f
         private const val MIN_PARTIAL_FIXED_CHOICE_WIDTH_RATIO = 0.86f
-        private const val MIN_PARTIAL_FIXED_CHOICE_SLOT_OVERLAP_RATIO = 0.82f
+        private const val MIN_PARTIAL_FIXED_CHOICE_SLOT_OVERLAP_RATIO = 0.85f
+
+        // Native FGO choice plate bevel geometry in 1920x1080 reference space.
+        private const val CHOICE_HORIZONTAL_BEVEL_LEFT_REF = 280f
+        private const val CHOICE_HORIZONTAL_BEVEL_RIGHT_REF = 1640f
+        private const val CHOICE_LEFT_BEVEL_MIN_X_REF = 226f
+        private const val CHOICE_LEFT_BEVEL_MAX_X_REF = 248f
+        private const val CHOICE_RIGHT_BEVEL_MIN_X_REF = 1672f
+        private const val CHOICE_RIGHT_BEVEL_MAX_X_REF = 1696f
+        private const val CHOICE_CHAMFER_VERTICAL_CLEARANCE_REF = 38f
+        private const val CHOICE_SQUARE_CORNER_VERTICAL_CLEARANCE_REF = 10f
+        private const val CHOICE_HORIZONTAL_BEVEL_OUTER_PAD_REF = 5f
+        private const val CHOICE_HORIZONTAL_BEVEL_INNER_PAD_REF = 8f
 
         private const val COMPLETE_MARKER_MIN_ASPECT = 0.42f
         private const val COMPLETE_MARKER_MAX_ASPECT = 0.95f
@@ -61,78 +73,73 @@ class BackgroundDetector @Inject constructor() {
 
     private data class ChoiceSlotScore(
         val darkRatio: Float,
-        val topBorderRatio: Float,
-        val bottomBorderRatio: Float
+        val topBevelRatio: Float,
+        val bottomBevelRatio: Float,
+        val leftBevelRatio: Float,
+        val rightBevelRatio: Float
     ) {
+        val sideBevelRatio: Float
+            get() = maxOf(leftBevelRatio, rightBevelRatio)
+
         val hasBorder: Boolean
-            get() = topBorderRatio >= MIN_FIXED_CHOICE_BORDER_RATIO &&
-                bottomBorderRatio >= MIN_FIXED_CHOICE_BORDER_RATIO
+            get() = topBevelRatio >= MIN_FIXED_CHOICE_BEVEL_RATIO &&
+                bottomBevelRatio >= MIN_FIXED_CHOICE_BEVEL_RATIO &&
+                sideBevelRatio >= MIN_FIXED_CHOICE_BEVEL_RATIO
 
         val isVisible: Boolean
             get() = darkRatio >= MIN_FIXED_CHOICE_SLOT_DARK_RATIO && hasBorder
 
         val combinedScore: Float
-            get() = darkRatio + topBorderRatio + bottomBorderRatio
+            get() = darkRatio + topBevelRatio + bottomBevelRatio + sideBevelRatio
     }
 
     private data class FixedChoiceLayoutCandidate(
         val slots: List<Rect>,
         val matches: List<FixedChoiceSlotMatch>
     ) {
-        val rawSupported: Int
-            get() = matches.count { it.hasRawEvidence }
-
-        /** Fraction of slots with direct raw-button evidence; a single real button beats
-         *  background bands that only look like extra panels. */
-        val rawCoverage: Float
-            get() = if (matches.isEmpty()) 0f else rawSupported.toFloat() / matches.size
-
         val combinedScore: Float
             get() = matches.sumOf { it.combinedScore.toDouble() }.toFloat()
     }
 
+    private data class RawChoiceGeometryMatch(
+        val raw: Rect,
+        val widthRatio: Float,
+        val heightRatio: Float,
+        val slotOverlapRatio: Float
+    )
+
     private data class PartialChoiceSlotScore(
         val rawDarkRatio: Float,
-        val borderRatio: Float,
         val widthRatio: Float,
         val heightRatio: Float,
         val slotOverlapRatio: Float
     ) {
         val isVisible: Boolean
             get() = rawDarkRatio >= MIN_PARTIAL_FIXED_CHOICE_DARK_RATIO &&
-                borderRatio >= MIN_FIXED_CHOICE_BORDER_RATIO &&
                 widthRatio >= MIN_PARTIAL_FIXED_CHOICE_WIDTH_RATIO &&
                 heightRatio in MIN_PARTIAL_FIXED_CHOICE_HEIGHT_RATIO..MAX_PARTIAL_FIXED_CHOICE_HEIGHT_RATIO &&
                 slotOverlapRatio >= MIN_PARTIAL_FIXED_CHOICE_SLOT_OVERLAP_RATIO
 
         val combinedScore: Float
-            get() = rawDarkRatio + borderRatio + widthRatio + slotOverlapRatio
+            get() = rawDarkRatio + widthRatio + slotOverlapRatio
     }
 
     private data class FixedChoiceSlotMatch(
         val fixedScore: ChoiceSlotScore,
-        val partialScore: PartialChoiceSlotScore?
+        val partialScore: PartialChoiceSlotScore
     ) {
-        val hasRawEvidence: Boolean
-            get() = partialScore?.let { score ->
-                score.widthRatio >= MIN_PARTIAL_FIXED_CHOICE_WIDTH_RATIO &&
-                    score.slotOverlapRatio >= MIN_PARTIAL_FIXED_CHOICE_SLOT_OVERLAP_RATIO
-            } == true
-
         val isVisible: Boolean
-            get() = fixedScore.isVisible || partialScore?.isVisible == true
+            get() = fixedScore.isVisible && partialScore.isVisible
 
         val combinedScore: Float
-            get() = fixedScore.combinedScore + (partialScore?.combinedScore ?: 0f)
+            get() = fixedScore.combinedScore + partialScore.combinedScore
 
         fun debugString(): String {
-            val partial = partialScore
-            return if (partial == null) {
-                "fixed(dark=${fixedScore.darkRatio},top=${fixedScore.topBorderRatio},bottom=${fixedScore.bottomBorderRatio})"
-            } else {
-                "fixed(dark=${fixedScore.darkRatio},top=${fixedScore.topBorderRatio},bottom=${fixedScore.bottomBorderRatio})/" +
-                    "raw(dark=${partial.rawDarkRatio},border=${partial.borderRatio},height=${partial.heightRatio},overlap=${partial.slotOverlapRatio})"
-            }
+            return "fixed(dark=${fixedScore.darkRatio},top=${fixedScore.topBevelRatio}," +
+                "bottom=${fixedScore.bottomBevelRatio},left=${fixedScore.leftBevelRatio}," +
+                "right=${fixedScore.rightBevelRatio})/" +
+                "raw(dark=${partialScore.rawDarkRatio},height=${partialScore.heightRatio}," +
+                "overlap=${partialScore.slotOverlapRatio})"
         }
     }
 
@@ -596,42 +603,62 @@ class BackgroundDetector @Inject constructor() {
         pixels: FramePixelReader
     ): List<Rect>? {
         if (fixedSlotLayouts.isEmpty() || rawButtons.isEmpty()) return null
+        if (bitmap.width <= bitmap.height) return null
 
-        val allBounds = rawButtons + fixedSlotLayouts.flatten()
-        // Include every legacy candidate and the raw-edge border bands, including the sixth slot.
-        val sampleBounds = Rect(
-            allBounds.minOf { it.left } - 12, allBounds.minOf { it.top } - 12,
-            allBounds.maxOf { it.right } + 12, allBounds.maxOf { it.bottom } + 12
-        )
-        pixels.read(sampleBounds)
-        val samples = ChoicePixelSampler(pixels)
-
-        val candidate = fixedSlotLayouts
+        val viewport = FgoViewportLayout.viewportForScreen(bitmap.width, bitmap.height)
+        val scale = FgoViewportLayout.viewportScaleForScreen(bitmap.width, bitmap.height)
+        val geometryCandidates = fixedSlotLayouts
             .filter { it.isNotEmpty() }
             .sortedByDescending { it.size }
             .mapNotNull { layout ->
                 val clippedLayout = layout.mapNotNull { clippedToBitmap(it, bitmap) }
                 if (clippedLayout.size != layout.size) return@mapNotNull null
-                val matches = clippedLayout.map { slot -> fixedChoiceSlotMatch(bitmap, rawButtons, slot, samples) }
-                val visible = matches.all { it.isVisible }
-                val rawSupported = matches.count { it.hasRawEvidence }
-                // Every slot needs its own button evidence, with one slot of tolerance for a
-                // detection miss. A single real button surrounded by dark background bands
-                // must not grow into a three-button layout.
-                val requiredRaw = if (layout.size <= 1) 1 else layout.size - 1
-                if (!visible || rawSupported < requiredRaw) {
+                val rawMatches = clippedLayout.map { slot -> bestRawButtonForSlot(bitmap, rawButtons, slot) }
+                val rawSupported = rawMatches.count { it != null }
+                // Every choice slot in an active FGO layout produces full-height raw panel
+                // evidence. Reject missing or half-height slots before touching bevel pixels.
+                if (rawSupported < layout.size) {
                     FgoLogger.debug(
                         tag,
-                        "Fixed choice layout rejected: size=${layout.size} visible=$visible " +
-                            "rawSupported=$rawSupported required=$requiredRaw"
+                        "Fixed choice layout rejected: size=${layout.size} visible=false " +
+                            "rawSupported=$rawSupported required=${layout.size}"
+                    )
+                    return@mapNotNull null
+                }
+                clippedLayout to rawMatches.map { checkNotNull(it) }
+            }
+        if (geometryCandidates.isEmpty()) return null
+
+        val outerPad = maxOf(3, (CHOICE_HORIZONTAL_BEVEL_OUTER_PAD_REF * scale).roundToInt())
+        val rightBevelMaxX = viewport.left + (CHOICE_RIGHT_BEVEL_MAX_X_REF * scale).roundToInt()
+        val allBounds = geometryCandidates.flatMap { (slots, raws) -> slots + raws.map { it.raw } }
+        val sampleBounds = Rect(
+            allBounds.minOf { it.left } - outerPad,
+            allBounds.minOf { it.top } - outerPad,
+            maxOf(allBounds.maxOf { it.right } + outerPad, rightBevelMaxX),
+            allBounds.maxOf { it.bottom } + outerPad
+        )
+        pixels.read(sampleBounds)
+        val samples = ChoicePixelSampler(pixels)
+
+        val candidate = geometryCandidates
+            .mapNotNull { (clippedLayout, rawMatches) ->
+                val matches = clippedLayout.zip(rawMatches).map { (slot, rawMatch) ->
+                    fixedChoiceSlotMatch(bitmap, slot, rawMatch, viewport, scale, samples)
+                }
+                if (!matches.all { it.isVisible }) {
+                    FgoLogger.debug(
+                        tag,
+                        "Fixed choice layout rejected: size=${clippedLayout.size} visible=false " +
+                            "rawSupported=${clippedLayout.size} required=${clippedLayout.size} " +
+                            "scores=${matches.map { it.debugString() }}"
                     )
                     return@mapNotNull null
                 }
                 FixedChoiceLayoutCandidate(clippedLayout, matches)
             }
             .maxWithOrNull(
-                compareBy<FixedChoiceLayoutCandidate> { it.rawCoverage }
-                    .thenBy { it.slots.size }
+                compareBy<FixedChoiceLayoutCandidate> { it.slots.size }
                     .thenBy { it.combinedScore }
             )
 
@@ -647,17 +674,41 @@ class BackgroundDetector @Inject constructor() {
         return null
     }
 
-    private fun fixedChoiceSlotMatch(
+    private fun bestRawButtonForSlot(
         bitmap: Bitmap,
         rawButtons: List<Rect>,
+        slot: Rect
+    ): RawChoiceGeometryMatch? {
+        if (slot.width() <= 0 || slot.height() <= 0) return null
+        return rawButtons
+            .mapNotNull { candidate -> clippedToBitmap(candidate, bitmap) }
+            .filter { raw -> raw.height() > 0 && verticalOverlapRatio(raw, slot) >= MIN_FIXED_CHOICE_RAW_OVERLAP_RATIO }
+            .map { raw ->
+                RawChoiceGeometryMatch(
+                    raw = raw,
+                    widthRatio = raw.width().toFloat() / slot.width().coerceAtLeast(1),
+                    heightRatio = raw.height().toFloat() / slot.height().coerceAtLeast(1),
+                    slotOverlapRatio = verticalOverlapRatio(raw, slot)
+                )
+            }
+            .filter { match ->
+                match.widthRatio >= MIN_PARTIAL_FIXED_CHOICE_WIDTH_RATIO &&
+                    match.heightRatio in MIN_PARTIAL_FIXED_CHOICE_HEIGHT_RATIO..MAX_PARTIAL_FIXED_CHOICE_HEIGHT_RATIO &&
+                    match.slotOverlapRatio >= MIN_PARTIAL_FIXED_CHOICE_SLOT_OVERLAP_RATIO
+            }
+            .maxByOrNull { it.slotOverlapRatio + it.widthRatio - abs(1f - it.heightRatio) }
+    }
+
+    private fun fixedChoiceSlotMatch(
+        bitmap: Bitmap,
         slot: Rect,
+        rawMatch: RawChoiceGeometryMatch,
+        viewport: Rect,
+        scale: Float,
         samples: ChoicePixelSampler
     ): FixedChoiceSlotMatch {
-        val fixedScore = fixedChoiceSlotScore(bitmap, slot, samples)
-        val partialScore = rawButtons
-            .filter { raw -> verticalOverlapRatio(raw, slot) >= MIN_FIXED_CHOICE_RAW_OVERLAP_RATIO }
-            .map { raw -> partialFixedChoiceSlotScore(bitmap, raw, slot, samples) }
-            .maxByOrNull { it.combinedScore }
+        val fixedScore = fixedChoiceSlotScore(bitmap, slot, viewport, scale, samples)
+        val partialScore = partialFixedChoiceSlotScore(rawMatch, samples)
         return FixedChoiceSlotMatch(fixedScore, partialScore)
     }
 
@@ -669,13 +720,19 @@ class BackgroundDetector @Inject constructor() {
         }
     }
 
-    private fun fixedChoiceSlotScore(bitmap: Bitmap, slot: Rect, samples: ChoicePixelSampler): ChoiceSlotScore {
+    private fun fixedChoiceSlotScore(
+        bitmap: Bitmap,
+        slot: Rect,
+        viewport: Rect,
+        scale: Float,
+        samples: ChoicePixelSampler
+    ): ChoiceSlotScore {
         val bounds = Rect(slot)
         if (!bounds.intersect(0, 0, bitmap.width, bitmap.height) ||
             bounds.width() <= 0 ||
             bounds.height() <= 0
         ) {
-            return ChoiceSlotScore(0f, 0f, 0f)
+            return ChoiceSlotScore(0f, 0f, 0f, 0f, 0f)
         }
 
         val width = bounds.width()
@@ -698,40 +755,52 @@ class BackgroundDetector @Inject constructor() {
             samples.darkRatioInRect(leftAnchor.pixelBounds()),
             samples.darkRatioInRect(rightAnchor.pixelBounds())
         )
-        val horizontalInset = (width * 0.035f).toInt().coerceAtLeast(12)
-        val borderBandHeight = (height * 0.08f).toInt().coerceIn(5, 12)
-        val topBorder = Rect(
-            bounds.left + horizontalInset,
-            bounds.top,
-            bounds.right - horizontalInset,
-            bounds.top + borderBandHeight
+
+        val outerPad = maxOf(3, (CHOICE_HORIZONTAL_BEVEL_OUTER_PAD_REF * scale).roundToInt())
+        val innerPad = maxOf(6, (CHOICE_HORIZONTAL_BEVEL_INNER_PAD_REF * scale).roundToInt())
+        val bevelLeft = viewport.left + (CHOICE_HORIZONTAL_BEVEL_LEFT_REF * scale).roundToInt()
+        val bevelRight = viewport.left + (CHOICE_HORIZONTAL_BEVEL_RIGHT_REF * scale).roundToInt()
+        val topBevelBand = Rect(
+            bevelLeft,
+            bounds.top - outerPad,
+            bevelRight,
+            bounds.top + innerPad
         )
-        val bottomBorder = Rect(
-            bounds.left + horizontalInset,
-            bounds.bottom - borderBandHeight,
-            bounds.right - horizontalInset,
-            bounds.bottom
+        val bottomBevelBand = Rect(
+            bevelLeft,
+            bounds.bottom - innerPad,
+            bevelRight,
+            bounds.bottom + outerPad
+        )
+        val chamferClearance = (CHOICE_CHAMFER_VERTICAL_CLEARANCE_REF * scale).roundToInt()
+        val squareClearance = (CHOICE_SQUARE_CORNER_VERTICAL_CLEARANCE_REF * scale).roundToInt()
+        val leftBevelBand = Rect(
+            viewport.left + (CHOICE_LEFT_BEVEL_MIN_X_REF * scale).roundToInt(),
+            bounds.top + chamferClearance,
+            viewport.left + (CHOICE_LEFT_BEVEL_MAX_X_REF * scale).roundToInt(),
+            bounds.bottom - squareClearance
+        )
+        val rightBevelBand = Rect(
+            viewport.left + (CHOICE_RIGHT_BEVEL_MIN_X_REF * scale).roundToInt(),
+            bounds.top + squareClearance,
+            viewport.left + (CHOICE_RIGHT_BEVEL_MAX_X_REF * scale).roundToInt(),
+            bounds.bottom - chamferClearance
         )
 
         return ChoiceSlotScore(
             darkRatio = darkRatio,
-            topBorderRatio = samples.borderRatioInRect(topBorder.pixelBounds()),
-            bottomBorderRatio = samples.borderRatioInRect(bottomBorder.pixelBounds())
+            topBevelRatio = samples.maxTopBevelRowRatio(topBevelBand.pixelBounds()),
+            bottomBevelRatio = samples.maxBottomBevelRowRatio(bottomBevelBand.pixelBounds()),
+            leftBevelRatio = samples.maxSideBevelColRatio(leftBevelBand.pixelBounds()),
+            rightBevelRatio = samples.maxSideBevelColRatio(rightBevelBand.pixelBounds())
         )
     }
 
     private fun partialFixedChoiceSlotScore(
-        bitmap: Bitmap,
-        rawButton: Rect,
-        slot: Rect,
+        rawMatch: RawChoiceGeometryMatch,
         samples: ChoicePixelSampler
     ): PartialChoiceSlotScore {
-        val raw = clippedToBitmap(rawButton, bitmap) ?: return PartialChoiceSlotScore(0f, 0f, 0f, 0f, 1f)
-        val fixed = clippedToBitmap(slot, bitmap) ?: return PartialChoiceSlotScore(0f, 0f, 0f, 0f, 1f)
-        if (raw.height() <= 0 || fixed.height() <= 0 || fixed.width() <= 0) {
-            return PartialChoiceSlotScore(0f, 0f, 0f, 0f, 1f)
-        }
-
+        val raw = rawMatch.raw
         val rawDarkBounds = Rect(raw).apply {
             val verticalInset = (height() * 0.16f).toInt().coerceAtLeast(4)
             top += verticalInset
@@ -743,60 +812,11 @@ class BackgroundDetector @Inject constructor() {
             samples.darkRatioInRect(raw.pixelBounds())
         }
 
-        val horizontalInset = (fixed.width() * 0.035f).toInt().coerceAtLeast(12)
-        val borderBandHeight = (fixed.height() * 0.08f).toInt().coerceIn(5, 12)
-        val topFixedBorder = horizontalBand(
-            fixed = fixed,
-            centerY = fixed.top + borderBandHeight / 2,
-            horizontalInset = horizontalInset,
-            bandHeight = borderBandHeight
-        )
-        val bottomFixedBorder = horizontalBand(
-            fixed = fixed,
-            centerY = fixed.bottom - borderBandHeight / 2,
-            horizontalInset = horizontalInset,
-            bandHeight = borderBandHeight
-        )
-        val topRawBorder = horizontalBand(
-            fixed = fixed,
-            centerY = raw.top + borderBandHeight / 2,
-            horizontalInset = horizontalInset,
-            bandHeight = borderBandHeight
-        )
-        val bottomRawBorder = horizontalBand(
-            fixed = fixed,
-            centerY = raw.bottom - borderBandHeight / 2,
-            horizontalInset = horizontalInset,
-            bandHeight = borderBandHeight
-        )
-        val borderRatio = maxOf(
-            samples.borderRatioInRect(topFixedBorder.pixelBounds()),
-            samples.borderRatioInRect(bottomFixedBorder.pixelBounds()),
-            samples.borderRatioInRect(topRawBorder.pixelBounds()),
-            samples.borderRatioInRect(bottomRawBorder.pixelBounds())
-        )
-
         return PartialChoiceSlotScore(
             rawDarkRatio = rawDarkRatio,
-            borderRatio = borderRatio,
-            widthRatio = raw.width().toFloat() / fixed.width().coerceAtLeast(1),
-            heightRatio = raw.height().toFloat() / fixed.height().coerceAtLeast(1),
-            slotOverlapRatio = verticalOverlapRatio(raw, fixed)
-        )
-    }
-
-    private fun horizontalBand(
-        fixed: Rect,
-        centerY: Int,
-        horizontalInset: Int,
-        bandHeight: Int
-    ): Rect {
-        val halfHeight = bandHeight / 2
-        return Rect(
-            fixed.left + horizontalInset,
-            centerY - halfHeight,
-            fixed.right - horizontalInset,
-            centerY - halfHeight + bandHeight
+            widthRatio = rawMatch.widthRatio,
+            heightRatio = rawMatch.heightRatio,
+            slotOverlapRatio = rawMatch.slotOverlapRatio
         )
     }
 

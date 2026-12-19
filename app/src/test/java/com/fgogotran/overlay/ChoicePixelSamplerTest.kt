@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 
 class ChoicePixelSamplerTest {
     @Test
-    fun `bulk dark and border scores are bit exact with legacy sampling`() {
+    fun `bulk dark scores are bit exact with legacy sampling`() {
         val random = Random(304)
         val width = 73
         val height = 49
@@ -24,8 +24,6 @@ class ChoicePixelSamplerTest {
             val bounds = Bounds(left, top, left + random.nextInt(0, 90), top + random.nextInt(0, 65))
             assertEquals(legacyRatio(colors, width, height, bounds, 3, ::legacyDark),
                 samples.darkRatioInRect(bounds), "dark $bounds")
-            assertEquals(legacyRatio(colors, width, height, bounds, 2, ::legacyBorder),
-                samples.borderRatioInRect(bounds), "border $bounds")
         }
     }
 
@@ -43,16 +41,36 @@ class ChoicePixelSamplerTest {
     }
 
     @Test
-    fun `threshold colors retain legacy float rounding and border acceptance`() {
-        val colors = intArrayOf(0xFF4F4F4F.toInt(), 0xFF505050.toInt(), 0xFF515151.toInt(),
-            0xFF7D3232.toInt(), 0xFF508196.toInt(), 0xFF6E96AA.toInt(), 0xFFAFB9BE.toInt(),
-            0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFF0000FF.toInt(), 0xFF00FF00.toInt(), 0xFFFF0000.toInt())
+    fun `threshold colors retain dark rounding and distinguish native choice bevels from neutral white`() {
+        val topCyan = 0xFFB8EEE6.toInt()
+        val bottomSteel = 0xFF4E6FAF.toInt()
+        val leftSide = 0xFF82AFCC.toInt()
+        val rightSide = 0xFF94C2D2.toInt()
+        val colors = intArrayOf(
+            0xFF4F4F4F.toInt(), 0xFF505050.toInt(), 0xFF515151.toInt(),
+            0xFF7D3232.toInt(), topCyan, bottomSteel, leftSide, rightSide,
+            0xFFC8C8C8.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFF102040.toInt()
+        )
         val samples = ChoicePixelSampler(reader(colors.size, 1, colors))
         for (x in colors.indices) {
             val bounds = Bounds(x, 0, x + 1, 1)
             assertEquals(if (legacyDark(colors[x])) 1f else 0f, samples.darkRatioInRect(bounds))
-            assertEquals(if (legacyBorder(colors[x])) 1f else 0f, samples.borderRatioInRect(bounds))
         }
+        assertEquals(1f, samples.maxTopBevelRowRatio(Bounds(4, 0, 5, 1)))
+        assertEquals(0f, samples.maxTopBevelRowRatio(Bounds(5, 0, 6, 1)))
+        assertEquals(0f, samples.maxTopBevelRowRatio(Bounds(8, 0, 9, 1)))
+        assertEquals(0f, samples.maxTopBevelRowRatio(Bounds(9, 0, 10, 1)))
+
+        assertEquals(1f, samples.maxBottomBevelRowRatio(Bounds(5, 0, 6, 1)))
+        assertEquals(0f, samples.maxBottomBevelRowRatio(Bounds(4, 0, 5, 1)))
+        assertEquals(0f, samples.maxBottomBevelRowRatio(Bounds(8, 0, 9, 1)))
+        assertEquals(0f, samples.maxBottomBevelRowRatio(Bounds(9, 0, 10, 1)))
+        assertEquals(0f, samples.maxBottomBevelRowRatio(Bounds(11, 0, 12, 1)))
+
+        assertEquals(1f, samples.maxSideBevelColRatio(Bounds(6, 0, 7, 1)))
+        assertEquals(1f, samples.maxSideBevelColRatio(Bounds(7, 0, 8, 1)))
+        assertEquals(0f, samples.maxSideBevelColRatio(Bounds(8, 0, 9, 1)))
+        assertEquals(0f, samples.maxSideBevelColRatio(Bounds(9, 0, 10, 1)))
     }
 
     @Test
@@ -64,30 +82,41 @@ class ChoicePixelSamplerTest {
         repeat(10) {
             assertEquals(1f, samples.darkRatioInRect(Bounds(-3, 5, 50, 55)))
             assertEquals(1f, samples.darkRatioInRect(Bounds(0, 5, 50, 55)))
-            assertEquals(0f, samples.borderRatioInRect(Bounds(3, 5, 50, 55)))
+            assertEquals(0f, samples.maxTopBevelRowRatio(Bounds(3, 5, 50, 15)))
+            assertEquals(0f, samples.maxBottomBevelRowRatio(Bounds(3, 45, 50, 55)))
+            assertEquals(0f, samples.maxSideBevelColRatio(Bounds(3, 5, 12, 55)))
         }
         assertEquals(1, copies)
     }
 
     @Test
-    fun `one through six panels retain body and thin border scores`() {
+    fun `one through six panels find peak thin bevel lines at full coverage`() {
         val width = 180
         val height = 900
+        val topCyan = 0xFFB8EEE6.toInt()
+        val bottomSteel = 0xFF4E6FAF.toInt()
+        val sideBlue = 0xFF82AFCC.toInt()
         for (count in 1..6) {
             val colors = IntArray(width * height) { 0xFFFFFFFF.toInt() }
             val panels = (0 until count).map { Bounds(10, 10 + it * 144, 170, 145 + it * 144) }
             for (panel in panels) for (y in panel.top until panel.bottom) {
                 for (x in panel.left until panel.right) {
-                    colors[y * width + x] = if (y == panel.top || y == panel.bottom - 1)
-                        0xFF80C8EE.toInt() else 0xFF101010.toInt()
+                    colors[y * width + x] = when {
+                        y == panel.top + 1 -> topCyan
+                        y == panel.bottom - 2 -> bottomSteel
+                        x == panel.left + 2 || x == panel.right - 3 -> sideBlue
+                        else -> 0xFF101010.toInt()
+                    }
                 }
             }
             val samples = ChoicePixelSampler(reader(width, height, colors))
             for (panel in panels) {
-                val body = Bounds(panel.left + 3, panel.top + 12, panel.right - 3, panel.bottom - 12)
-                val border = Bounds(panel.left + 5, panel.top, panel.right - 5, panel.top + 5)
-                assertEquals(legacyRatio(colors, width, height, body, 3, ::legacyDark), samples.darkRatioInRect(body))
-                assertEquals(legacyRatio(colors, width, height, border, 2, ::legacyBorder), samples.borderRatioInRect(border))
+                val body = Bounds(panel.left + 4, panel.top + 12, panel.right - 4, panel.bottom - 12)
+                assertEquals(1f, samples.darkRatioInRect(body))
+                assertEquals(1f, samples.maxTopBevelRowRatio(Bounds(panel.left + 8, panel.top - 2, panel.right - 8, panel.top + 6)))
+                assertEquals(1f, samples.maxBottomBevelRowRatio(Bounds(panel.left + 8, panel.bottom - 6, panel.right - 8, panel.bottom + 2)))
+                assertEquals(1f, samples.maxSideBevelColRatio(Bounds(panel.left, panel.top + 10, panel.left + 6, panel.bottom - 10)))
+                assertEquals(1f, samples.maxSideBevelColRatio(Bounds(panel.right - 6, panel.top + 10, panel.right, panel.bottom - 10)))
             }
         }
     }
@@ -275,15 +304,5 @@ class ChoicePixelSamplerTest {
         val g = (pixel shr 8) and 255
         val b = pixel and 255
         return (0.299f * r + 0.587f * g + 0.114f * b).toInt() < 80
-    }
-
-    private fun legacyBorder(pixel: Int): Boolean {
-        val r = (pixel shr 16) and 255
-        val g = (pixel shr 8) and 255
-        val b = pixel and 255
-        val spread = maxOf(r, g, b) - minOf(r, g, b)
-        return (r >= 175 && g >= 185 && b >= 190 && spread <= 82) ||
-            (r >= 80 && g >= 125 && b >= 150 && b >= r + 24 && g >= r + 12) ||
-            (r >= 110 && g >= 150 && b >= 170 && b >= r + 18 && spread <= 115)
     }
 }

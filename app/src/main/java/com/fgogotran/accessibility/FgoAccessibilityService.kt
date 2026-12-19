@@ -5376,6 +5376,7 @@ class FgoAccessibilityService : AccessibilityService() {
         screenRegions: FgoScreenRegions,
         pixels: FramePixelReader = source.framePixels()
     ): List<Rect> {
+        if (source.width <= source.height) return emptyList()
         val discoveryStartedAt = SystemClock.elapsedRealtime()
         val primaryChoiceBounds = withRunnerContext(Dispatchers.Default) {
             backgroundDetector.detectChoiceButtons(source, screenRegions.choiceSearch, pixels)

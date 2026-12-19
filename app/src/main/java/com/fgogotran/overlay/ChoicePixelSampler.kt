@@ -3,10 +3,12 @@ package com.fgogotran.overlay
 import com.fgogotran.util.FramePixelReader
 import com.fgogotran.util.FramePixelReader.Bounds
 
-/** Exact legacy sampling grids and colour predicates, with capture-local ROI/score reuse. */
+/** Choice dark-panel and 4-edge bevel sampling, with capture-local ROI/score reuse. */
 internal class ChoicePixelSampler(private val pixels: FramePixelReader) {
     private val darkScores = mutableMapOf<Bounds, Float>()
-    private val borderScores = mutableMapOf<Bounds, Float>()
+    private val topBevelScores = mutableMapOf<Bounds, Float>()
+    private val bottomBevelScores = mutableMapOf<Bounds, Float>()
+    private val sideBevelScores = mutableMapOf<Bounds, Float>()
 
     fun darkRatioInRow(left: Int, right: Int, y: Int): Float {
         val bounds = Bounds(left, y, right, y + 1).clamp(pixels.width, pixels.height)
@@ -54,7 +56,11 @@ internal class ChoicePixelSampler(private val pixels: FramePixelReader) {
 
     fun darkRatioInRect(bounds: Bounds): Float = ratio(bounds, 3, darkScores, ::isDark)
 
-    fun borderRatioInRect(bounds: Bounds): Float = ratio(bounds, 2, borderScores, ::isBorder)
+    fun maxTopBevelRowRatio(bounds: Bounds): Float = maxRowRatio(bounds, 2, topBevelScores, ::isTopBevel)
+
+    fun maxBottomBevelRowRatio(bounds: Bounds): Float = maxRowRatio(bounds, 2, bottomBevelScores, ::isBottomBevel)
+
+    fun maxSideBevelColRatio(bounds: Bounds): Float = maxColRatio(bounds, 2, sideBevelScores, ::isSideBevel)
 
     private fun ratio(
         requested: Bounds,
@@ -78,6 +84,60 @@ internal class ChoicePixelSampler(private val pixels: FramePixelReader) {
         }
     }
 
+    private fun maxRowRatio(
+        requested: Bounds,
+        xStep: Int,
+        scores: MutableMap<Bounds, Float>,
+        matches: (Int) -> Boolean
+    ): Float {
+        val bounds = requested.clamp(pixels.width, pixels.height)
+        return scores.getOrPut(bounds) {
+            if (bounds.isEmpty) return@getOrPut 0f
+            val region = pixels.read(bounds)
+            var best = 0f
+            for (y in bounds.top until bounds.bottom) {
+                var matched = 0
+                var total = 0
+                for (x in bounds.left until bounds.right step xStep) {
+                    if (matches(region.getPixel(x, y))) matched++
+                    total++
+                }
+                if (total > 0) {
+                    val ratio = matched.toFloat() / total
+                    if (ratio > best) best = ratio
+                }
+            }
+            best
+        }
+    }
+
+    private fun maxColRatio(
+        requested: Bounds,
+        yStep: Int,
+        scores: MutableMap<Bounds, Float>,
+        matches: (Int) -> Boolean
+    ): Float {
+        val bounds = requested.clamp(pixels.width, pixels.height)
+        return scores.getOrPut(bounds) {
+            if (bounds.isEmpty) return@getOrPut 0f
+            val region = pixels.read(bounds)
+            var best = 0f
+            for (x in bounds.left until bounds.right) {
+                var matched = 0
+                var total = 0
+                for (y in bounds.top until bounds.bottom step yStep) {
+                    if (matches(region.getPixel(x, y))) matched++
+                    total++
+                }
+                if (total > 0) {
+                    val ratio = matched.toFloat() / total
+                    if (ratio > best) best = ratio
+                }
+            }
+            best
+        }
+    }
+
     private fun isDark(pixel: Int): Boolean {
         val r = (pixel shr 16) and 0xFF
         val g = (pixel shr 8) and 0xFF
@@ -86,13 +146,27 @@ internal class ChoicePixelSampler(private val pixels: FramePixelReader) {
         return (0.299f * r + 0.587f * g + 0.114f * b).toInt() < 80
     }
 
-    private fun isBorder(pixel: Int): Boolean {
+    /** Native FGO choice top bevel: ice-cyan ~RGB(184, 238, 230). Excludes neutral white/grey. */
+    private fun isTopBevel(pixel: Int): Boolean {
         val r = (pixel shr 16) and 0xFF
         val g = (pixel shr 8) and 0xFF
         val b = pixel and 0xFF
-        val spread = maxOf(r, g, b) - minOf(r, g, b)
-        return (r >= 175 && g >= 185 && b >= 190 && spread <= 82) ||
-            (r >= 80 && g >= 125 && b >= 150 && b >= r + 24 && g >= r + 12) ||
-            (r >= 110 && g >= 150 && b >= 170 && b >= r + 18 && spread <= 115)
+        return r >= 100 && g >= 145 && b >= 150 && g >= r + 15 && b >= r + 15
+    }
+
+    /** Native FGO choice bottom bevel: steel-blue ~RGB(78, 111, 175). */
+    private fun isBottomBevel(pixel: Int): Boolean {
+        val r = (pixel shr 16) and 0xFF
+        val g = (pixel shr 8) and 0xFF
+        val b = pixel and 0xFF
+        return r <= 155 && g >= 70 && b >= 120 && b >= g + 20 && g >= r + 10
+    }
+
+    /** Native FGO choice left/right vertical bevels: light steel-blue/cyan ~RGB(119..148, 159..194, 197..210). */
+    private fun isSideBevel(pixel: Int): Boolean {
+        val r = (pixel shr 16) and 0xFF
+        val g = (pixel shr 8) and 0xFF
+        val b = pixel and 0xFF
+        return g >= 110 && b >= 135 && b >= r + 20 && g >= r + 10
     }
 }
