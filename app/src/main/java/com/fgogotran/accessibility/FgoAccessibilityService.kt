@@ -3697,7 +3697,7 @@ class FgoAccessibilityService : AccessibilityService() {
         translatedText = message,
         backend = "chapter-db",
         cached = false,
-        targetLocale = settingsRepository.targetLanguage.first(),
+        targetLocale = AppLanguageManager.effectiveLanguageTag(this),
         trustedForContext = false,
         countsAsUsage = false
     )

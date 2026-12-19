@@ -1250,6 +1250,16 @@
     "h1": "Changelog",
     "recent": "Recent updates",
     "entries": {
+      "v5_1_0": {
+        "items": [
+          "Floating menu update: in Battle, Summon subtitles and full-auto modes, tap the floating button to open the menu. On the Japanese server, the first page keeps common options such as the last-used story mode, Battle and Summon subtitles; other story modes, Live and Stop service are on the second page.",
+          "Text layout improvements: adjusted the position, size and spacing of names, dialogue and choices for more consistent single-language and bilingual display, with more natural ruby spacing and alignment.",
+          "Story Library improvements: chapters show specific translation progress in the interface language and distinguish the installed version from the latest, with Update and apply and Apply local version actions. Installed chapters remember their own version and progress across offline use and catalog refreshes.",
+          "Fewer misreads: filter out text falsely detected from backgrounds and character art, and improve recognition of names, choices and the story-completion marker to reduce background text being translated as dialogue and false choice detection.",
+          "Chinese name display: a translated name is no longer rejected and hidden when it matches the Japanese original in Han characters.",
+          "Fixed Story Library API fallback warnings using the wrong font and layout when the interface language differed from the translation target."
+        ]
+      },
       "v5_0_2": {
         "items": [
           "Removed ML Kit OCR; PaddleOCR is now the only OCR engine. Improved space recognition, punctuation recovery at line edges, duplicate full-stop handling, and emphasis-mark alignment, and optimized OCR performance.",
@@ -1542,7 +1552,7 @@
     "facts": {
       "version": "Current version: {version}",
       "android": "Supports Android 11+",
-      "size": "APK size: 123.94 MB",
+      "size": "APK size: 124.00 MB",
       "apiKey": "You provide your own translation API key"
     },
     "installReminderTitle": "Install note: ",

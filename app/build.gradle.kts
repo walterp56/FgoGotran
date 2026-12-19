@@ -39,7 +39,7 @@ android {
         minSdk = 30
         targetSdk = 34
         versionCode = 24
-        versionName = "5.0.3"
+        versionName = "5.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Run/Debug and release share the owner's local choice and both APK markers.
