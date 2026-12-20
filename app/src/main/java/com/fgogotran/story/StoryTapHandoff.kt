@@ -26,7 +26,8 @@ internal class StoryTapHandoff(
     )
 
     private var renderedScene: RenderedScene? = null
-    private var pendingScene: RenderedScene? = null
+    internal var pendingScene: RenderedScene? = null
+        private set
     private var pendingUntil = 0L
     private var baselineUntil = 0L
     private var choicesDeparted = false

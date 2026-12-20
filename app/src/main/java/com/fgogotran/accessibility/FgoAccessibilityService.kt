@@ -103,6 +103,7 @@ import com.fgogotran.translation.Translator
 import com.fgogotran.translation.VoiceHintContext
 import com.fgogotran.translation.VoiceLineHint
 import com.fgogotran.util.FgoLogger
+import com.fgogotran.util.observeResponse
 import com.fgogotran.util.FramePixelReader
 import com.fgogotran.util.framePixels
 import com.fgogotran.util.read
@@ -2717,6 +2718,7 @@ class FgoAccessibilityService : AccessibilityService() {
         dialogueCompleteByFallback: Boolean,
         frame: StoryFramePixels
     ) {
+        observeResponse { if (dialogueComplete) diamond() }
         var checkedChoices: List<Rect>? = null
         if (pending != null && dialogueComplete && !dialogueCompleteByFallback &&
             pending.current(sourceCapturedAtElapsedMs, dialogueRecheck.generation) &&
@@ -2965,6 +2967,7 @@ class FgoAccessibilityService : AccessibilityService() {
             return AutoScanResult.Waiting
         }
 
+        observeResponse { dialogueOcr(start = true) }
         val dialogueRegions = try {
             recognizeDialogueRegions(
                 source,
@@ -2979,6 +2982,7 @@ class FgoAccessibilityService : AccessibilityService() {
             )
             throw error
         }
+        observeResponse { dialogueOcr(start = false) }
         val dialogueScene = sceneSourceFor(dialogueRegions, source)
         if (dialogueScene != null && dialogueScene.hasDialogue) {
             if (dialogueCompleteByFallback &&
@@ -3164,6 +3168,7 @@ class FgoAccessibilityService : AccessibilityService() {
         if (processingVersion != stopVersion || !isProcessingModeEnabled(mode) ||
             TranslationTrigger.isUiBlockingOcr() || (!mode.userInitiated && !isEffectiveFgoForeground)
         ) return false
+        observeResponse { if (mode == ProcessingMode.AUTO_BACKGROUND && rechecked == null) translating() }
         val sceneTranslation = rechecked?.value?.translation ?: translateSceneSource(
             sceneSource,
             voiceTarget,
@@ -3245,6 +3250,7 @@ class FgoAccessibilityService : AccessibilityService() {
                             processStartedAt, sceneSource, sceneTranslation, voiceTarget, instructions
                         )
                         dialogueRecheck.defer(completed, ink, SystemClock.elapsedRealtime())
+                        observeResponse { deferred(recognitionDuration, translationDuration, layoutDuration) }
                         FgoLogger.debug(tag, "Dialogue recheck deferred to next AUTO capture")
                     }
                 }
@@ -3388,6 +3394,12 @@ class FgoAccessibilityService : AccessibilityService() {
                     "render=${renderDuration}ms, overlay=${overlayDuration}ms, " +
                     "total=${SystemClock.elapsedRealtime() - processStartedAt}ms"
         )
+        observeResponse {
+            ready(
+                translationOverlay.timingView, mode.name, storySceneKind?.name ?: "OTHER", rechecked != null,
+                recognitionDuration, translationDuration, layoutDuration, freshnessDuration, renderDuration
+            )
+        }
         return true
     }
 
@@ -6805,6 +6817,11 @@ class FgoAccessibilityService : AccessibilityService() {
                 lastAccessibilityScreenshotAt = SystemClock.elapsedRealtime()
                 ensureRunnerWorkCurrent()
                 val captureStartedAt = SystemClock.elapsedRealtime()
+                observeResponse {
+                    if (timingLabel == ProcessingMode.AUTO_BACKGROUND.name) {
+                        capture(storyTapHandoff.pendingScene, captureStartedAt, captureAttempts > 0)
+                    }
+                }
                 captureAttempts++
                 val result = try {
                     captureAccessibilityScreenshot()
@@ -7126,6 +7143,9 @@ class FgoAccessibilityService : AccessibilityService() {
 
         // Reserve replay before launch so a second callback cannot start another gesture.
         isForwardingOverlayTap = true
+        observeResponse {
+            if (tapMode == TranslationMode.AUTO && storyTapScene != null) tap(storyTapScene)
+        }
         // AUTO handoff may run OCR inside this replay; retain the same story owner
         // so mode changes and Crop can cancel and join it, not just its old flags.
         translationJob = launchRunnerWork {

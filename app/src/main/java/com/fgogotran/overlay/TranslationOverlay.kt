@@ -18,6 +18,7 @@ import android.widget.ImageView
 import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.story.StoryTapHandoff
 import com.fgogotran.util.FgoLogger
+import com.fgogotran.util.observeResponse
 import com.fgogotran.util.setFloatingHandleGestureExclusion
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -46,6 +47,7 @@ class TranslationOverlay @Inject constructor(
 ) {
     private var windowManager: WindowManager? = null
     private var overlayView: DialoguePlaybackView? = null
+    internal val timingView: View? get() = overlayView
     private var isOverlayShowing = false
     private var overlayTouchable = true
     private var requestedOverlayTouchable = true
@@ -184,6 +186,7 @@ class TranslationOverlay @Inject constructor(
         isOverlayShowing && overlayTouchable && overlayView?.handlePlaybackTouch(event) == true
 
     private fun resetChoicePresentation() {
+        observeResponse { overlayView?.let { hidden(it) } }
         renderGeneration++
         renderedChoices = emptyList()
         hasNonChoiceContent = true
@@ -462,6 +465,7 @@ class TranslationOverlay @Inject constructor(
     }
 
     private fun hideOverlayView(clearBitmap: Boolean) {
+        observeResponse { if (!clearBitmap) overlayView?.let { hidden(it) } }
         if (clearBitmap) resetChoicePresentation() else overlayView?.cancelChoiceExit()
         overlayView?.let {
             it.pausePlayback()

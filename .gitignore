@@ -88,6 +88,7 @@ doc/
 image/
 app/release/
 release/
+!/app/src/release/
 temp/
 tmp/
 tmp_video_frames/

@@ -9,6 +9,7 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.widget.ImageView
+import com.fgogotran.util.observeResponse
 
 /** Keeps the existing ImageView/window and full-frame coordinates, animating dialogue patches only. */
 internal class DialoguePlaybackView(context: Context) : ImageView(context) {
@@ -201,6 +202,11 @@ internal class DialoguePlaybackView(context: Context) : ImageView(context) {
             }
             drawBaseContent(canvas)
             canvas.restore()
+            observeResponse {
+                if (drawable != null && alpha > 0f && (playback == null || visibleEnd > 0)) {
+                    drawn(this@DialoguePlaybackView)
+                }
+            }
         }
         choiceExit?.let { frame ->
             canvas.save()

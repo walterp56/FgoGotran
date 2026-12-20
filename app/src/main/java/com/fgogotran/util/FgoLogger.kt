@@ -11,7 +11,10 @@ object FgoLogger {
     @Volatile
     private var isEnabled: Boolean = false
 
+    internal val loggingEnabled: Boolean get() = isEnabled
+
     fun setEnabled(enabled: Boolean) {
+        if (!enabled) observeResponse { reset() }
         isEnabled = enabled
     }
 
