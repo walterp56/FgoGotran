@@ -89,7 +89,8 @@ class StoryFreshnessWiringTest {
         assertTrue(service.contains("private const val FRESHNESS_CHECK_SOURCE_AGE_MS = 800L"))
         assertTrue(render.contains("val sourceAgeMs = SystemClock.elapsedRealtime() - sourceCapturedAtElapsedMs"))
         assertTrue(render.contains("val forceVisualFreshness = mode == ProcessingMode.AUTO_BACKGROUND && isAutoTapHandoffActive()"))
-        assertTrue(render.contains("val shouldCheckFreshness = sourceAgeMs >= FRESHNESS_CHECK_SOURCE_AGE_MS || forceVisualFreshness"))
+        assertTrue(render.contains("val shouldCheckFreshness = rechecked == null &&"))
+        assertTrue(render.contains("(sourceAgeMs >= FRESHNESS_CHECK_SOURCE_AGE_MS || forceVisualFreshness || autoStage != null)"))
         assertTrue(render.indexOf("val sourceAgeMs") > render.indexOf("val layoutDuration"))
         assertTrue(render.contains("if (shouldCheckFreshness) {"))
         assertTrue(render.contains("if (!shouldCheckFreshness) {"))
@@ -112,6 +113,31 @@ class StoryFreshnessWiringTest {
         assertTrue(compare.contains("currentScreenshot.recycle()"))
         for (forbidden in listOf("ocrEngine.recognize(", "translateSceneSource(", "translator.", "while (")) {
             assertFalse(compare.contains(forbidden), forbidden)
+        }
+    }
+
+    @Test
+    fun `deferred dialogue gets one scheduled capture and no second OCR translation or screenshot`() {
+        val screen = function("processScreen")
+        assertTrue(screen.indexOf("val pending = dialogueRecheck.take()") in 0 until screen.indexOf("screenshot = takeScreenshotCompat("))
+        val auto = function("processAutoScreen")
+        val recovery = auto.substringBefore("when (val scan = scanAutoScene(")
+        assertTrue(recovery.contains("dialogueComplete && !dialogueCompleteByFallback"))
+        assertTrue(recovery.contains("pending.matches(frame.pixels)"))
+        assertTrue(recovery.contains("checkedChoices = detectChoiceBounds(source, screenRegions, frame.pixels)"))
+        assertTrue(recovery.contains("checkedChoices.isEmpty() && pending.current("))
+        assertTrue(recovery.contains("rechecked = pending"))
+        assertTrue(auto.contains("dialogueComplete && checkedChoices.isNullOrEmpty()"))
+        assertTrue(function("scanAutoScene").contains("checkedChoices ?: detectChoiceBounds("))
+        for (call in listOf("takeScreenshot", "delay(", "recognizeDialogueRegions(", "translateSceneSource(")) {
+            assertFalse(recovery.contains(call), call)
+        }
+        val render = function("translateAndRenderScene")
+        assertTrue(render.contains("rechecked?.value?.translation ?: translateSceneSource("))
+        assertTrue(render.contains("AutoDialogueRecheck.Ink.unchanged(frame.pixels, fresh)"))
+        assertTrue(render.contains("!rechecked.current(overlayStartedAt, dialogueRecheck.generation)"))
+        for (method in listOf("onDialogueAdvanceObserved", "handleTranslatedOverlayTap", "resetSemiAutoBackgroundState")) {
+            assertTrue(function(method).contains("dialogueRecheck.invalidate()"), method)
         }
     }
 

@@ -14,7 +14,7 @@ class ManualTranslationRefreshWorkflowTest {
     @Test
     fun `only manual scene translation requests a fresh answer`() {
         val render = function(service, "translateAndRenderScene")
-        val request = render.substringAfter("val sceneTranslation = translateSceneSource(")
+        val request = render.substringAfter("val sceneTranslation = rechecked?.value?.translation ?: translateSceneSource(")
             .substringBefore("val translationDuration")
         assertTrue(request.contains("forceFreshTranslation = mode == ProcessingMode.MANUAL_TAP"))
         assertFalse(request.contains("forceFreshTranslation = mode.userInitiated"))

@@ -170,7 +170,7 @@ class VoiceHintWorkflowTest {
         val service = source("accessibility/FgoAccessibilityService.kt")
         val render = function(service, "translateAndRenderScene")
         assertTrue(render.indexOf("prepareKnownVoiceTarget(") < render.indexOf("translateSceneSource("))
-        val translationCall = render.substringAfter("val sceneTranslation = translateSceneSource(")
+        val translationCall = render.substringAfter("val sceneTranslation = rechecked?.value?.translation ?: translateSceneSource(")
             .substringBefore("val translationDuration")
         assertTrue(translationCall.contains("sceneSource,"))
         assertTrue(translationCall.contains("voiceTarget,"))

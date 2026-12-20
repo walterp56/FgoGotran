@@ -72,6 +72,7 @@ import com.fgogotran.runner.FgoRunnerOverlay
 import com.fgogotran.runner.FgoRunnerService
 import com.fgogotran.runner.RunnerSessionContext
 import com.fgogotran.story.AutoDialogueHandoffPolicy
+import com.fgogotran.story.AutoDialogueRecheck
 import com.fgogotran.story.AutoStoryScenePolicy
 import com.fgogotran.story.ChoiceRecognitionPolicy
 import com.fgogotran.story.ChoiceRetrySource
@@ -269,6 +270,7 @@ class FgoAccessibilityService : AccessibilityService() {
     private var failedAutoRenderRetryAt = 0L
     private var autoTapHandoffPreviousFingerprint = ""
     private var autoObservedStage = AutoStoryScenePolicy.Stage.WAITING
+    private val dialogueRecheck = AutoDialogueRecheck<CompletedDialogue>()
     private var voiceOnlyAutoObservedStage = AutoStoryScenePolicy.Stage.WAITING
     private var overlayButtonTouchActive = false
     private var overlayButtonLongPressHandled = false
@@ -473,6 +475,14 @@ class FgoAccessibilityService : AccessibilityService() {
         /** Main dialogue boxes only; paired ruby boxes must not create a render row. */
         val dialogueRenderLineBounds: List<DialogueRenderTextPolicy.LineBounds> = emptyList(),
         val emphasisRanges: List<EmphasisRange> = emptyList()
+    )
+
+    private data class CompletedDialogue(
+        val startedAt: Long,
+        val scene: SceneSource,
+        val translation: SceneTranslateResult,
+        val voiceTarget: PreparedVoiceTarget?,
+        val instructions: List<RenderInstruction>
     )
 
     private data class SceneSource(
@@ -1066,6 +1076,7 @@ class FgoAccessibilityService : AccessibilityService() {
     )
 
     private fun onDialogueAdvanceObserved() {
+        dialogueRecheck.invalidate()
         voiceOnlyStoryState.onAdvanceObserved()
         if (translationOverlay.isShowing()) {
             FgoLogger.debug(tag, "FGO dialogue advance detected; hiding translated overlay for next OCR")
@@ -1229,6 +1240,7 @@ class FgoAccessibilityService : AccessibilityService() {
     }
 
     private fun resetSemiAutoBackgroundState() {
+        dialogueRecheck.invalidate()
         semiAutoBackgroundRetryAt = 0L
         autoBackgroundRetryAt = 0L
         nextStoryBackgroundScanAt = 0L
@@ -1607,6 +1619,7 @@ class FgoAccessibilityService : AccessibilityService() {
                 delay(CAPTURE_SETTLE_DELAY)
             }
 
+            val pending = dialogueRecheck.take()
             screenshot = takeScreenshotCompat(timingLabel = mode.name)
             if (screenshot == null) {
                 val failureInfo = screenshotFailureInfo(lastScreenshotErrorCode)
@@ -1721,6 +1734,7 @@ class FgoAccessibilityService : AccessibilityService() {
                 }
                 ProcessingMode.AUTO_BACKGROUND -> {
                     processAutoScreen(
+                        pending = pending,
                         source = source,
                         sourceCapturedAtElapsedMs = sourceCapturedAtElapsedMs,
                         screenRegions = screenRegions,
@@ -2691,6 +2705,7 @@ class FgoAccessibilityService : AccessibilityService() {
     private fun Rect.toStoryBounds() = FgoReferenceRect(left, top, right, bottom)
 
     private suspend fun processAutoScreen(
+        pending: AutoDialogueRecheck.Pending<CompletedDialogue>?,
         source: Bitmap,
         sourceCapturedAtElapsedMs: Long,
         screenRegions: FgoScreenRegions,
@@ -2702,15 +2717,49 @@ class FgoAccessibilityService : AccessibilityService() {
         dialogueCompleteByFallback: Boolean,
         frame: StoryFramePixels
     ) {
+        var checkedChoices: List<Rect>? = null
+        if (pending != null && dialogueComplete && !dialogueCompleteByFallback &&
+            pending.current(sourceCapturedAtElapsedMs, dialogueRecheck.generation) &&
+            pending.value.scene.contextGeneration == SessionTranslationHistory.currentSceneContextGeneration() &&
+            withRunnerContext(Dispatchers.Default) { pending.matches(frame.pixels) }
+        ) {
+            // A disputed frame must also pass choice discovery, even with a strict diamond.
+            checkedChoices = detectChoiceBounds(source, screenRegions, frame.pixels)
+            if (!isOverlayTapContextCurrent(processingVersion, TranslationMode.AUTO)) return
+            if (checkedChoices.isEmpty() && pending.current(SystemClock.elapsedRealtime(), dialogueRecheck.generation)) {
+                observeAutoStoryStage(AutoStoryScenePolicy.Stage.DIALOGUE)
+                storyTapHandoff.onChoicesAbsent()
+                emptyChoiceOcrCooldown.reset()
+                resetAutoBackoff()
+                val accepted = translateAndRenderScene(
+                    mode = ProcessingMode.AUTO_BACKGROUND,
+                    source = source,
+                    sourceCapturedAtElapsedMs = sourceCapturedAtElapsedMs,
+                    currentScreenWidth = currentScreenWidth,
+                    currentScreenHeight = currentScreenHeight,
+                    processStartedAt = processStartedAt,
+                    processingVersion = processingVersion,
+                    sceneSource = pending.value.scene,
+                    recognitionDuration = 0L,
+                    frame = frame,
+                    storyFrame = true,
+                    rechecked = pending
+                )
+                if (accepted) storyTapHandoff.finishPending()
+                return
+            }
+        }
+        if (pending != null) FgoLogger.debug(tag, "Dialogue recheck rejected; scanning same frame")
         when (val scan = scanAutoScene(
             source,
             screenRegions,
             currentScreenWidth,
             currentScreenHeight,
-            dialogueComplete,
+            dialogueComplete && checkedChoices.isNullOrEmpty(),
             dialogueCompleteByFallback,
             processingVersion,
-            frame
+            frame,
+            checkedChoices
         )) {
             is AutoScanResult.Ready -> {
                 if (!isOverlayTapContextCurrent(processingVersion, TranslationMode.AUTO)) {
@@ -2800,7 +2849,8 @@ class FgoAccessibilityService : AccessibilityService() {
         dialogueComplete: Boolean,
         dialogueCompleteByFallback: Boolean,
         processingVersion: Long,
-        frame: StoryFramePixels
+        frame: StoryFramePixels,
+        checkedChoices: List<Rect>? = null
     ): AutoScanResult {
         if (!dialogueComplete) {
             storyOcrVisualGate.reset()
@@ -2814,7 +2864,7 @@ class FgoAccessibilityService : AccessibilityService() {
             return scanAutoDialogueScene(source, screenRegions, currentScreenWidth, currentScreenHeight,
                 dialogueCompleteByFallback = false, frame = frame)
         }
-        val choiceBounds = detectChoiceBounds(source, screenRegions, frame.pixels)
+        val choiceBounds = checkedChoices ?: detectChoiceBounds(source, screenRegions, frame.pixels)
         if (!isOverlayTapContextCurrent(processingVersion, TranslationMode.AUTO)) return AutoScanResult.Waiting
         observeAutoStoryStage(AutoStoryScenePolicy.select(strictDiamond = false,
             hasChoices = choiceBounds.isNotEmpty(), fallbackDialogueComplete = dialogueComplete))
@@ -3077,7 +3127,8 @@ class FgoAccessibilityService : AccessibilityService() {
         sceneSource: SceneSource,
         recognitionDuration: Long,
         frame: StoryFramePixels,
-        storyFrame: Boolean
+        storyFrame: Boolean,
+        rechecked: AutoDialogueRecheck.Pending<CompletedDialogue>? = null
     ): Boolean {
         // Normal translated-story processing is JP-only; other servers use requestVoiceOnlyScene.
         val usageOrigin = AnalyticsUsageOrigin(SettingsRepository.GAME_SERVER_JP)
@@ -3103,8 +3154,9 @@ class FgoAccessibilityService : AccessibilityService() {
             clearFailedRenderAttempt(sourceFingerprint)
             return true
         }
+        val generation = dialogueRecheck.generation
         val translationStartedAt = SystemClock.elapsedRealtime()
-        val voiceTarget = if (shouldRequestVoiceHint(sceneSource)) {
+        val voiceTarget = if (rechecked != null) rechecked.value.voiceTarget else if (shouldRequestVoiceHint(sceneSource)) {
             voiceSpeakerForDialogue(sceneSource.input.name)?.let { speaker ->
                 aiVoiceService.prepareKnownVoiceTarget(gameServer, speaker)
             }
@@ -3112,7 +3164,7 @@ class FgoAccessibilityService : AccessibilityService() {
         if (processingVersion != stopVersion || !isProcessingModeEnabled(mode) ||
             TranslationTrigger.isUiBlockingOcr() || (!mode.userInitiated && !isEffectiveFgoForeground)
         ) return false
-        val sceneTranslation = translateSceneSource(
+        val sceneTranslation = rechecked?.value?.translation ?: translateSceneSource(
             sceneSource,
             voiceTarget,
             storyFrame = storyFrame,
@@ -3123,14 +3175,14 @@ class FgoAccessibilityService : AccessibilityService() {
         ) return false
         val translationDuration = SystemClock.elapsedRealtime() - translationStartedAt
         val layoutStartedAt = SystemClock.elapsedRealtime()
-        val instructions = withRunnerContext(Dispatchers.Default) {
+        val instructions = rechecked?.value?.instructions ?: withRunnerContext(Dispatchers.Default) {
             buildRenderInstructions(source, sceneSource, sceneTranslation)
         }
         val layoutDuration = SystemClock.elapsedRealtime() - layoutStartedAt
         if (processingVersion != stopVersion || !isProcessingModeEnabled(mode) ||
             TranslationTrigger.isUiBlockingOcr() || (!mode.userInitiated && !isEffectiveFgoForeground)
         ) return false
-        logSceneTranslationDebug(mode, sceneSource, sceneTranslation, instructions)
+        if (rechecked == null) logSceneTranslationDebug(mode, sceneSource, sceneTranslation, instructions)
         val renderedHasChoices = instructions.any { it.region.region == TextRegion.CHOICE_BUTTON }
 
         missingRequiredRenderReason(
@@ -3164,27 +3216,48 @@ class FgoAccessibilityService : AccessibilityService() {
         // A choice retry supplies its own capture time rather than the original's.
         val sourceAgeMs = SystemClock.elapsedRealtime() - sourceCapturedAtElapsedMs
         val forceVisualFreshness = mode == ProcessingMode.AUTO_BACKGROUND && isAutoTapHandoffActive()
-        val shouldCheckFreshness = sourceAgeMs >= FRESHNESS_CHECK_SOURCE_AGE_MS || forceVisualFreshness || autoStage != null
+        val shouldCheckFreshness = rechecked == null &&
+            (sourceAgeMs >= FRESHNESS_CHECK_SOURCE_AGE_MS || forceVisualFreshness || autoStage != null)
         FgoLogger.debug(
             tag,
             "Freshness decision ($mode): sourceAge=${sourceAgeMs}ms, " +
                 "threshold=${FRESHNESS_CHECK_SOURCE_AGE_MS}ms, forced=$forceVisualFreshness, " +
                 "autoStage=$autoStage, check=$shouldCheckFreshness"
         )
-        var freshnessDuration = 0L
+        var freshnessDuration = if (rechecked == null) 0L else SystemClock.elapsedRealtime() - processStartedAt
         if (shouldCheckFreshness) {
             val freshnessStartedAt = SystemClock.elapsedRealtime()
             val maskStartedAt = SystemClock.elapsedRealtime()
             val sourceVisualFingerprint = visualFingerprintFor(source, sceneSource.regions.map { it.region }, frame.pixels)
             FgoLogger.debug(tag, "Freshness source mask timing: ${SystemClock.elapsedRealtime() - maskStartedAt}ms")
-            val isCurrent = isSourceVisuallyCurrent(sourceVisualFingerprint, expectedAutoStage = autoStage)
+            val isCurrent = isSourceVisuallyCurrent(sourceVisualFingerprint, expectedAutoStage = autoStage) { fresh ->
+                val result = sceneTranslation.dialogue
+                if (result != null && !result.isFailure && result.trustedForContext && sceneTranslation.warning == null &&
+                    result.translatedText.isNotBlank() && isOverlayTapContextCurrent(processingVersion, TranslationMode.AUTO)
+                ) {
+                    val ink = withRunnerContext(Dispatchers.Default) {
+                        AutoDialogueRecheck.Ink.unchanged(frame.pixels, fresh)
+                    }
+                    if (ink != null && generation == dialogueRecheck.generation &&
+                        isOverlayTapContextCurrent(processingVersion, TranslationMode.AUTO)
+                    ) {
+                        val completed = CompletedDialogue(
+                            processStartedAt, sceneSource, sceneTranslation, voiceTarget, instructions
+                        )
+                        dialogueRecheck.defer(completed, ink, SystemClock.elapsedRealtime())
+                        FgoLogger.debug(tag, "Dialogue recheck deferred to next AUTO capture")
+                    }
+                }
+            }
             freshnessDuration = SystemClock.elapsedRealtime() - freshnessStartedAt
             if (!isCurrent) {
-                FgoLogger.debug(tag, "Dialogue changed during translation; discarding stale result")
+                FgoLogger.debug(tag, "Freshness check failed; withholding translated result")
                 return false
             }
         }
-        if (!shouldCheckFreshness) {
+        if (rechecked != null) {
+            FgoLogger.debug(tag, "Dialogue recheck matched; reusing completed translation")
+        } else if (!shouldCheckFreshness) {
             FgoLogger.debug(
                 tag,
                 "Fresh source (${sourceAgeMs}ms); rendering without visual freshness check"
@@ -3262,6 +3335,12 @@ class FgoAccessibilityService : AccessibilityService() {
                 return false
             }
             overlayStartedAt = SystemClock.elapsedRealtime()
+            if (rechecked != null && (!rechecked.current(overlayStartedAt, dialogueRecheck.generation) ||
+                    sceneSource.contextGeneration != SessionTranslationHistory.currentSceneContextGeneration())
+            ) {
+                rendered.recycle()
+                return false
+            }
             restoreFgoForegroundAfterCapture(mode.name)
             val presented = pendingPlayback?.let { translationOverlay.updatePlayback(it) } ?: run {
                 translationOverlay.updateStoryImage(rendered, pendingChoices,
@@ -3297,6 +3376,11 @@ class FgoAccessibilityService : AccessibilityService() {
         )
         maybeSpeakRenderedDialogue(sceneSource, sceneTranslation, instructions, voiceTarget, usageOrigin)
         val overlayDuration = SystemClock.elapsedRealtime() - overlayStartedAt
+        if (rechecked != null) {
+            val now = SystemClock.elapsedRealtime()
+            FgoLogger.info(tag, "Dialogue recheck displayed: deferred=${now - rechecked.since}ms, " +
+                "originalToDisplay=${now - rechecked.value.startedAt}ms")
+        }
         FgoLogger.info(
             tag,
             "Pipeline ready ($mode): ocr=${recognitionDuration}ms, translate=${translationDuration}ms, " +
@@ -6494,7 +6578,8 @@ class FgoAccessibilityService : AccessibilityService() {
 
     private suspend fun isSourceVisuallyCurrent(
         expected: VisualSourceFingerprint,
-        expectedAutoStage: AutoStoryScenePolicy.Stage? = null
+        expectedAutoStage: AutoStoryScenePolicy.Stage? = null,
+        onUncertainDialogue: suspend (FramePixelReader) -> Unit
     ): Boolean {
         val currentScreenshot = takeScreenshotCompat(timingLabel = "FRESHNESS") ?: return false
         val checkStartedAt = SystemClock.elapsedRealtime()
@@ -6518,6 +6603,9 @@ class FgoAccessibilityService : AccessibilityService() {
                 observeAutoStoryStage(observed)
                 if (!AutoStoryScenePolicy.acceptsResult(expectedAutoStage, observed)) {
                     FgoLogger.debug(tag, "Auto stage changed during translation: $expectedAutoStage -> $observed")
+                    if (AutoDialogueRecheck.eligible(expectedAutoStage, observed, markerReport.evidence) &&
+                        expected.samples.any { it.region == TextRegion.DIALOGUE_BOX && it.mask.textPixels > 0 }
+                    ) onUncertainDialogue(pixels)
                     return false
                 }
                 if (observed == AutoStoryScenePolicy.Stage.CHOICES &&
@@ -7007,6 +7095,7 @@ class FgoAccessibilityService : AccessibilityService() {
     }
 
     private fun handleTranslatedOverlayTap(x: Float, y: Float) {
+        dialogueRecheck.invalidate()
         if (activeRunnerContext() == null) return
         if (runnerOverlay.handleInterceptedButtonTap(x, y)) {
             return
