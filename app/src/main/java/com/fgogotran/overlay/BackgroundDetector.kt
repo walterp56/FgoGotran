@@ -29,7 +29,7 @@ class BackgroundDetector @Inject constructor() {
         private const val MIN_CHOICE_LEFT_ANCHOR_DARK_RATIO = 0.58f
         private const val MIN_CHOICE_RIGHT_ANCHOR_DARK_RATIO = 0.48f
         private const val MIN_CHOICE_HEIGHT = 30
-        private const val MAX_CHOICE_LIGHT_GAP_ROWS = 3
+        private const val CHOICE_BEVEL_THICKNESS_REF = 6f
         private const val MIN_FIXED_CHOICE_SLOT_DARK_RATIO = 0.72f
         private const val MIN_FIXED_CHOICE_RAW_OVERLAP_RATIO = 0.22f
         private const val MIN_FIXED_CHOICE_BEVEL_RATIO = 0.72f
@@ -160,7 +160,7 @@ class BackgroundDetector @Inject constructor() {
         return ChoicePixelSampler(pixels).mayContainDarkPanelRows(
             anchor = choiceLeftAnchor(bounds).pixelBounds(),
             minimumHeight = minimumChoiceHeight(bitmap.height),
-            maximumGapRows = MAX_CHOICE_LIGHT_GAP_ROWS,
+            maximumGapRows = maximumChoiceLightGapRows(bitmap),
             minimumDarkRatio = MIN_CHOICE_LEFT_ANCHOR_DARK_RATIO
         )
     }
@@ -174,6 +174,7 @@ class BackgroundDetector @Inject constructor() {
         if (bounds.width() <= 0 || bounds.height() <= 0) return emptyList()
 
         val minHeight = minimumChoiceHeight(bitmap.height)
+        val maxGapRows = maximumChoiceLightGapRows(bitmap)
         val maxHeight = (bitmap.height * 0.15f).toInt().coerceAtLeast(120)
         val edgePadding = (bitmap.height * 0.006f).toInt().coerceAtLeast(3)
         val width = bounds.width()
@@ -222,7 +223,7 @@ class BackgroundDetector @Inject constructor() {
                 lightGapRows = 0
             } else if (darkRunStart != null) {
                 lightGapRows++
-                if (lightGapRows > MAX_CHOICE_LIGHT_GAP_ROWS) {
+                if (lightGapRows > maxGapRows) {
                     finishRun(lastDarkRow + 1)
                 }
             }
@@ -249,6 +250,13 @@ class BackgroundDetector @Inject constructor() {
         bounds.left + (bounds.width() * CHOICE_LEFT_ANCHOR_END_RATIO).toInt(),
         bounds.bottom
     )
+
+    // At 1080p a dense text stroke can interrupt both anchors for five rows.
+    // Round the bevel first so a four-row bevel at 768p still breaks the run.
+    private fun maximumChoiceLightGapRows(bitmap: Bitmap): Int {
+        val scale = FgoViewportLayout.viewportScaleForScreen(bitmap.width, bitmap.height)
+        return ((CHOICE_BEVEL_THICKNESS_REF * scale).roundToInt() - 1).coerceAtLeast(3)
+    }
 
     private fun minimumChoiceHeight(bitmapHeight: Int): Int =
         (bitmapHeight * 0.055f).toInt().coerceAtLeast(MIN_CHOICE_HEIGHT)

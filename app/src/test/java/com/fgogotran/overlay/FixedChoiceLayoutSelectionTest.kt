@@ -127,6 +127,18 @@ class FixedChoiceLayoutSelectionTest {
         assertEquals(listOf(realPlate), snapped)
     }
 
+    private fun assertDetectedLayout(fixture: Fixture, layout: List<Rect>) {
+        val (bitmap, pixels, regions) = fixture
+        // Include the upper rows of tall lists and the rare sixth slot in the search.
+        val search = Rect(regions.choiceSearch).apply {
+            union(layout.first())
+            union(layout.last())
+        }
+        val raw = detector.detectChoiceButtons(bitmap, search, pixels)
+        val snapped = detector.snapChoiceButtonsToFixedSlots(bitmap, raw, regions.choiceSlotLayouts, pixels)
+        assertEquals("resolution=${bitmap.width}x${bitmap.height} raw=$raw", layout, snapped)
+    }
+
     @Test
     fun `one through six real plates pass across phone and tablet resolutions`() {
         val resolutions = listOf(
@@ -140,24 +152,40 @@ class FixedChoiceLayoutSelectionTest {
             val regions = FgoViewportLayout.regionsForScreen(width, height)
             for (layout in regions.choiceSlotLayouts) {
                 val fixture = buildFixture(width = width, height = height, plates = layout)
-                val snapped = detector.snapChoiceButtonsToFixedSlots(
-                    fixture.bitmap, layout.map { Rect(it) }, regions.choiceSlotLayouts, fixture.pixels
-                )
-                assertEquals("resolution=${width}x${height} count=${layout.size}", layout, snapped)
+                assertDetectedLayout(fixture, layout)
             }
         }
     }
 
     @Test
     fun `real choice plate over pitch-black narration background still passes full pipeline`() {
-        val regions = FgoViewportLayout.regionsForScreen(2340, 1080)
-        val layout = regions.choiceSlotLayouts[1] // 2-choice
-        val fixture = buildFixture(backgroundColor = 0xFF000000.toInt(), plates = layout)
-        val raw = detector.detectChoiceButtons(fixture.bitmap, regions.choiceSearch, fixture.pixels)
-        val snapped = detector.snapChoiceButtonsToFixedSlots(
-            fixture.bitmap, raw, regions.choiceSlotLayouts, fixture.pixels
-        )
-        assertEquals(layout, snapped)
+        for ((width, height) in listOf(2340 to 1080, 1366 to 768, 2560 to 1440)) {
+            val regions = FgoViewportLayout.regionsForScreen(width, height)
+            val layout = regions.choiceSlotLayouts[1]
+            val fixture = buildFixture(width, height, backgroundColor = 0xFF000000.toInt(), plates = layout)
+            assertDetectedLayout(fixture, layout)
+        }
+    }
+
+    @Test
+    fun `long text crossing both anchors keeps two choices through discovery and validation`() {
+        for ((width, height) in listOf(2340 to 1080, 1280 to 720, 2560 to 1440)) {
+            val regions = FgoViewportLayout.regionsForScreen(width, height)
+            val layout = regions.choiceSlotLayouts[1]
+            val first = layout.first()
+            val scale = FgoViewportLayout.viewportScaleForScreen(width, height)
+            // At 1080p the first button's text breaks the dark run at y=335..339.
+            // Splitting there leaves only a 91px candidate for a 135px slot.
+            val strokeTop = first.top + (85 * scale).roundToInt()
+            val fixture = buildFixture(width, height, plates = layout) { pixels, stride, _, _ ->
+                for (y in strokeTop until strokeTop + (5 * scale).roundToInt()) {
+                    for (x in first.left + 40 until first.right - 40) {
+                        if (x % 5 < 3) pixels[y * stride + x] = WHITE_BG
+                    }
+                }
+            }
+            assertDetectedLayout(fixture, layout)
+        }
     }
 
     @Test
