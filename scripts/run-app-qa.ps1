@@ -1,12 +1,9 @@
-# Host-only QA. Without -Run even local builds and reports are disabled.
+# Full QA uses only the dedicated Android emulator. No actions without -Run.
 [CmdletBinding()]
 param(
-    [ValidateSet('quick', 'full', 'release', 'report')]
-    [string]$Mode = 'quick',
-    [ValidateSet('core', 'ui', 'ocr', 'story', 'voice', 'subtitles', 'translation', 'analytics')]
-    [string]$Area,
+    [ValidateSet('full', 'report')]
+    [string]$Mode = 'full',
     [string]$CompareTo,
-    [string]$SignedApk,
     [string]$RunDir,
     [switch]$Run,
     [string]$Python
@@ -22,9 +19,7 @@ if (-not $Python) {
     }
 }
 $cli = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'qa\app_qa.py'), '--mode', $Mode.ToLowerInvariant())
-if ($Area) { $cli += @('--area', $Area.ToLowerInvariant()) }
 if ($CompareTo) { $cli += @('--compare-to', $CompareTo) }
-if ($SignedApk) { $cli += @('--signed-apk', $SignedApk) }
 if ($Run) { $cli += '--run' }
 if ($RunDir) { $cli += @('--run-dir', $RunDir) }
 

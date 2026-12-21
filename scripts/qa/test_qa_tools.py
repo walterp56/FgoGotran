@@ -7,14 +7,14 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
-from types import SimpleNamespace
+import analytics_qa
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from android_qa import Blocked, manifest_check, parse_instrumentation, phone_tests
 import app_qa
-from app_qa import AREAS, OPTIONAL_METHODS, ROOT, unit_result
+from app_qa import OPTIONAL_METHODS, ROOT, unit_result
 from host_cases import declared_tests, host_cases, host_verdict
 from qa_report import create_inputs, paired_times, read_cases, read_checks, render, verdict, visual_pairs, write_json
 
@@ -166,13 +166,12 @@ class TestHelpers(unittest.TestCase):
         cases = host_cases(folder, methods, read_cases(folder))
         self.assertEqual(len(cases), 69)
         self.assertIn("AppThemeModeTest#systemModeTracksBothPhoneThemes", methods)
+        self.assertIn("ResponseTimingTest#disabledHiddenAndFailedProbesLeaveNoSamples", methods)
         selected = {name for case in cases for name in case["tests"]}
         self.assertTrue(selected.isdisjoint(methods[key] for key in OPTIONAL_METHODS))
         for method in ("bilingualRowsStayVisible", "lateReplyCannotReplaceCurrentRows",
                        "apiReplayRejectsInvalidRepliesAndRecovers"):
             self.assertTrue(any(name.endswith("#"+method) for name in selected))
-        for area in AREAS.values():
-            self.assertTrue(declared_tests(ROOT, area.split()).items() <= methods.items())
         with self.assertRaisesRegex(ValueError, "references missing"):
             host_cases(folder, {}, read_cases(folder))
         with self.assertRaisesRegex(ValueError, "complete case catalog"):
@@ -227,7 +226,9 @@ class TestHelpers(unittest.TestCase):
     def test_reviewed_lint_errors_only_allowed_once_in_full(self):
         path = self.folder / "lint-results-debug.xml"
         issues = ET.Element("issues")
-        for rule, file, line, column, code in sorted(app_qa.FULL_LINT_EXCEPTIONS):
+        for rule, file, column, code in sorted(app_qa.FULL_LINT_EXCEPTIONS):
+            lines = (ROOT / file).read_text(encoding="utf-8-sig").splitlines()
+            line = str(next(i for i, row in enumerate(lines, 1) if row.strip() == code))
             issue = ET.SubElement(issues, "issue", id=rule, severity="Error", errorLine1=code)
             ET.SubElement(issue, "location", file=str(ROOT / file), line=line, column=column)
         ET.SubElement(issues, "issue", id="UnusedResources", severity="Warning")
@@ -246,27 +247,78 @@ class TestHelpers(unittest.TestCase):
         ET.ElementTree(issues).write(path)
         self.assertEqual("FAIL", app_qa.lint_result(path, 0, "full")["status"])
 
+    def test_lint_follows_lines_but_not_other_classes_or_functions(self):
+        path = self.folder / "lint-results-debug.xml"
+        relative = "app/src/main/java/com/fgogotran/overlay/DialoguePlaybackView.kt"
+        source = self.folder / relative
+        source.parent.mkdir(parents=True)
+        code = "super.onDraw(canvas)"
+        original = ('internal class DialoguePlaybackView(context: Context) : ImageView(context) {\n'
+                    '    private fun drawBaseContent(canvas: Canvas) {\n'
+                    '        super.onDraw(canvas)\n    }\n}\n')
+
+        def check(content, duplicate=False):
+            source.write_text(content, encoding="utf-8")
+            issues = ET.Element("issues")
+            for i, line in enumerate(content.splitlines(), 1):
+                if line.strip() == code:
+                    issue = ET.SubElement(issues, "issue", severity="Error", id="WrongCall", errorLine1=line)
+                    ET.SubElement(issue, "location", file=relative, line=str(i), column="15")
+                    if duplicate:
+                        ET.SubElement(issue, "location", file=relative, line=str(i), column="15")
+            ET.ElementTree(issues).write(path)
+            with patch.object(app_qa, "ROOT", self.folder):
+                return app_qa.lint_result(path, 0, "full")
+
+        shifted = ('// } shifted lines\n/* { */\n' + original.replace(
+            '        super.', '        val marker = "}"\n        super.'))
+        self.assertEqual(check(original)["status"], "PASS")
+        moved = check(shifted)
+        self.assertEqual(moved["status"], "PASS")
+        self.assertEqual(moved["findings"][0]["line"], "6")
+        for changed in (original.replace("drawBaseContent", "other"),
+                        original.replace("DialoguePlaybackView", "OtherView"),
+                        original.replace("canvas: Canvas", "canvas: Canvas, extra: Int"),
+                        original.replace(code, code + "\n        " + code),
+                        original.replace(code, "/*\n        " + code + "\n        */")):
+            with self.subTest(source=changed):
+                self.assertEqual(check(changed)["status"], "FAIL")
+        self.assertEqual(check(original, duplicate=True)["status"], "FAIL")
+
     def test_changed_lint_finding_or_missing_evidence_never_passes(self):
         path = self.folder / "lint-results-debug.xml"
         self.assertEqual("BLOCKED", app_qa.lint_result(path, 0, "full")["status"])
         path.write_text("<unrelated/>")
         with self.assertRaises(ValueError):
             app_qa.lint_result(path, 0, "full")
-        sample = ('<issues><issue severity="Error" id="WrongCall" errorLine1="  super.onDraw(canvas)">'
+        source = self.folder / "app/src/main/java/com/fgogotran/overlay/DialoguePlaybackView.kt"
+        source.parent.mkdir(parents=True)
+        guard = patch.object(app_qa, "ROOT", self.folder)
+        guard.start()
+        self.addCleanup(guard.stop)
+        sample = ('<issues><issue severity="Error" id="WrongCall" errorLine1="        super.onDraw(canvas)">'
                   '<location file="app/src/main/java/com/fgogotran/overlay/DialoguePlaybackView.kt" '
-                  'line="220" column="15"/></issue></issues>')
+                  'line="3" column="15"/></issue></issues>')
         path.write_text(sample)
+        self.assertEqual("FAIL", app_qa.lint_result(path, 0, "full")["status"])
+        source.write_text("internal class DialoguePlaybackView(context: Context) : ImageView(context) {\n"
+                          "    private fun drawBaseContent(canvas: Canvas) {\n"
+                          "        super.onDraw(canvas)\n    }\n}\n")
         self.assertEqual("PASS", app_qa.lint_result(path, 0, "full")["status"])
-        for before, after in (("220", "221"), ("15", "16"), ("overlay/", "other/"),
+        for before, after in (('line="3"', 'line="4"'), ('line="3"', 'line="0"'), ('line="3"', ''),
+                              ("15", "16"), ("overlay/", "other/"),
                               ("canvas", "other"), ("Error", "Fatal"), ("WrongCall", "NewRule"),
                               ("</issues>", '<issue severity="Error" id="Other"/></issues>')):
             with self.subTest(change=after):
                 path.write_text(sample.replace(before, after))
                 self.assertEqual("FAIL", app_qa.lint_result(path, 0, "full")["status"])
+        path.write_text(sample)
+        source.write_text(source.read_text().replace("super.onDraw(canvas)", "super.draw(canvas)"))
+        self.assertEqual("FAIL", app_qa.lint_result(path, 0, "full")["status"])
 
     def test_analytics_requires_both_node_stages(self):
-        self.assertTrue(app_qa.analytics_qa.required("quick", "analytics"))
-        self.assertFalse(app_qa.analytics_qa.required("quick", "core"))
+        self.assertTrue(analytics_qa.required("quick", "analytics"))
+        self.assertFalse(analytics_qa.required("quick", "core"))
         stages = [dict(name=name, status="PASS", tests=[dict(status="PASS")])
                   for name in ("JVM", "Node app-events", "Node analytics-report")]
         self.assertEqual("QUICK PASS", host_verdict("quick", stages, [], analytics=True))
@@ -276,12 +328,10 @@ class TestHelpers(unittest.TestCase):
         stages[1]["tests"] = [dict(status="FAIL")]
         self.assertEqual("NO-GO", host_verdict("quick", stages, [], analytics=True))
 
-    @patch("app_qa.analytics_qa.node_result", return_value=dict(status="PASS", detail="mock", tests=[]))
-    def test_mock_coordinator_stays_on_pc(self, node):
-        # A mocked Gradle call emits only temporary synthetic files.
-        args = SimpleNamespace(mode="full", area=None)
+    @patch("app_qa.screen_qa.execute")
+    def test_full_executes_native_suite_once_and_supplements_it_on_host(self, native):
         calls = []
-        run = {"stages": []}
+        run = {"stages": [], "expected_tests": ["mock.C#x"]}
         def mock_gradle(*tasks):
             calls.append(tasks[0])
             self.assertEqual(os.environ.get("FGO_HOST_QA"), "1")
@@ -291,10 +341,6 @@ class TestHelpers(unittest.TestCase):
                 path.parent.mkdir(parents=True)
                 path.write_text('<testsuite><testcase classname="mock.C" name="x"/></testsuite>')
                 os.utime(path, (2_000_000_000, 2_000_000_000))
-            elif tasks[0] == ":app:assembleDebug":
-                path = self.folder / "outputs/apk/debug/app-debug.apk"
-                path.parent.mkdir(parents=True)
-                path.write_bytes(b"mock")
             elif tasks[0] == ":app:lintDebug":
                 self.assertEqual(tasks[1:], ("-PfgoFullLintRun=" + self.folder.name,))
                 path = self.folder / "lint-results-debug.xml"
@@ -303,21 +349,16 @@ class TestHelpers(unittest.TestCase):
         with patch.dict(os.environ, {"FGO_TRANSLATION_EVAL_RESPONSES": "unused"}), \
                 patch.object(app_qa, "APP", self.folder), patch.object(app_qa, "gradle", mock_gradle), \
                 redirect_stdout(StringIO()):
-            app_qa.run_checks(args, run, "sample", 1, ["mock.C#x"], self.folder)
-        self.assertEqual(calls, [":app:testDebugUnitTest", ":app:assembleDebug", ":app:lintDebug"])
-        self.assertEqual(["PASS"]*5, [stage["status"] for stage in run["stages"]])
-        self.assertEqual(node.call_count, 2)
+            app_qa.run_checks(run, self.folder)
+        self.assertEqual(calls, [":app:testDebugUnitTest", ":app:lintDebug"])
+        self.assertEqual(["PASS"]*2, [stage["status"] for stage in run["stages"]])
+        native.assert_called_once()
 
-    @patch("app_qa.analytics_qa.node_result", return_value=dict(status="PASS", detail="mock", tests=[]))
-    def test_release_never_requests_full_lint_policy(self, node):
-        args = SimpleNamespace(mode="release", area=None, signed_apk=None)
-        run = {"stages": [], "baseline": ""}
-        with patch.dict(os.environ), patch.object(app_qa, "APP", self.folder), \
-                patch.object(app_qa, "gradle", return_value=1) as gradle, redirect_stdout(StringIO()):
-            app_qa.run_checks(args, run, "sample", 1, [], self.folder)
-        gradle.assert_called_with(":app:lintDebug")
-        lint = [s["status"] for s in run["stages"] if s["name"] == "Lint"]
-        self.assertEqual(["FAIL"], lint)
+    def test_no_legacy_or_device_selectors(self):
+        for args in (["--mode", "release"], ["--mode", "quick"], ["--area", "ocr"]):
+            with patch.object(sys, "argv", ["qa", *args]), redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    app_qa.arguments()
 
     def test_host_gates_and_refresh_ignore_manual_overrides(self):
         folder = ROOT / "doc/qa"

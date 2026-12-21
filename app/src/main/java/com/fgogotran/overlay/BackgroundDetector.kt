@@ -30,6 +30,7 @@ class BackgroundDetector @Inject constructor() {
         private const val MIN_CHOICE_RIGHT_ANCHOR_DARK_RATIO = 0.48f
         private const val MIN_CHOICE_HEIGHT = 30
         private const val CHOICE_BEVEL_THICKNESS_REF = 6f
+        private const val CHOICE_TEXT_STROKE_HEIGHT_REF = 8f
         private const val MIN_FIXED_CHOICE_SLOT_DARK_RATIO = 0.72f
         private const val MIN_FIXED_CHOICE_RAW_OVERLAP_RATIO = 0.22f
         private const val MIN_FIXED_CHOICE_BEVEL_RATIO = 0.72f
@@ -160,7 +161,7 @@ class BackgroundDetector @Inject constructor() {
         return ChoicePixelSampler(pixels).mayContainDarkPanelRows(
             anchor = choiceLeftAnchor(bounds).pixelBounds(),
             minimumHeight = minimumChoiceHeight(bitmap.height),
-            maximumGapRows = maximumChoiceLightGapRows(bitmap),
+            maximumGapRows = maximumChoiceTextGapRows(bitmap),
             minimumDarkRatio = MIN_CHOICE_LEFT_ANCHOR_DARK_RATIO
         )
     }
@@ -175,6 +176,7 @@ class BackgroundDetector @Inject constructor() {
 
         val minHeight = minimumChoiceHeight(bitmap.height)
         val maxGapRows = maximumChoiceLightGapRows(bitmap)
+        val maxTextGapRows = maximumChoiceTextGapRows(bitmap)
         val maxHeight = (bitmap.height * 0.15f).toInt().coerceAtLeast(120)
         val edgePadding = (bitmap.height * 0.006f).toInt().coerceAtLeast(3)
         val width = bounds.width()
@@ -193,6 +195,15 @@ class BackgroundDetector @Inject constructor() {
         var darkRunStart: Int? = null
         var lastDarkRow = bounds.top
         var lightGapRows = 0
+        var gapLimit = maxGapRows
+
+        // Centered dashes leave dark margins in the outer third of each anchor.
+        // Bright menu and title streaks can have similar averages but fill these edges.
+        fun hasDarkMargins(y: Int): Boolean =
+            samples.darkRatioInRow(leftAnchor.left, leftAnchor.left + leftAnchor.width() / 3, y) >=
+                MIN_FIXED_CHOICE_SLOT_DARK_RATIO &&
+                samples.darkRatioInRow(rightAnchor.right - rightAnchor.width() / 3, rightAnchor.right, y) >=
+                MIN_FIXED_CHOICE_SLOT_DARK_RATIO
 
         fun finishRun(bottom: Int) {
             val top = darkRunStart ?: return
@@ -212,18 +223,24 @@ class BackgroundDetector @Inject constructor() {
         }
 
         for (y in bounds.top until bounds.bottom) {
-            val isPanelRow = samples.darkRatioInRow(leftAnchor.left, leftAnchor.right, y) >= MIN_CHOICE_LEFT_ANCHOR_DARK_RATIO &&
+            val leftDark = samples.darkRatioInRow(leftAnchor.left, leftAnchor.right, y)
+            // A horizontal stroke can cover both anchors for longer than a bevel is thick.
+            // Only bridge it inside an existing run if both sides retain dark plate pixels
+            // on every interrupted row. A bright bevel still ends the run as before.
+            val bothPartlyDark = leftDark >= MIN_CHOICE_RIGHT_ANCHOR_DARK_RATIO &&
                 samples.darkRatioInRow(rightAnchor.left, rightAnchor.right, y) >= MIN_CHOICE_RIGHT_ANCHOR_DARK_RATIO
-            if (isPanelRow && darkRunStart == null) {
-                darkRunStart = y
+            val isPanelRow = bothPartlyDark && leftDark >= MIN_CHOICE_LEFT_ANCHOR_DARK_RATIO
+            if (isPanelRow) {
+                if (darkRunStart == null) darkRunStart = y
                 lastDarkRow = y
                 lightGapRows = 0
-            } else if (isPanelRow) {
-                lastDarkRow = y
-                lightGapRows = 0
+                gapLimit = maxTextGapRows
             } else if (darkRunStart != null) {
+                if (gapLimit > maxGapRows && (!bothPartlyDark || !hasDarkMargins(y))) {
+                    gapLimit = maxGapRows
+                }
                 lightGapRows++
-                if (lightGapRows > maxGapRows) {
+                if (lightGapRows > gapLimit) {
                     finishRun(lastDarkRow + 1)
                 }
             }
@@ -256,6 +273,11 @@ class BackgroundDetector @Inject constructor() {
     private fun maximumChoiceLightGapRows(bitmap: Bitmap): Int {
         val scale = FgoViewportLayout.viewportScaleForScreen(bitmap.width, bitmap.height)
         return ((CHOICE_BEVEL_THICKNESS_REF * scale).roundToInt() - 1).coerceAtLeast(3)
+    }
+
+    private fun maximumChoiceTextGapRows(bitmap: Bitmap): Int {
+        val scale = FgoViewportLayout.viewportScaleForScreen(bitmap.width, bitmap.height)
+        return (CHOICE_TEXT_STROKE_HEIGHT_REF * scale).roundToInt().coerceAtLeast(3)
     }
 
     private fun minimumChoiceHeight(bitmapHeight: Int): Int =

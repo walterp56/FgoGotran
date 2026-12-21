@@ -10,6 +10,11 @@ plugins {
     id("com.google.dagger.hilt.android")
 }
 
+val nativeQa = providers.gradleProperty("fgoAndroidQa").orNull == "true"
+if (nativeQa) {
+    layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("qa-native/app"))
+}
+
 // Recheck the committed Local example when its data or export mode changes.
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     inputs.file(rootProject.file("FgoGotranLocal/src/fgogotran_local/connection_prompts.json")).optional()
@@ -53,6 +58,13 @@ android {
     }
 
     buildTypes {
+        if (nativeQa) {
+            getByName("debug") {
+                applicationIdSuffix = ".qa"
+            }
+            sourceSets.getByName("debug").manifest.srcFile("src/qa/AndroidManifest.xml")
+            sourceSets.getByName("androidTest").java.srcDirs("src/qaAndroidTest/java")
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(

@@ -20,3 +20,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "FgoGotran"
 include(":app")
+if (providers.gradleProperty("fgoAndroidQa").orNull == "true") include(":qa-replay")

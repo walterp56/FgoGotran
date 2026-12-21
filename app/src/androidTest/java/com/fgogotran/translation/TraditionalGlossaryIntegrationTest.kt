@@ -105,7 +105,8 @@ class TraditionalGlossaryIntegrationTest {
                     "破戒すべき全ての符" to "萬符必行破戒"), termEntries.associate { it.source to it.target })
                 val targetTerm = Translator::class.java.getDeclaredMethod("targetTermText", TermEntity::class.java,
                     String::class.java, java.lang.Boolean.TYPE).apply { isAccessible = true }
-                val cleanName = Translator::class.java.getDeclaredMethod("sanitizeVisibleCharacterNameResult", String::class.java)
+                val cleanName = Translator::class.java.getDeclaredMethod("sanitizeVisibleCharacterNameResult",
+                    String::class.java, java.lang.Boolean.TYPE)
                     .apply { isAccessible = true }
                 val convert = Translator::class.java.getDeclaredMethod("toTraditionalChinese", String::class.java)
                     .apply { isAccessible = true }
@@ -115,7 +116,7 @@ class TraditionalGlossaryIntegrationTest {
                         val term = TermEntity(jpTerm = source, cnTerm = reference, category = "character")
                         assertEquals(source, expected, targetTerm.invoke(translator, term, "zh-Hant", true))
                         if (source !in terms.drop(3).map { it.jpTerm }) {
-                            assertEquals(source, expected, convert.invoke(translator, cleanName.invoke(translator, expected)))
+                            assertEquals(source, expected, convert.invoke(translator, cleanName.invoke(translator, expected, true)))
                         }
                         assertEquals(source, expected, FgoDialogueSymbols.normalizeTranslatedPunctuation(expected))
                     }

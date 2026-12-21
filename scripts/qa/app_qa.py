@@ -1,9 +1,8 @@
-"""PC-only Android QA. No install, device discovery or live FGO steps."""
+"""Full offline QA on the dedicated emulator with host JVM and lint checks."""
 from __future__ import annotations
 
 import argparse
 import datetime as dt
-import json
 import os
 from pathlib import Path
 import re
@@ -12,24 +11,14 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-import analytics_qa
-from android_qa import Blocked, command, inspect_apk
+import screen_qa
+from android_qa import Blocked, command
 from host_cases import declared_tests, host_cases
 from qa_report import read_cases, render, summary, write_json
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "build/qa"
 APP = ROOT / "app/build"
-AREAS = {
-    "core": "runner game network story",
-    "ui": "ui overlay localization",
-    "ocr": "ocr accessibility overlay crop",
-    "story": "story storylibrary runner",
-    "voice": "speech voice runner",
-    "subtitles": "battle dialoguesubtitle speech",
-    "translation": "translation network text",
-    "analytics": "analytics",
-}
 # These opt-in methods return early or assume a response recording. Suppress external
 # inputs/exports for repeatable runs and always show the limitation in the evidence.
 OPTIONAL_METHODS = (
@@ -102,19 +91,58 @@ def unit_result(directory, start_ns, rc, expected=()):
         if seen else f"Gradle exit {rc} · no fresh JUnit results"))
 
 
-# Reviewed at 62da862. Each full-only exception covers exactly one occurrence.
-# Keep source positions strict so moved or edited findings require review.
+# Reviewed at 62da862. Each full-only exception covers one occurrence.
+# Keys retain the exact rule, path, column and statement. Values are the
+# enclosing Kotlin declarations, outermost first. Class declarations are top-level.
 _SRC = "app/src/main/java/com/fgogotran/"
+_PLAYBACK = "internal class DialoguePlaybackView(context: Context) : ImageView(context) {"
 FULL_LINT_EXCEPTIONS = {
-    ("WrongCall", _SRC + "overlay/DialoguePlaybackView.kt", "220", "15",
-     "super.onDraw(canvas)"),
-    ("WrongConstant", _SRC + "dialoguesubtitle/DialogueSubtitleOverlay.kt", "173", "35",
-     ".setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)"),
-    ("AppCompatCustomView", _SRC + "overlay/DialoguePlaybackView.kt", "14", "57",
-     "internal class DialoguePlaybackView(context: Context) : ImageView(context) {"),
-    ("AppCompatCustomView", _SRC + "overlay/RubyTextView.kt", "17", "49",
-     "internal class RubyTextView(context: Context) : TextView(context) {"),
+    ("WrongCall", _SRC + "overlay/DialoguePlaybackView.kt", "15", "super.onDraw(canvas)"): (
+        _PLAYBACK, "private fun drawBaseContent(canvas: Canvas) {"),
+    ("WrongConstant", _SRC + "dialoguesubtitle/DialogueSubtitleOverlay.kt", "35",
+     ".setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)"): (
+        "class DialogueSubtitleOverlay(private val context: Context) {",
+        "private class CaptionView(context: Context) : View(context) {",
+        "private fun buildLayout(text: String, size: Float, geometry: DialogueSubtitleRenderGeometry, "
+        "targetLocale: String): CaptionLayout {"),
+    ("AppCompatCustomView", _SRC + "overlay/DialoguePlaybackView.kt", "57", _PLAYBACK): (),
+    ("AppCompatCustomView", _SRC + "overlay/RubyTextView.kt", "49",
+     "internal class RubyTextView(context: Context) : TextView(context) {"): (),
 }
+
+
+# Ignore braces in comments and literals while retaining source line numbers.
+_KOTLIN_NON_CODE = re.compile(
+    r'//[^\n]*|/\*.*?\*/|""".*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
+
+
+def _reviewed_lint_site(file, line, code, declarations):
+    """Use the reported line to locate the finding in this checkout, never as its identity."""
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", line):
+        return False
+    try:
+        text = file.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
+        return False
+    index = int(line) - 1
+    lines = text.split("\n")
+    if index >= len(lines) or lines[index].strip() != code:
+        return False
+    clean = _KOTLIN_NON_CODE.sub(lambda m: "\n" * m[0].count("\n"), text).split("\n")
+    if clean[index].strip() != code:
+        return False
+    # Only the reviewed single-line headers may enclose a finding. A different
+    # overload, nested function or extra block requires another review.
+    scopes = []
+    for row in clean[:index]:
+        for brace in re.finditer(r"[{}]", row):
+            if brace[0] == "{":
+                scopes.append(row[:brace.end()].strip())
+            elif scopes:
+                scopes.pop()
+            else:
+                return False
+    return tuple(scopes) == declarations
 
 
 def lint_result(path, rc, mode):
@@ -125,7 +153,7 @@ def lint_result(path, rc, mode):
                                   ("Fatal", "Error", "Warning", "Information", "Informational", "Ignore")
                                   for e in root):
         raise ValueError("Unexpected lint XML")
-    remaining = FULL_LINT_EXCEPTIONS.copy() if mode == "full" else set()
+    remaining = FULL_LINT_EXCEPTIONS.copy() if mode == "full" else {}
     findings = []
     for issue in root:
         if issue.get("severity") not in ("Error", "Fatal"):
@@ -136,12 +164,14 @@ def lint_result(path, rc, mode):
         # Never write local absolute paths into the summary.
         file = (ROOT / source).resolve()
         relative = file.relative_to(ROOT).as_posix() if file.is_relative_to(ROOT) else "?"
-        key = (issue.get("id", "?"), relative, loc.get("line", "?"), loc.get("column", "?"),
-               issue.get("errorLine1", "").strip())
-        allowed = issue.get("severity") == "Error" and len(locations) == 1 and key in remaining
+        line = loc.get("line", "?")
+        code = issue.get("errorLine1", "").strip()
+        key = (issue.get("id", "?"), relative, loc.get("column", "?"), code)
+        allowed = (issue.get("severity") == "Error" and len(locations) == 1 and key in remaining
+                   and _reviewed_lint_site(file, line, code, remaining[key]))
         if allowed:
-            remaining.remove(key)
-        findings.append(dict(id=key[0], file=relative, line=key[2], severity=issue.get("severity"),
+            del remaining[key]
+        findings.append(dict(id=key[0], file=relative, line=line, severity=issue.get("severity"),
                              allowed=allowed))
     warnings = sum(e.get("severity") == "Warning" for e in root)
     allowed_count = sum(f["allowed"] for f in findings)
@@ -151,7 +181,7 @@ def lint_result(path, rc, mode):
     return dict(status="FAIL" if rc or blocking else "PASS",
                 detail=f"Gradle exit {rc} · {len(findings)} errors · {warnings} warnings · "
                        f"{note}攔截 {blocking} · {report}",
-                errors=[f["id"] for f in findings], findings=findings, warnings=warnings)
+                errors=[f["id"] for f in findings], findings=findings, warnings=warnings, executed=rc == 0)
 
 
 def gradle_home():
@@ -216,7 +246,7 @@ def step(run, name, action):
     start = time.monotonic()
     try:
         entry = action()
-    except Blocked as error:
+    except (Blocked, RuntimeError) as error:
         entry = dict(status="BLOCKED", detail=str(error))
     except (OSError, ET.ParseError, ValueError, KeyError, IndexError, TypeError) as error:
         # Never persist command output, paths to private inputs or exception contents.
@@ -227,76 +257,36 @@ def step(run, name, action):
     return entry["status"] == "PASS"
 
 
-def run_checks(args, run, version, code, expected, folder):
-    quick = args.mode == "quick"
+def run_checks(run, folder):
     # Process-local only. Never override Android owner analytics settings.
     for key in list(os.environ):
         if key.startswith(("FGO_ATLAS_EVAL_", "FGO_TRANSLATION_EVAL_", "FGO_EMPHASIS_EVAL_")) or key in (
-                "FGO_CHOICE_PREVIEW_DIR", "FGO_LOCAL_EXPORT_PROMPTS"):
+                "FGO_CHOICE_PREVIEW_DIR", "FGO_LOCAL_EXPORT_PROMPTS", "FGO_SCREEN_QA_INPUT", "FGO_SCREEN_QA_OUTPUT"):
             os.environ.pop(key)
     os.environ["FGO_HOST_QA"] = "1"
 
     def unit():
-        filters = []
-        if quick:
-            for package in AREAS[args.area].split():
-                filters.extend(["--tests", f"com.fgogotran.{package}.*"])
         start = time.time_ns()
-        rc = gradle(":app:testDebugUnitTest", "--rerun", *filters)
-        return unit_result(APP / "test-results/testDebugUnitTest", start, rc, expected)
+        rc = gradle(":app:testDebugUnitTest", "--rerun")
+        return unit_result(APP / "test-results/testDebugUnitTest", start, rc, run["expected_tests"])
 
+    screen_qa.execute(run, folder, step, gradle)
     step(run, "JVM", unit)
-    if analytics_qa.required(args.mode, args.area):
-        for suite in analytics_qa.SUITES:
-            step(run, "Node " + suite, lambda s=suite: analytics_qa.node_result(ROOT, s))
-    if quick:
-        return
-
-    def debug():
-        rc = gradle(":app:assembleDebug")
-        apk = APP / "outputs/apk/debug/app-debug.apk"
-        if not rc and (not apk.is_file() or not apk.stat().st_size):
-            raise Blocked("Missing Debug APK after assembly")
-        return dict(status="FAIL" if rc else "PASS", detail=f"assembleDebug · Gradle exit {rc}")
-
-    step(run, "Debug build", debug)
 
     def lint():
-        if args.mode == "full":
-            # A fresh run directory prevents reusing a previous invocation's XML.
-            rc = gradle(":app:lintDebug", f"-PfgoFullLintRun={folder.name}")
-            return lint_result(folder / "lint-results-debug.xml", rc, args.mode)
-        rc = gradle(":app:lintDebug")
-        return lint_result(APP / "reports/lint-results-debug.xml", rc, args.mode)
+        rc = gradle(":app:lintDebug", f"-PfgoFullLintRun={folder.name}")
+        return lint_result(folder / "lint-results-debug.xml", rc, "full")
 
     step(run, "Lint", lint)
-    if args.mode == "release":
-        def signed():
-            if not args.signed_apk:
-                raise Blocked("Specify the owner-signed APK for read-only inspection")
-            apk = inspect_apk(args.signed_apk, "release", version, code)
-            return dict(status="PASS", artifacts=[apk], detail=f"release SHA-256 {apk['sha256']}")
-        step(run, "Signed APK", signed)
-        run["stages"].append(dict(name="Release baseline",
-            status="PASS" if run["baseline"] else "BLOCKED",
-            detail="Confirm released source and any dirty paths · " + (run["baseline"] or "missing ref")))
 
 
 def arguments():
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    p.add_argument("--mode", choices=["quick", "full", "release", "report"], default="quick")
-    p.add_argument("--area", choices=AREAS)
+    p.add_argument("--mode", choices=["full", "report"], default="full")
     p.add_argument("--compare-to")
-    p.add_argument("--signed-apk", type=Path)
     p.add_argument("--run-dir", type=Path)
     p.add_argument("--run", action="store_true")
     args = p.parse_args()
-    if args.area and args.mode != "quick":
-        p.error("Only quick accepts --area")
-    if args.mode == "quick":
-        args.area = args.area or "core"
-    if args.mode != "release" and args.signed_apk:
-        p.error("Only release accepts --signed-apk")
     if bool(args.run_dir) != (args.mode == "report") or (args.mode == "report" and args.compare_to):
         p.error("Specify --run-dir only with report, without a comparison ref")
     return args
@@ -304,11 +294,11 @@ def arguments():
 
 def main():
     args = arguments()
+    screens = args.mode == "full"
     if not args.run:
         print("Plan only. No build, device access or reports.")
-        print("PC only · Mode:", args.mode, "Area:", args.area or "all")
-        if analytics_qa.required(args.mode, args.area):
-            print("Includes offline analytics JVM and Node.js tests")
+        print("Full · offline dedicated Android emulator, native screen replay, UI, JVM and lint"
+              if screens else "Refresh existing report only")
         return 0
     if args.mode == "report":
         folder = args.run_dir.resolve()
@@ -319,26 +309,21 @@ def main():
         version, code = source_version()
         baseline = ""
         if args.compare_to:
-            try:
-                baseline = git("rev-parse", "--verify", "--end-of-options", args.compare_to+"^{commit}")
-            except Blocked:
-                if args.mode != "release":
-                    raise
-                print("Release comparison ref unavailable. Continuing independent checks.")
+            baseline = git("rev-parse", "--verify", "--end-of-options", args.compare_to+"^{commit}")
         changed = git("diff", "--name-status", baseline, head, "--").splitlines() if baseline else []
-        methods = declared_tests(ROOT, AREAS[args.area].split() if args.mode == "quick" else ())
+        methods = declared_tests(ROOT)
         catalog = ROOT / "doc/qa"
-        cases = [] if args.mode == "quick" else host_cases(catalog, methods, read_cases(catalog))
+        cases = host_cases(catalog, methods, read_cases(catalog))
         name = f"{version}-{head[:10]}-{args.mode}-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         folder = OUTPUT / name
         folder.mkdir(parents=True, exist_ok=False)
         print(folder, flush=True)
-        run = dict(schema=3, started=now(), mode=args.mode, area=args.area, head=head,
+        run = dict(schema=8, screens=screens, started=now(), mode=args.mode, area=None, head=head,
                    version=f"{version} ({code})", baseline=baseline, changed=changed, dirty=dirty,
                    complete=False, stages=[], cases=cases, expected_tests=sorted(methods.values()))
         write_json(folder / "run.json", run)
         try:
-            run_checks(args, run, version, code, run["expected_tests"], folder)
+            run_checks(run, folder)
             if identity() != (head, dirty):
                 run["stages"].append(dict(name="Source identity", status="BLOCKED", detail="Checkout changed during run"))
             run["complete"] = True
@@ -349,7 +334,7 @@ def main():
                 render(folder)
     result = render(folder)
     print(result, folder / "REPORT.md")
-    return 0 if result in ("GO", "RELEASE CHECK PASS", "FULL PASS", "QUICK PASS") else 1 if result == "NO-GO" else 2
+    return 0 if result in ("GO", "RELEASE CHECK PASS", "FULL PASS", "QUICK PASS", "FUNCTIONAL PASS") else 1 if result == "NO-GO" else 2
 
 
 if __name__ == "__main__":

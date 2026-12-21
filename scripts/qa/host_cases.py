@@ -18,7 +18,9 @@ METHOD = re.compile(
 def declared_tests(root, packages=()):
     """Guard against empty/partial Gradle discovery. The project uses one JUnit4 suite per file."""
     methods = {}
-    for path in sorted((root / "app/src/test/java").rglob("*")):
+    # :app:testDebugUnitTest runs both common and debug-only JVM suites.
+    sources = (root / "app/src" / variant / "java" for variant in ("test", "testDebug"))
+    for path in sorted(path for source in sources for path in source.rglob("*")):
         if path.suffix not in (".kt", ".java"):
             continue
         source = path.read_text(encoding="utf-8-sig")
@@ -94,12 +96,61 @@ def evaluate(mode, cases, stages):
     return rows
 
 
-def host_verdict(mode, stages, checks, *, analytics=False):
+def host_verdict(mode, stages, checks, *, analytics=False, screens=False, android=False, corrected=False,
+                 functional=False, native=False):
     if mode not in ("quick", "full", "release"):
         raise ValueError("Unknown host run mode")
+    if functional and mode == "full":
+        # Lint keeps an independent result. It must still have run.
+        lint = [s for s in stages if s["name"] == "Lint"]
+        if len(lint) != 1 or lint[0]["status"] not in ("PASS", "FAIL"):
+            return "HOLD"
+        if lint[0]["status"] == "FAIL" and not lint[0].get("executed"):
+            return "NO-GO"
+        stages = [s for s in stages if s["name"] != "Lint"]
     if any(item["status"] == "FAIL" for item in stages + checks):
         return "NO-GO"
     required = {"JVM"}
+    if screens:
+        from screen_qa import STAGES, accepted_detection
+        required.update(STAGES)
+        if native:
+            required.remove("Desktop OCR")
+            required.update(("Emulator", "Android UI", "Android replay"))
+        if android:
+            required.add("Android OCR")
+        by_name = {stage["name"]: stage for stage in stages}
+        expected = by_name.get("Screen library", {}).get("expected", [])
+        frames = by_name.get("Detection", {}).get("frames", [])
+        if not expected or sorted(expected) != sorted(row["id"] for row in frames):
+            return "HOLD"
+        if (not native and not by_name.get("Desktop OCR", {}).get("total")) or not by_name.get("Rendering", {}).get("total"):
+            return "HOLD"
+        if android:
+            result = by_name.get("Android OCR", {})
+            library = by_name["Screen library"]
+            if functional:
+                visual = by_name["Rendering"]
+                n = library.get("variants")
+                if (not n or visual.get("total") != n or visual.get("counts", {}).get("PASS") != n
+                        or not all(accepted_detection(r) if native else r.get("status") == "PASS" for r in frames)):
+                    return "HOLD"
+            if ((not native and by_name["Desktop OCR"]["total"] != library.get("labels"))
+                    or result.get("scanned") != len(expected)):
+                return "HOLD"
+            if corrected and (not library.get("glossarySha256")
+                              or library["glossarySha256"] != result.get("glossarySha256")
+                              or result.get("failed") or result.get("issues")):
+                return "HOLD"
+            for key, count in (("manual", "labels"), ("auto", "autoLabels"), ("semi_auto", "semiLabels")):
+                stats, n = result.get(key, {}), library.get(count)
+                if not n or stats.get("total") != n or stats.get("accepted" if corrected else "exact") != n:
+                    return "HOLD"
+                if corrected and any(stats.get(field) not in range(n + 1)
+                                     for field in ("exact", "correctedExact", "warnings")):
+                    return "HOLD"
+        if not by_name.get("Sequences", {}).get("sequences"):
+            return "HOLD"
     if analytics:
         required.update("Node " + suite for suite in analytics_qa.SUITES)
         for stage in stages:
@@ -111,11 +162,15 @@ def host_verdict(mode, stages, checks, *, analytics=False):
             if not results or any(t["status"] != "PASS" for t in results):
                 return "HOLD"
     if mode != "quick":
-        required.update(("Debug build", "Lint"))
+        required.add("Debug build")
+        if not functional or mode == "release":
+            required.add("Lint")
     if mode == "release":
         required.update(("Signed APK", "Release baseline"))
     if (Counter(s["name"] for s in stages) != Counter(required)
-            or any(s["status"] != "PASS" for s in stages)):
+            or any(s["status"] != "PASS" and not (
+                android and s["name"] == "Desktop OCR" and s["status"] == "INFO"
+            ) for s in stages)):
         return "HOLD"
     tests = next(s.get("tests", []) for s in stages if s["name"] == "JVM")
     if not any(t["status"] == "PASS" for t in tests) or any(
@@ -134,3 +189,47 @@ def host_verdict(mode, stages, checks, *, analytics=False):
         if item["status"] != "PASS":
             return "HOLD"
     return "RELEASE CHECK PASS" if mode == "release" else "FULL PASS"
+
+
+def screen_verdicts(run, checks, analytics):
+    """Schema 7 daily gates. A release still requires the separate release checks."""
+    stages = run["stages"]
+    indexed = {s["name"]: s for s in stages}
+    mode = run["mode"]
+    levels = dict(functional="HOLD", strict="HOLD",
+                  build=indexed.get("Debug build", {}).get("status", "NOT RUN"),
+                  lint=indexed.get("Lint", {}).get("status", "NOT RUN"))
+    if not run["complete"]:
+        return "INCOMPLETE", levels
+    daily = [s for s in stages if s["name"] not in ("Signed APK", "Release baseline")] if mode == "release" else stages
+    ordinary = [c for c in checks if c["kind"] != "artifact"] if mode == "release" else checks
+    native = run.get("schema") == 8
+    options = dict(analytics=analytics, screens=True, android=True, corrected=True, native=native)
+    verdict = host_verdict("full" if mode == "release" else mode, daily, ordinary, functional=True, **options)
+    observed = [t["id"] for t in indexed.get("JVM", {}).get("tests", [])]
+    if verdict.endswith("PASS") and (not observed or sorted(observed) != sorted(run["expected_tests"])):
+        verdict = "HOLD"
+    if native and verdict.endswith("PASS"):
+        for stage, expected in (("Android UI", run.get("expected_android")),
+                                ("Android replay", ["com.fgogotran.overlay.NativeReplayTest#replay"])):
+            evidence = indexed[stage].get("tests", [])
+            if (not expected or sorted(t["id"] for t in evidence) != sorted(expected)
+                    or any(t["status"] != "PASS" for t in evidence)):
+                verdict = "HOLD"
+    functional = "PASS" if verdict.endswith("PASS") else "FAIL" if verdict == "NO-GO" else "HOLD"
+    levels["functional"] = functional
+    ocr, visual = indexed.get("Android OCR", {}), indexed.get("Rendering", {})
+    detection_warn = any(r.get("status") == "WARN" for r in indexed.get("Detection", {}).get("frames", []))
+    if functional == "FAIL" or detection_warn or "FAIL" in (ocr.get("strict"), visual.get("strict")):
+        levels["strict"] = "FAIL"
+    elif (functional == "PASS" and ocr.get("strict") == visual.get("strict") == "PASS"
+          and visual.get("matched") == visual.get("total") and not ocr.get("warned")
+          and all(ocr[m].get("strictExact") == ocr[m]["total"] and ocr[m]["warnings"] == 0
+                  for m in ("manual", "auto", "semi_auto"))):
+        levels["strict"] = "PASS"
+    if mode == "release":
+        release = host_verdict(mode, stages, checks, **options)
+        if release.endswith("PASS") and levels["strict"] != "PASS":
+            release = "NO-GO" if levels["strict"] == "FAIL" else "HOLD"
+        return release, levels
+    return ("FUNCTIONAL PASS" if functional == "PASS" else verdict), levels

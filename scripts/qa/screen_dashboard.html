@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>FgoGotran · PC QA</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#132537;font:15px/1.55 system-ui,"Microsoft JhengHei",sans-serif}
+main{max-width:1550px;margin:auto;padding:25px 3vw}header,nav,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between}h1,h2,h3,p{margin:.45em 0}h1{letter-spacing:-1px}h2{font-size:21px}h3{font-size:16px}small,.muted{color:#536477}
+a{color:#065c86}nav{padding:12px 0}nav a{font-weight:600}section{margin:20px 0}strong{font-weight:650}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.panel,.grid article{background:white;border:1px solid #dbe2e8;border-radius:12px;padding:16px;min-width:0;overflow-wrap:anywhere}
+.grid article p{font-size:13px;color:#425366}.tag{display:inline-block;border-radius:5px;font:700 12px/1.65 system-ui;color:#795210;background:#fff1cd;letter-spacing:.3px;padding:2px 7px}
+.PASS{background:#def5ec;color:#00634b}.FAIL,.NO-GO{background:#ffe5e3;color:#a52425}.NOT,.SKIPPED{color:#5e6877;background:#ebeff2}
+#decision{font-size:21px;padding:7px 19px}select,input,button{padding:8px;border-radius:7px;border:1px solid #c2ced7;font:inherit;background:white;color:inherit;max-width:100%}button{cursor:pointer}
+button:hover,button.active{background:#e1f3fa;border-color:#2186af}.layout{display:grid;grid-template-columns:minmax(218px,24%) 1fr;gap:14px;margin:14px 0}
+#list{max-height:850px;overflow:auto}#list button{display:block;text-align:left;width:100%;font-size:14px;margin-bottom:4px}
+#list .tag{float:right}.views{display:grid;gap:9px;grid-template-columns:1fr 1fr}
+canvas{width:100%;display:block;background:#172534;cursor:zoom-in}canvas:fullscreen{object-fit:contain;cursor:zoom-out}
+#detail{min-width:0}.wide{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{text-align:left;border-bottom:1px solid #dde4eb;vertical-align:top;padding:9px;white-space:pre-line;overflow-wrap:anywhere}
+th{color:#526778}#ocr td{width:38%}#ocr td:first-child{width:21%}#ocr td:last-child{width:9%}
+#ocr.scored td{width:23%;white-space:pre-wrap}#ocr.scored td:first-child{width:16%}#ocr.scored td:last-child{width:15%}
+tr.warning{background:#fff8e5}
+tr.problem{background:#fff4f1}details{margin:10px 0}summary{cursor:pointer;font-weight:600}
+code{font-size:13px}pre{white-space:pre-wrap;font-size:13px}#list small{display:block}
+@media(max-width:840px){.layout,.views{grid-template-columns:1fr}#list{max-height:210px}#detail{padding:10px}}
+</style>
+<main>
+<header><div><strong>FgoGotran　/　PC QA</strong><h1>真實遊戲畫面回歸測試</h1><div id="meta" class="muted"></div></div><span id="decision"></span></header>
+<nav><a href="#screens">畫面重播</a><a href="#matrix">功能驗收</a><a href="../../../real_fgo_screens/index.html">本機圖庫</a><a href="REPORT.md">完整報告</a><a href="results.json">JSON</a></nav>
+<section id="levels" class="grid" hidden></section>
+<div id="metrics" class="grid"></div>
+<details id="previous" class="panel" hidden></details>
+<p class="muted" id="scope">偵測使用完整截圖。桌面版 PP-OCRv6 讀取指定區域，逐字比較含空格、標點和換行。繪製使用固定譯文與標註區域。耗時單位為毫秒，僅反映本機環境。</p>
+<section id="screens"><h2>畫面重播 <small id="total"></small></h2>
+<div class="tools"><input id="query" placeholder="搜尋案例編號或原文"><select id="filter"><option value="">全部狀態</option><option value="FAIL">只看失敗</option><option value="detect">偵測失敗</option><option value="ocr">辨識差異</option><option value="REVIEW">待核准畫面</option><option value="PASS">通過</option></select>
+<select id="kind"><option value="">全部類型</option><option value="choice">選項</option><option value="dialogue">對話</option><option value="negative">無選項對照</option></select></div>
+<div class="layout"><aside id="list"></aside><article id="detail" class="panel"></article></div></section>
+<section id="matrix" class="panel wide"><h2>功能驗收</h2><table><thead><tr><th>案例</th><th>狀態</th><th>本輪驗證</th><th>限制</th></tr></thead><tbody id="checks"></tbody></table></section>
+</main>
+<script>
+const data=/*PAYLOAD*/;
+if(data.native){
+ document.title='FgoGotran · Android QA';
+ document.querySelector('header strong').textContent='FgoGotran　/　Android QA'
+}
+const $=id=>document.getElementById(id), el=(name,text='',cls='')=>{let e=document.createElement(name);e.textContent=text;e.className=cls;return e};
+const tag=s=>el('span',s,'tag '+s);
+$('meta').textContent=[data.version,data.head,data.mode,data.start].join('　·　');
+$('decision').textContent=data.decision;$('decision').className='tag '+data.decision;
+if(data.levels){
+ $('levels').hidden=false;
+ for(const [key,title,note] of [['functional','Functional · 基本功能','日常判定含場景、文字完整性、排版及必要測試'],
+  ['strict','Strict · 嚴格品質','基本功能通過，且正文與基準像素完全相符'],['build','Build · 建置','Debug APK'],['lint','Lint · 靜態檢查','獨立列示，發佈仍須驗收']]){
+  const card=el('article');card.append(tag(data.levels[key]),el('h3',title),el('p',note));$('levels').append(card)
+ }
+ $('filter').querySelector('[value="FAIL"]').textContent='功能失敗';
+ $('filter').querySelector('[value="PASS"]').textContent='功能通過';
+ $('filter').add(new Option('嚴格品質失敗','strict'));
+ $('filter').add(new Option('PNG 像素差異','pixel'));
+}
+for(const m of data.metrics){
+ const box=el('article');box.append(tag(m.status),el('h3',m.name),el('p',m.detail));
+ if(m.timing?.n)box.append(el('small','P50 '+m.timing.p50+'　P95 '+m.timing.p95+'　n='+m.timing.n));
+ if(m.failed.length)box.append(el('p',m.failed.join(' · ')));$('metrics').append(box)
+}
+if(data.previous){
+ const prev=data.previous,box=$('previous');box.hidden=false;
+ const summary=Object.entries(prev.counts).map(([k,v])=>k+' 改變 '+v.changed.length+' / '+v.n).join('　');
+ box.append(el('summary','與上輪比較　'+summary),el('p',prev.start+' · '+prev.head+'　僅列相同原圖、標註與版本。上輪結果不作核准基準。'));
+ for(const [name,v] of Object.entries(prev.counts))if(v.changed.length)box.append(el('p',name+'　'+v.changed.join(' · ')));
+ for(const [name,[p50,p95]] of Object.entries(prev.times))box.append(el('p',name+'　P50 變化 '+p50+' ms　P95 變化 '+p95+' ms'));
+}
+for(const c of data.coverage){
+ const tr=el('tr'),td=el('td');td.append(tag(c.status));tr.append(el('td',c.id+' '+c.title),td,el('td',c.verified),el('td',c.limits));$('checks').append(tr)
+}
+if(data.android&&!data.native){
+ $('scope').textContent='Android 日服劇情掃描 · Robolectric SDK 34 · Windows CPU。AUTO、半自動背景及手動使用 App 原始碼，正文逐字比較。備援最多重播同一張圖三次。桌面原始 OCR 只供診斷。繪製獨立使用固定譯文。耗時為 PC 毫秒。';
+ $('filter').add(new Option('桌面原始差異','raw'))
+}
+if(data.corrected){
+ $('scope').textContent=data.native?
+  'Android 原生重播。OCR 比較掃描正文與修正文字，WARN 逐項列出。繪製使用固定譯文。最終顯示圖為 Android 合成的 JPEG，像素比較只使用透明 PNG。未核准的 Android 基準列為待審，功能判定另按實際字型、文字完整性、位置與顏色檢查。耗時單位為毫秒。':
+  'Android 日服劇情掃描 · Robolectric SDK 34 · Windows CPU。原始與修正列出逐字相符數，驗收另允許指定全半形、日文空格和長橫線長度差異。WARN 計入驗收，逐項列出原因。靜態圖最多重播三次，桌面 OCR 僅供診斷。繪製獨立使用固定譯文。耗時為 PC 毫秒。';
+ $('filter').querySelector('[value="ocr"]').textContent='辨識失敗';
+ $('filter').add(new Option('辨識提醒（WARN）','warn'));
+ if(data.native)$('filter').add(new Option('場景提醒（WARN）','WARN'));
+ $('filter').add(new Option('Android 修正','corrected'));
+ $('filter').add(new Option('掃描原文差異','before'));
+}
+function scored(c){return data.android?c.android:c.ocr}
+function hasDiff(c){return scored(c).some(x=>data.corrected?x.status==='FAIL':x.edits)}
+function status(c){
+ const s=[c.detection.status,...scored(c).map(r=>r.status),...c.views.map(v=>v.status)];
+ if(data.android&&c.labels!==c.android.filter(r=>r.mode==='MANUAL').length)s.push('BLOCKED');
+ if((!data.native&&c.labels!==c.ocr.length)||c.variants!==c.views.length)s.push('BLOCKED');
+ return ['FAIL','BLOCKED','REVIEW'].find(v=>s.includes(v))||
+  (c.detection.status==='WARN'||(!data.levels&&s.includes('WARN'))?'WARN':'PASS')
+}
+function strictStatus(c){
+ if(c.detection.status==='WARN')return 'FAIL';
+ if(status(c)!=='PASS')return status(c);
+ const checks=[...c.android,...c.views].map(r=>r.strict);
+ if(checks.includes('FAIL'))return 'FAIL';
+ return checks.every(s=>s==='PASS')?'PASS':'HOLD'
+}
+function load(path){return new Promise((resolve,reject)=>{const i=new Image;i.onload=()=>resolve(i);i.onerror=reject;i.src=path})}
+function viewport(w,h){const scale=Math.min(w/1920,h/1080);return [Math.round((w-1920*scale)/2),Math.round((h-1080*scale)/2),Math.round(1920*scale),Math.round(1080*scale)]}
+async function picture(parent,title,c,v,overlay){
+ const box=el('div');box.append(el('h3',title));parent.append(box);
+ try{
+  const img=await load(c.source),w=v?.width||img.width,h=v?.height||img.height;
+  const canvas=el('canvas');canvas.width=w;canvas.height=h;canvas.title='按一下切換全螢幕';
+  const ctx=canvas.getContext('2d');
+  if(img.width===w&&img.height===h)ctx.drawImage(img,0,0);
+  else ctx.drawImage(img,...viewport(img.width,img.height),...viewport(w,h));
+  if(overlay)ctx.drawImage(await load(overlay),0,0);
+  canvas.onclick=()=>document.fullscreenElement?document.exitFullscreen():canvas.requestFullscreen();
+  box.append(canvas)
+ }catch{box.append(el('p','找不到本機圖片'))}
+}
+function show(c){
+ const panel=$('detail');panel.replaceChildren();
+ for(const b of $('list').children)b.classList.toggle('active',b.dataset.id===c.id);
+ const d=c.detection,top=el('div','','tools');
+ top.append(el('h2',c.id),tag(status(c)),el('strong','選項 '+(d.actual??'—')+' / 預期 '+c.count),el('small',c.size.join(' × ')));
+ if(data.levels)top.append(el('small','Strict'),tag(strictStatus(c)));
+ panel.append(top,el('p','候選框　'+(d.raw||'無')+'　　菱形形狀 '+(d.diamond??'—')+'　　菱形線索 '+(d.diamondEvidence??'—')+'　　姓名框 '+(d.namePlate||'無'),'muted'));
+ if(d.attempts){
+  for(const [mode,target,attempts,body] of [['AUTO',d.target,d.attempts,d.autoSource],['半自動背景',d.semiTarget,d.semiAttempts,d.semiSource]]){
+   if(!attempts)continue;
+   panel.append(el('p',mode+' 預期 '+target+'　實際 '+attempts.map(x=>x.result+(x.fallback?'（備援）':'')).join(' → ')));
+   if(body&&Object.keys(body).length){
+    const source=el('details');source.open=d.status==='FAIL';source.append(el('summary',mode+' 場景原文（保留注音）'),el('pre',JSON.stringify(body,null,2)));panel.append(source)
+   }
+  }
+ }
+ if(d.issues?.length)panel.append(el('p',d.issues.join(' · '),'tag '+d.status));
+ if(data.native&&c.labels){
+  if(c.kind==='choice'&&c.labels===c.count)
+   panel.append(el('p','本例只標註選項。背景對話與姓名不參與譯文渲染驗收。','muted'));
+  if(c.display){
+   const screen=el('details');screen.open=true;
+   screen.append(el('summary','Android 最終顯示畫面 · JPEG'));
+   picture(screen,'', {...c,source:c.display},null);panel.append(screen)
+  }else panel.append(el('p','缺少 Android 最終顯示畫面','tag FAIL'))
+ }
+ const select=el('select'),slot=el('div');
+ for(const v of c.views)select.append(new Option(v.variant+'  ·  '+v.status+(v.delta?' · PNG Δ':''),v.variant));
+ function change(){
+  const v=c.views.find(v=>v.variant===select.value);
+  const grid=el('div','','views');slot.replaceChildren(grid);picture(grid,'原圖',c,null);
+  if(!v){slot.append(el('small',c.labels?'缺少渲染結果。':'這張畫面只有偵測驗證。'));return}
+  if(v.path)picture(grid,'本次渲染',c,v,'screens/'+v.path);
+  if(v.reference)picture(grid,'已核准基準',c,v,'../../../real_fgo_screens/baselines/'+(data.native?'android/':'')+v.key+'.png');
+  if(v.diff)picture(grid,'像素差異',c,v,'screens/'+v.diff);
+  slot.append(el('p',v.width+' × '+v.height+'　字級 '+v.fonts.join(' / ')+' px　顏色 '+v.colors.join(' · ')));
+  if(data.levels)slot.append(el('p','字型 '+v.faces.join(' / ')),el('small','繪製功能 '),tag(v.status),el('small','　嚴格品質 '),tag(v.strict));
+  if(v.bodyFontPx)slot.append(el('p','對話字級　標準 '+v.normalBodyFontPx.toFixed(1)+' px → 本次 '+v.bodyFontPx.toFixed(1)+' px'));
+  slot.append(el('p',v.issues.join(' · ')||v.warning||(v.reference?'差異 '+v.delta+' px':'尚未核准基準圖'),'muted'));
+  const more=el('details');more.append(el('summary','位置與文字範圍'),el('pre',JSON.stringify(v.regions,null,2)));slot.append(more)
+ }
+ if(c.views.length)panel.append(select);panel.append(slot);select.onchange=change;change();
+ function tableFor(rows){
+  const jp=data.corrected&&rows===c.android;
+  const table=el('table','',jp?'scored':''),head=el('tr');
+  for(const k of jp?['區域','標準原文','掃描正文','Android 修正後','驗收']:['區域','標準原文','實際正文','差異字數'])head.append(el('th',k));table.append(head);
+  for(const r of rows){
+   const tr=el('tr','',r.status==='FAIL'?'problem':r.status==='WARN'?'warning':''),actual=el('td',r.actual||'∅');
+   if(r.source&&r.source!==r.actual){const extra=el('details');extra.append(el('summary','含注音原文'),el('p',r.source));actual.append(extra)}
+   tr.append(el('td',(r.mode?r.mode+' ':'')+r.region),el('td',r.expected),actual);
+   if(jp){
+    const verdict=el('td');verdict.append(tag(r.status),el('div',r.reason),el('small','差異 '+r.edits+' → '+r.correctedEdits+' 字'));
+    if(data.levels)verdict.append(el('div','Strict '+r.strict,'muted'));
+    tr.append(el('td',r.corrected||'∅'),verdict)
+   }else tr.append(el('td',r.edits));
+   table.append(tr)
+  }
+  return table
+ }
+ if(scored(c).length){const main=tableFor(scored(c));main.id='ocr';panel.append(el('h3',data.corrected?'Android 日文修正與驗收':data.android?'Android 掃描正文逐字比較':'OCR 逐字比較'),main)}
+ if(data.android&&!data.native&&c.ocr.length){
+  const raw=el('details');raw.append(el('summary','桌面原始 OCR（僅供診斷）'),tableFor(c.ocr));panel.append(raw)
+ }
+}
+function filter(){
+ const q=$('query').value.toLowerCase(),s=$('filter').value,k=$('kind').value;
+ const chosen=data.cases.filter(c=>(!k||k===c.kind)&&(!s||s===status(c)||(s==='detect'&&c.detection.status==='FAIL')||
+  (s==='strict'&&strictStatus(c)==='FAIL')||(s==='pixel'&&c.views.some(v=>v.delta>0))||
+  (s==='raw'&&c.ocr.some(r=>r.edits))||(s==='ocr'&&hasDiff(c))||(s==='warn'&&c.android.some(r=>r.status==='WARN'))||
+  (s==='before'&&c.android.some(r=>r.edits))||(s==='corrected'&&c.android.some(r=>r.actual!==r.corrected))||
+  (s==='REVIEW'&&c.views.some(v=>v.status==='REVIEW'||v.strict==='REVIEW')))&&(c.id+' '+c.ocr.concat(c.android).map(r=>[r.expected,r.actual,r.corrected].join(' ')).join(' ')).toLowerCase().includes(q));
+ chosen.sort((a,b)=>rank(a)-rank(b)||a.id.localeCompare(b.id));
+ $('total').textContent=chosen.length+' / '+data.cases.length;$('list').replaceChildren();$('list').scrollTop=0;
+ for(const c of chosen){const b=el('button');b.dataset.id=c.id;b.append(tag(status(c)),el('strong',c.id),el('small',c.views.length?c.views.length+' 個渲染版本':'僅偵測'));if(data.levels&&strictStatus(c)!=='PASS')b.append(el('small','Strict '+strictStatus(c)));b.onclick=()=>show(c);$('list').append(b)}
+ if(chosen.length)show(chosen[0]);else $('detail').textContent='沒有符合條件的畫面'
+}
+function rank(c){return c.detection.status==='FAIL'?0:({FAIL:1,BLOCKED:2,REVIEW:3,WARN:4,PASS:5})[status(c)]}
+for(const id of ['query','filter','kind'])$(id).oninput=filter;
+filter()
+</script></html>

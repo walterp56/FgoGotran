@@ -189,6 +189,67 @@ class FixedChoiceLayoutSelectionTest {
     }
 
     @Test
+    fun `long dashes across both anchors keep the whole first plate on dark backgrounds`() {
+        for ((width, height) in listOf(2340 to 1080, 1366 to 768, 1280 to 720, 2560 to 1440, 2048 to 1536)) {
+            val layout = FgoViewportLayout.regionsForScreen(width, height).choiceSlotLayouts[1]
+            val slot = layout.first()
+            val scale = FgoViewportLayout.viewportScaleForScreen(width, height)
+            // REG-024: the dashes at y=318..324 leave 56% and 51% dark in the two anchors.
+            val top = slot.top + (68 * scale).roundToInt()
+            val fixture = buildFixture(width, height, backgroundColor = DARK_FILL, plates = layout) { pixels, stride, _, _ ->
+                for (y in top until top + (7 * scale).roundToInt()) {
+                    for (x in slot.left until slot.right) {
+                        val fraction = (x - slot.left).toFloat() / slot.width()
+                        if (fraction in 0.132f..0.237f || fraction in 0.753f..0.868f) {
+                            pixels[y * stride + x] = WHITE_BG
+                        }
+                    }
+                }
+            }
+            assertTrue(detector.mayContainChoiceButtons(fixture.bitmap, fixture.regions.choiceSearch, fixture.pixels))
+            assertDetectedLayout(fixture, layout)
+        }
+    }
+
+    @Test
+    fun `a full width bright divider still splits dark bands at bevel thickness`() {
+        val slot = FgoViewportLayout.regionsForScreen(2340, 1080).choiceSlotLayouts[1].first()
+        val fixture = buildFixture(bands = listOf(slot)) { pixels, stride, _, _ ->
+            for (y in slot.top + 65 until slot.top + 71) {
+                for (x in slot.left until slot.right) pixels[y * stride + x] = WHITE_BG
+            }
+        }
+        val raw = detector.detectChoiceButtons(fixture.bitmap, fixture.regions.choiceSearch, fixture.pixels)
+        assertEquals(2, raw.size)
+        assertTrue(raw.all { it.height() < slot.height() * 0.8f })
+    }
+
+    @Test
+    fun `partial darkness cannot join bands across an oversized text gap`() {
+        val slot = FgoViewportLayout.regionsForScreen(2340, 1080).choiceSlotLayouts[1].first()
+        val fixture = buildFixture(plates = listOf(slot)) { pixels, stride, _, _ ->
+            for (y in slot.top + 60 until slot.top + 70) {
+                for (x in slot.left + 195 until slot.left + 345) pixels[y * stride + x] = WHITE_BG
+            }
+        }
+        val raw = detector.detectChoiceButtons(fixture.bitmap, fixture.regions.choiceSearch, fixture.pixels)
+        assertTrue(raw.none { it.height() >= slot.height() * 0.8f })
+    }
+
+    @Test
+    fun `bright streak at the plate edge cannot extend the normal gap`() {
+        val slot = FgoViewportLayout.regionsForScreen(2340, 1080).choiceSlotLayouts[1].first()
+        val fixture = buildFixture(bands = listOf(slot)) { pixels, stride, _, _ ->
+            // Same left dark ratio as a centered dash, but no dark margin on the outside.
+            for (y in slot.top + 64 until slot.top + 71) {
+                for (x in slot.left + 29 until slot.left + 159) pixels[y * stride + x] = WHITE_BG
+            }
+        }
+        val raw = detector.detectChoiceButtons(fixture.bitmap, fixture.regions.choiceSearch, fixture.pixels)
+        assertEquals(2, raw.size)
+    }
+
+    @Test
     fun `real choice plate with long white text and floating button occluding right edge still passes`() {
         val regions = FgoViewportLayout.regionsForScreen(2340, 1080)
         val layout = regions.choiceSlotLayouts[0] // 1-choice

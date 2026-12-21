@@ -1,84 +1,54 @@
-# FgoGotran Android 電腦端 QA
+# FgoGotran Android 全量 QA
 
-這套工具只在電腦上執行。無需手機、Android Emulator、FGO、翻譯 API Key 或 Azure 帳戶。啟動器不操作 ADB、不安裝 APK、不下載缺少的依賴。執行 QA 與發版、簽署和發佈分開。若專案內有 AGENTS.md 及 .agents/app-qa-manager.md，可用聊天指令。只有此手冊的 checkout 也可直接執行腳本。
-
-## 如何執行
-
-在專案根目錄使用 PowerShell。**不加 `-Run` 只顯示計劃。** 請讓同一個工作目錄一次只執行一輪建置和測試。
-
-| 聊天指令 | 本機驗收範圍 | 通過時 |
-|---|---|---|
-| `run app qa quick` | 指定範圍的 JVM 測試，預設 core | QUICK PASS |
-| `run app qa full` | 全部 Debug JVM 測試，含 Robolectric、固定場景重播，以及 Debug APK 建置與 Lint | FULL PASS |
-| `run app qa release` | full 加本機 Git 基準比較及已簽署正式 APK 靜態查驗 | RELEASE CHECK PASS |
+說「跑 QA」或 `run app qa`，執行一次下列指令。省略 `-Run` 只預覽計畫。
 
 ```powershell
-.\scripts\run-app-qa.ps1 -Mode full
-.\scripts\run-app-qa.ps1 -Mode quick -Area voice -Run
-.\scripts\run-app-qa.ps1 -Mode full -Run
-.\scripts\run-app-qa.ps1 -Mode release -CompareTo $previousRelease -SignedApk $ownerApk -Run
+.\scripts\run-app-qa.ps1 -Run
 ```
 
-quick 可選 `core`、`ui`、`ocr`、`story`、`voice`、`subtitles`、`translation`、`analytics`。實際套件見 [AREAS](../../scripts/qa/app_qa.py)。跨模組修改建議跑 full。直接用 Python 時，可執行 `python -B -X utf8 scripts/qa/app_qa.py --mode full --run`。舊版裝置參數已停用，所有模式都不會自動切換到實機。
+每輪只跑一套 Full。PC 負責離線建置、JVM 補充測試、Lint、資料核對與產生報告。Android Studio Emulator 執行 Android 測試及真實遊戲圖庫。沒有 quick 或 release 模式。正式 App 修正、核准基準、線上翻譯測試與發布各自需要授權。
 
-release 的 `$previousRelease` 須為已確認的上次正式版本本機 Git ref，`$ownerApk` 須為擁有者提供的正式 APK 路徑，旁邊要有對應的 `output-metadata.json`。兩者都不會上傳。缺少資料可先跑 full。靜態檢查核對版本、套件、編譯後的統計標記、簽章有效性及 SHA-256。簽署者信任、APK 與原始碼的來源關係、升級和啟動仍需另行核實。嚴禁代改統計或簽署設定。
+## 環境與隔離
 
-### Analytics
+- Windows、Android Studio JBR、Android SDK platform 34、platform-tools、emulator、cmdline-tools/latest、`system-images;android-35;google_apis_playstore_tablet;x86_64` 和硬體加速。SDK 依序讀取 ANDROID_HOME、ANDROID_SDK_ROOT、%LOCALAPPDATA%\Android\Sdk。事先備妥 Gradle、Robolectric 本機快取、Python、Pillow 和 NumPy。QA 不下載依賴。
+- 使用 `build/qa-avd/FgoGotran_QA_35.avd`，連線埠 5584，4 核、4096 MB、420 dpi。首次會建立。每項 adb 操作鎖定該模擬器並核對名稱及完整路徑。若其他裝置佔用、映像不符或仍有網路，停止裝置操作。已啟動的專用 AVD 保持開機，本輪自行啟動的會關閉。請勿在此 AVD 存放私人資料或安裝正式 App。一次只執行一輪。
+- `-PfgoAndroidQa=true` 啟用獨立 Debug 產物、`com.fgogotran.qa`、測試 APK 和 `com.fgogotran.replay`。只在專用 AVD 設定飛航模式、旋轉、動畫、懸浮與無障礙權限，每階段清除 QA App 資料並安裝本機詞庫及翻譯資源。測試 APK 不得具有 INTERNET 權限。不讀金鑰、不啟動 FGO、不連線至模型或 CDN。
+- 原圖、含原圖的重播 APK、測試資料與報告均只留在本機。請勿上傳。一般建置不納入 QA 來源或圖庫。
 
-`quick -Area analytics`、full 和 release 同時要求 JVM 合約及兩組本機 Node.js 測試通過。請準備 Node.js 24，無需 npm、AWS SDK 或雲端憑證。兩組測試從 [Lambda](../../AWS/Lambda/) 以合成資料模擬接收、DynamoDB、排程與指標。缺少套件或測試會攔下驗收。舊 schema 2 報表沿用原先判定。測試無法確認正式 IAM、AWS 容量或手機耗電。
+## 新增回歸畫面
 
-## 本機環境
+圖庫位於專案根目錄 `real_fgo_screens/`，已受 Git 忽略。新 checkout 須另行還原。要新增失敗案例，將原圖放入 `inbox/`，要求 Agent 整理標註，核對後再收錄。
 
-- 需 Git、Python 3.10+ 標準庫、Android SDK 及現有 Gradle 快取。PowerShell 優先使用本機 Codex Python，可用 `-Python` 指定。專案的 gradle-daemon-jvm.properties 要求 JetBrains JDK 21。啟動器依序檢查 JAVA_HOME、Android Studio 的 JBR、Gradle 的 jdks、~/.jdks 及 PATH，僅為本輪子程序選擇相容版本。release 另需 apkanalyzer 和 apksigner。
-- 先備妥與 `gradle/wrapper/gradle-wrapper.properties` 相符的 Gradle 發行版及編譯依賴。啟動器使用 GRADLE_USER_HOME（預設 ~/.gradle）內已解壓的 wrapper 發行版，啟用 `--offline`，停用 SDK 和 Java 工具鏈自動下載。快取不足時列出阻礙，另行準備環境。
-- Robolectric 使用 ~/.m2/repository/org/robolectric/android-all-instrumented 已快取的 JAR。僅 QA 指定的 [初始化腳本](../../scripts/qa/host.init.gradle) 將本機索引交給測試 JVM 並限制其主機名稱解析。保留 localhost，供劇情包下載測試使用。這不提供作業系統層級的網路封鎖。若要驗證完全斷網，請在已隔離且備有快取的電腦執行。
-- 測試子程序設定 `FGO_HOST_QA=1`，忽略既有評測輸入、錄製回覆與自訂匯出位置。使用[合成三語資料](../../app/src/test/resources/qa/general-prompt-cases.json)。請求樣本輸出在 `app/build/reports/qa/`，不依賴本機 tools 資料。不要提交本機紀錄或私密資訊。
+1. 只將無翻譯覆蓋的遊戲原圖放到 `inbox/`。每輪只掃 inbox 和既有清單。`scripts/qa/screen_library.py --discover` 是另行要求的素材盤點，會搜尋 Downloads 內符合 FateGO 命名的截圖及錄影，以及專案 video/ 內的 MP4。影片只記錄參照。相簿截圖及其他檔名的原圖請放入 inbox/。
+2. 以 SHA-256 完整去重，相似群組只協助目視檢查。新素材只有 review 狀態，絕不能自行推斷正確答案。已被 FgoGotran 改寫的對話、姓名、選項、LOG、局部翻譯、標線或來源不明者一律不入測。未遮文字的懸浮鍵可以保留。
+3. 人工核對 `cases/index.json`，以穩定 ID、原圖 SHA、`source=native-game`、預期按鈕數及可選的姓名框與菱形標籤建案。在 `cases/required.json` 登記 ID 和 SHA。範圍 `choice-count` 只能用於無選項的對照畫面。對話與選項一律使用 `annotated`。範圍 `annotated` 另需 regions 陣列，每區含 id、box、逐字 text、lines 的文字及位置、三語 translations。box 使用原圖像素的左上右下、右下不含。固定譯文是排版素材，不代表正式譯名或線上品質。
+4. `sequences/index.json` 按時間列出 ID、SHA 和每格位置。各組使用相同解析度、互不重複的圖片。播放器收到整串索引後由模擬器點按換圖，每格重新核對擷取像素及選項框。
+5. `REG-023` 和 `REG-023-GALLERY` 要找出同一長句的兩個選項。`REG-024` 和 `REG-024-B` 的首句兩側有長橫線，同樣必須偵測兩個按鈕。不能把模型讀出兩行當成按鈕偵測成功。對話完成判定同時記錄嚴格菱形及 `diamondEvidence`。僅有備援證據時，以同張圖重播三次，須經 App 穩定性及 OCR 檢查得出 `Waiting → Waiting → Ready` 才通過。
 
-## 案例與證據
+## 判讀結果
 
-[功能驗收](TEST_MATRIX.md) 及 [歷史回歸](REGRESSION_CASES.md) 保留完整玩家需求。[本機對照表](HOST_CASES.tsv) 列出每個 ID 可自動核對的部分和限制。full 和 release 都會報告所有 ID。
+先開 `build/qa/<版本>-<短SHA>-full-<UTC>/index.html` 看原圖、Android 實際合成畫面、各語言與字級變體、辨識差異及失敗 ID。`REPORT.md` 有各階段與 Lint 明細，`checks.tsv` 對應 JVM 案例，`results.json` 保存完整判定。缺資料、漏測或環境失敗不可判定通過。
 
-| 類型 | 通過條件 |
-|---|---|
-| behavior | 本輪所有指定測試方法均通過，只涵蓋列明的邏輯、模擬回覆、SQLite 或繪製行為 |
-| source | 原始碼或資源斷言通過，只能證明接線或字串等靜態條件 |
-| artifact | 只在 release 核對正式 APK，其他模式列為 NOT RUN |
-| external | 真實服務、實機效能、升級等皆列為 NOT RUN，不計入本機必要條件 |
+- **Functional** 檢查選項數量、順序與座標、對話、姓名框、菱形、必要文字、Android UI 與 JVM 測試、實際合成顯示、渲染文字完整性、字體、顏色、字級及範圍。日文修正、標點等價與輕微假名差異另列。結束碼 0 為功能通過，1 為 NO-GO，2 為 HOLD 或執行未完成。
+- 局部假名誤讀只列 WARN 的條件為字數相同、同一類假名替換、所在行至少四字、每八個日文字容許一處且每區最多兩處。姓名不套用。選項若辨識成另一條已標註答案仍失敗。這是完整性檢查，無法判斷語意。
+- 僅限已核對 SHA-256 的 NEG-209 跳過確認視窗。AUTO 或半自動在嚴格菱形可見時只讀出背景對話與可選姓名，記為場景 WARN，Functional 可通過，Strict 仍失敗。必須維持零個劇情選項。誤報選項、菱形證據不一致或其他對照圖誤判仍為 FAIL。
+- JVM 必測清單同時盤點 `app/src/test/java` 和 `app/src/testDebug/java`，逐項對照 `:app:testDebugUnitTest` 的結果。缺漏或額外項目都會阻止通過。
+- **Strict** 另要求各模式 OCR 原始與修正後的正文逐字一致、無警告，及核准的全部原生 PNG 像素吻合。缺少 Android 基準時標示待審。舊 PC 圖不會成為 Android 基準。新候選圖在本輪 `screens/renders/`，每張對應 `screens/results.json` 的 ID 和 variant。只有收到批准才可另行存入 `real_fgo_screens/baselines/android/<ID>/<variant>.png` 並用 `screen_typography.py <本輪screens路徑> --native` 核對索引。該工具只在已批准的圖逐張匹配且索引尚不存在時建立 `cases/typography-android.json`。
+- **Build / Lint** 獨立列示。建置失敗或 Lint 未正常執行會阻止功能通過。Lint 成功執行時依當輪 XML 另判，必須報告所有錯誤。
+- **涵蓋邊界** 包括設定、LOG、章節目錄、詞庫、快取、字幕與語音的離線流程。目錄使用本機回覆。測試以實際 Accessibility 擷取 JP 畫面，暫停自動輪詢，逐次呼叫正式 App 三種模式的掃描方法。手動模式以辨識所得區域和固定繁中譯文實際上屏，另用標註獨立驗證多語渲染。靜態圖重試與播放器換圖無法驗證真實遊戲動畫、轉場延遲、懸浮觸控轉送、真機相容性、即時收音、雲端語音或翻譯品質。
 
-例如召喚字幕以合成 OCR 行和固定時間重播 A/B → B/C → D/E，檢查晚到回覆和末句。雙語測試用本機字型與點陣圖檢查逐行顯示。翻譯錯誤測試用 Ktor 模擬 HTTP 狀態和回覆內容。這些測試不證明 Android 截圖權限、原生 OCR 辨識率、實際手機畫面或模型翻譯品質。
+## Lint 例外
 
-## 結果
+僅 Full QA 採用 [FULL_LINT_EXCEPTIONS](../../scripts/qa/app_qa.py) 中於 `62da862` 核對的四處 Error。每處限一次。行號只用來定位本輪原始碼，增刪前面的行不影響判定。規則、專案相對路徑、欄位、報告與原始碼中的程式碼，以及所在類別與函式宣告都必須吻合。類別宣告本身的例外只限檔案頂層。
 
-每輪建立 `build/qa/<版本>-<短SHA>-<模式>-<UTC>/`。先看 `REPORT.md` 的判定和未通過項目，再按需看 `checks.tsv` 的方法證據和 `results.json`。原始快照在 `run.json`。測試時間包括 JVM 初始化等成本，不能換算成手機上屏延遲。JVM 細節另見 `app/build/reports/tests/testDebugUnitTest/`。
-
-### Lint 判定
-
-- **full** 仍執行完整的 `:app:lintDebug`。僅此輪的 Lint 子程序交由 QA 依本輪目錄內的 `lint-results-debug.xml` 判定。報告保留原始錯誤數，逐項標示「⚠ 既有例外」或「攔截」。FULL PASS 可能仍有已核對的錯誤。
-- **release** 使用原本的 Gradle 規則和 `app/build/reports/lint-results-debug.xml`，任何 Error 或 Fatal 都會攔截。直接執行 Gradle 也不套用 full 例外。quick 不跑 Lint。
-- **所有模式** 都不放行 Gradle 執行失敗。缺少必要的 XML 或無法解析時不可通過。舊報告保留當時的判定。
-
-僅 full 採用 [FULL_LINT_EXCEPTIONS](../../scripts/qa/app_qa.py) 中於 `62da862` 核對的四處 Error。每處限一次，規則、專案相對路徑、行、欄和該行程式碼必須吻合。位置移動、重複出現、新錯誤或嚴重性升為 Fatal 都會攔截。例外清單須經人工核對與批准，修正後移除相應條目。
+找不到原始碼、宣告或程式碼改變、同一例外重複出現、單筆含多個位置、新錯誤或嚴重性升為 Fatal 都會攔截。已知例外仍列出本輪實際行號。新增例外須經人工核對與批准，修正後移除相應條目。
 
 | 規則 | 核對位置 |
 |---|---|
-| WrongCall | DialoguePlaybackView.kt 第 220 行 |
-| WrongConstant | DialogueSubtitleOverlay.kt 第 173 行 |
-| AppCompatCustomView | DialoguePlaybackView.kt 第 14 行、RubyTextView.kt 第 17 行 |
-
-### 結束碼
-
-- **結束碼 0** 只表示本次電腦端範圍通過。沒有手機不會阻礙驗收。任何通過結果都不授權發版。
-- **結束碼 1** 表示 NO-GO。先區分程式錯誤、建置或工具失敗，保留第一筆失敗及可重現條件。
-- **結束碼 2** 表示 HOLD、未完成或檢查前置條件失敗。缺少必要結果、意外跳過或工作目錄狀態改變不可算通過。四個依賴外部評測資料的選填方法會明列 SKIPPED。任何實際失敗仍會攔截通過。
-
-`review app qa <run>` 唯讀檢視報告。要從原始快照重新產生報告，可使用下方指令。這不重新測試。新版 schema 2 會重建 `checks.tsv`，手動改表不能改判結果。舊版 schema 1 仍使用原本的裝置與人工證據規則。
-
-```powershell
-.\scripts\run-app-qa.ps1 -Mode report -RunDir $existingRunDirectory -Run
-```
+| WrongCall | `DialoguePlaybackView.drawBaseContent` 內的 `super.onDraw(canvas)` |
+| WrongConstant | `DialogueSubtitleOverlay.CaptionView.buildLayout` 內的 `.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)` |
+| AppCompatCustomView | `DialoguePlaybackView` 繼承 `ImageView`、`RubyTextView` 繼承 `TextView` 的兩處類別宣告 |
 
 ## 維護
 
-新增案例時保留舊 ID，並同步填寫 HOST_CASES.tsv。每項必須標明驗證範圍和限制。測試方法以 `類別名#方法名` 表示，保留 Kotlin 方法名內的空格，省略反引號，多個方法用半形直線分隔。更新必須同時調整工具測試中的案例總數。若使用新的 JUnit 宣告形式，先核對方法探索及實際 XML 名稱，避免遺漏或誤報。
-
-只驗證 QA 工具時使用 `python -B -X utf8 scripts/qa/test_qa_tools.py`。它使用暫存合成資料並封鎖外部指令，不執行 App 測試。
+修改測試後可用 `python -B -X utf8 -m unittest discover -s scripts/qa -p "test_*.py"` 驗證工具。Android 測試方法會自動盤點，新增 JVM 場景時同步更新 HOST_CASES.tsv。只讀舊結果直接開啟報告。需要從既有快照重建報告時執行 `.\scripts\run-app-qa.ps1 -Mode report -RunDir $existingRunDirectory -Run`，不連線裝置。舊版報告保留原判定規則。

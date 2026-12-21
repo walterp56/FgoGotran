@@ -284,6 +284,10 @@ class SettingsWorkflowUiTest {
     }
 
     @Test fun guideIsActionFirstAndStorySearchRestoresCategory() = withActivity { activity ->
+        OfflineStoryCatalog.run(activity) { offline -> verifyGuideAndStorySearch(activity, offline) }
+    }
+
+    private fun verifyGuideAndStorySearch(activity: MainActivity, offline: Boolean) {
         fun text(id: Int) = compose.onNodeWithText(activity.getString(id))
         text(R.string.home_guide).performScrollTo().performClick()
         text(R.string.guide_quick_start).assertIsDisplayed()
@@ -298,6 +302,13 @@ class SettingsWorkflowUiTest {
         val chapter = runBlocking { repo.storyChapterId.first() }
         val enabled = runBlocking { repo.storyChapterDbEnabled.first() }
         text(R.string.home_story_library_title).performScrollTo().performClick()
+        if (offline) {
+            compose.waitUntil(10_000) {
+                val library = activity.storyChapterRepository
+                library.catalogState.value.chapters.any { it.chapterId == OfflineStoryCatalog.CHAPTER_ID } &&
+                    library.announcementsState.value.loaded
+            }
+        }
         val list = compose.onNode(hasScrollToIndexAction() and
             SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
         list.performScrollToKey("search")
@@ -311,6 +322,10 @@ class SettingsWorkflowUiTest {
         text(R.string.story_library_clear_search).performClick()
         list.performScrollToKey("filters")
         category.assertIsSelected()
+        if (offline) {
+            list.performScrollToKey(OfflineStoryCatalog.CHAPTER_ID)
+            compose.onNodeWithText(OfflineStoryCatalog.TITLE).assertIsDisplayed()
+        }
         list.performScrollToIndex(0)
         if (chapter.isNotBlank()) {
             compose.onNodeWithContentDescription(activity.getString(R.string.story_library_switch_title)).assertExists()

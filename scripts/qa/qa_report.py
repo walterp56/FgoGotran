@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import analytics_qa
-from host_cases import evaluate, host_verdict
+from host_cases import evaluate, host_verdict, screen_verdicts
 
 STATUSES = ("PASS", "FAIL", "PARTIAL", "BLOCKED", "SKIPPED", "NOT RUN")
 TIMING_FIELDS = ("scenario", "setup", "pair", "stage", "baseline_ms", "candidate_ms")
@@ -183,6 +183,8 @@ def host_summary(folder, run, checks):
     lines = ["", "## 電腦端驗收", "",
              "本輪只驗證列出的本機行為、原始碼規則或 APK 靜態資訊。未操作手機、模擬器、FGO 或真實服務。",
              "不代表通過實機驗收或獲准發佈。完整測試方法及證據見 [checks.tsv](checks.tsv)。", ""]
+    if run.get("schema") == 8:
+        lines[3] = "以下為 JVM 補充證據。模擬器驗收及未通過項目請見上方 Android UI、重播、OCR 與渲染。"
     if checks:
         for kind, title in (("behavior", "行為與重播"), ("source", "僅原始碼或資源"),
                             ("artifact", "正式 APK 靜態查驗"), ("external", "範圍外")):
@@ -205,17 +207,24 @@ def host_summary(folder, run, checks):
 
 def render(folder):
     run = json.loads((folder / "run.json").read_text(encoding="utf-8"))
-    host = run.get("schema") in (2, 3)
+    host = run.get("schema") in (2, 3, 4, 5, 6, 7, 8)
+    levels = {}
     if host:
         stages = run["stages"]
         checks = evaluate(run["mode"], run["cases"], stages)
         times, visual = [], {}
-        analytics = run["schema"] == 3 and analytics_qa.required(run["mode"], run.get("area"))
-        decision = host_verdict(run["mode"], stages, checks, analytics=analytics) if run["complete"] else "INCOMPLETE"
-        observed = [t["id"] for s in stages if s["name"] == "JVM" for t in s.get("tests", [])]
-        if decision.endswith("PASS") and (not run["expected_tests"]
-                                         or sorted(observed) != sorted(run["expected_tests"])):
-            decision = "HOLD"
+        analytics = 3 <= run["schema"] <= 7 and analytics_qa.required(run["mode"], run.get("area"))
+        screens = run["schema"] >= 4 and (run["mode"] != "quick" or run.get("screens"))
+        if screens and run["schema"] >= 7:
+            decision, levels = screen_verdicts(run, checks, analytics)
+        else:
+            decision = host_verdict(run["mode"], stages, checks, analytics=analytics, screens=screens,
+                                    android=screens and run["schema"] >= 5,
+                                    corrected=run["schema"] >= 6) if run["complete"] else "INCOMPLETE"
+            observed = [t["id"] for s in stages if s["name"] == "JVM" for t in s.get("tests", [])]
+            if decision.endswith("PASS") and (not run["expected_tests"]
+                                             or sorted(observed) != sorted(run["expected_tests"])):
+                decision = "HOLD"
     elif run.get("schema", 1) == 1:
         checks = read_checks(folder, run["cases"])
         times = paired_times(folder / "timings.csv")
@@ -227,9 +236,11 @@ def render(folder):
     else:
         raise ValueError("Unsupported QA report format")
     results = dict(run, decision=decision, cases=checks, timings=times, visual=visual)
+    if levels:
+        results["levels"] = levels
     write_json(folder / "results.json", results)
     lines = [
-        f"# FgoGotran {'PC ' if host else ''}QA · {decision}", "",
+        f"# FgoGotran {'Android ' if run.get('schema') == 8 else 'PC ' if host else ''}QA · {decision}", "",
         f"{run['version']} · {run['mode']} {run.get('area') or ''} · {run['started']} · `{run['head']}`", "",
         f"比較基準 {run['baseline'] or '未指定'} · 工作目錄變更 {len(run['dirty'])} 項。",
         "只採計本輪證據，通過不代表完成發佈。", "",
@@ -240,6 +251,55 @@ def render(folder):
     for apk in run.get("debug", []):
         lines.append(f"| {apk['variant']} | SHA-256 | {apk['sha256']} |")
     if host:
+        if screens:
+            from screen_dashboard import dashboard
+            try:
+                dashboard(folder, results)
+                lines.extend(["", "[真實遊戲畫面與測試明細](index.html)", ""])
+            except (ValueError, OSError, KeyError, TypeError, AttributeError) as error:
+                if decision.endswith("PASS"):
+                    decision = "HOLD"
+                    if levels:
+                        levels.update(functional="HOLD", strict="HOLD")
+                    lines[0] = "# FgoGotran PC QA · HOLD"
+                results.update(decision=decision, dashboard_error=type(error).__name__)
+                write_json(folder / "results.json", results)
+                lines.extend(["", "儀表板資料不完整，請檢查本機 screens 目錄。", ""])
+            if levels:
+                level_summary = " · ".join(f"{k.upper()} {v}" for k, v in levels.items())
+                print(level_summary)
+                lines[2:2] = [f"**{level_summary}**", "",
+                              "日常驗收看 Functional，Lint 獨立列示。Strict 另要求 Android 修正前後正文逐字相符、"
+                              "無辨識提醒、全部 PNG 像素一致。發佈另有檢查。", ""]
+                for stage in stages:
+                    if stage["name"] == "Rendering" and stage.get("pixelChanges"):
+                        lines.extend(["- 像素差異 · " + ", ".join(stage["pixelChanges"]), ""])
+            if run["schema"] >= 6:
+                lines.extend(["Android 日服劇情掃描分別記錄原始及日文修正後的逐字相符數。驗收允許指定格式等價，"
+                              "WARN 計入驗收，原因見下方。桌面 OCR 僅作診斷，靜態重播無法證明實機時序。", ""])
+            elif run["schema"] == 5:
+                lines.extend(["Android 日服劇情重播以手動、半自動背景和 AUTO 掃描產出的正文逐字驗收。"
+                              "桌面原始 OCR 僅作診斷。備援使用同張原圖重播，無法證明實機時序。", ""])
+            for stage in stages:
+                if stage["name"] == "Android OCR" and stage.get("warningDetails"):
+                    for case, region, reason in stage["warningDetails"]:
+                        lines.append(f"- Android OCR WARN · {case} · {region} · {reason}")
+                elif stage["name"] == "Android OCR" and stage.get("warned"):
+                    lines.append("- Android OCR 換行提醒 · " + ", ".join(stage["warned"]))
+                if stage["name"] == "Android OCR" and stage.get("failed"):
+                    lines.append("- Android OCR 文字差異 · " + ", ".join(stage["failed"]))
+                for row in stage.get("frames", []):
+                    if row["status"] != "PASS":
+                        detail = f"選項預期 {row['expected']}，偵測 {row['actual']}"
+                        if row.get("attempts"):
+                            detail += " · AUTO " + row["target"] + " / " + " → ".join(
+                                a["result"] for a in row["attempts"])
+                        if row.get("semiAttempts"):
+                            detail += " · 半自動背景 " + row["semiTarget"] + " / " + " → ".join(
+                                a["result"] for a in row["semiAttempts"])
+                        if "strict diamond shape" in row["issues"]:
+                            detail += f" · 菱形形狀 {row['diamond']} · 菱形線索 {row.get('diamondEvidence')}"
+                        lines.append(f"- {row['id']} · {row['status']} · {detail} · {cell(' / '.join(row['issues']))}")
         for stage in stages:
             if stage["name"] != "Lint" or not stage.get("findings"):
                 continue

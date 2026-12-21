@@ -84,6 +84,7 @@ doc/
 !/doc/qa/HOST_CASES.tsv
 
 # Local artifacts and research assets
+/real_fgo_screens/
 /docs/*
 image/
 app/release/
