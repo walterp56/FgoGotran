@@ -429,7 +429,20 @@ private class PaddleOcrRuntime(
             }
             FgoLogger.debug(tag, "PaddleOCR choice punctuation: recovered=${recovery.recoveredCount}, " +
                 "positionRetries=$positionRetries, unresolved=${recovery.unresolvedSourceIndices.size}")
-            recovery.lines.map { OcrTextLine(it.text,
+            val singleMaskRecovery = SingleSolidMaskRecovery.recoverChoices(
+                pixels = choices.pixels,
+                width = choices.width,
+                height = choices.height,
+                buttons = choices.analysis,
+                lines = recovery.lines
+            )
+            if (singleMaskRecovery.recoveredMasks > 0) {
+                FgoLogger.debug(
+                    tag,
+                    "PaddleOCR choice single solid masks: recovered=${singleMaskRecovery.recoveredMasks}, extraModelRuns=0"
+                )
+            }
+            singleMaskRecovery.lines.map { OcrTextLine(it.text,
                 Rect(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom), it.confidence,
                 characterPositions = if (choices.emphasisDots.isNotEmpty()) it.tokens.map { token ->
                     OcrCharacterPosition(token.text, token.centerX) } else emptyList()) }
@@ -507,7 +520,24 @@ private class PaddleOcrRuntime(
                 FgoLogger.debug(tag, "PaddleOCR reference marks: runs=${referenceMarks.runs.size}, " +
                     "recoveredSymbols=${referenceRecovery.recoveredSymbols}, extraModelRuns=0")
             }
-            referenceRecovery.lines.map { line -> OcrTextLine(line.text, line.bounds.toRect(), line.confidence,
+            val singleMaskRecovery = if (originalDialoguePixels != null) {
+                SingleSolidMaskRecovery.recoverDialogue(
+                    pixels = originalDialoguePixels,
+                    width = bitmap.width,
+                    height = bitmap.height,
+                    components = mainComponents,
+                    lines = referenceRecovery.lines
+                )
+            } else {
+                SingleSolidMaskRecovery.DialogueResult(referenceRecovery.lines, 0)
+            }
+            if (singleMaskRecovery.recoveredMasks > 0) {
+                FgoLogger.debug(
+                    tag,
+                    "PaddleOCR dialogue single solid masks: recovered=${singleMaskRecovery.recoveredMasks}, extraModelRuns=0"
+                )
+            }
+            singleMaskRecovery.lines.map { line -> OcrTextLine(line.text, line.bounds.toRect(), line.confidence,
                 dialogueRow = if (separatedDialogue) DialogueRubyLayout.mainRow(line.bounds.centerY, bitmap.height) else null,
                 characterPositions = if (separatedDialogue || annotationCleanup?.emphasisDots?.isNotEmpty() == true) line.tokens.map { OcrCharacterPosition(it.text, it.centerX) } else emptyList()) }
         }
