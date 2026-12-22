@@ -1,5 +1,6 @@
 package com.fgogotran.overlay
 
+import android.annotation.SuppressLint
 import com.fgogotran.text.EmphasisText
 import android.content.Context
 import android.graphics.Canvas
@@ -14,6 +15,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
 /** Native text layout with ruby decorations; line height, padding and body baselines stay native. */
+@SuppressLint("AppCompatCustomView") // Programmatic overlay TextView on minSdk 30; must match sibling TextView metrics in HistoryOverlayPanel.
 internal class RubyTextView(context: Context) : TextView(context) {
     private var ruby = RubyRenderText.Text("")
     private var decoration: Drawable? = null

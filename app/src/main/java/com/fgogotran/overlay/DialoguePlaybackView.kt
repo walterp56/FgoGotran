@@ -1,5 +1,6 @@
 package com.fgogotran.overlay
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
@@ -12,6 +13,7 @@ import android.widget.ImageView
 import com.fgogotran.util.observeResponse
 
 /** Keeps the existing ImageView/window and full-frame coordinates, animating dialogue patches only. */
+@SuppressLint("AppCompatCustomView") // Programmatic WindowManager overlay on minSdk 30; never XML-inflated or AppCompat-themed.
 internal class DialoguePlaybackView(context: Context) : ImageView(context) {
     private val controller = DialoguePlaybackController()
     private val tapGate = DialoguePlaybackTapGate()
@@ -200,7 +202,8 @@ internal class DialoguePlaybackView(context: Context) : ImageView(context) {
                 choiceClip.offset(paddingLeft.toFloat(), paddingTop.toFloat())
                 canvas.clipOutRect(choiceClip)
             }
-            drawBaseContent(canvas)
+            super.onDraw(canvas)
+            drawPlaybackOverlay(canvas)
             canvas.restore()
             observeResponse {
                 if (drawable != null && alpha > 0f && (playback == null || visibleEnd > 0)) {
@@ -222,8 +225,7 @@ internal class DialoguePlaybackView(context: Context) : ImageView(context) {
         }
     }
 
-    private fun drawBaseContent(canvas: Canvas) {
-        super.onDraw(canvas)
+    private fun drawPlaybackOverlay(canvas: Canvas) {
         canvas.save()
         canvas.translate(paddingLeft.toFloat(), paddingTop.toFloat())
         canvas.concat(imageMatrix)

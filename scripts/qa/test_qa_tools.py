@@ -223,98 +223,39 @@ class TestHelpers(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             unit_result(self.folder, 0, 0)
 
-    def test_reviewed_lint_errors_only_allowed_once_in_full(self):
-        path = self.folder / "lint-results-debug.xml"
-        issues = ET.Element("issues")
-        for rule, file, column, code in sorted(app_qa.FULL_LINT_EXCEPTIONS):
-            lines = (ROOT / file).read_text(encoding="utf-8-sig").splitlines()
-            line = str(next(i for i, row in enumerate(lines, 1) if row.strip() == code))
-            issue = ET.SubElement(issues, "issue", id=rule, severity="Error", errorLine1=code)
-            ET.SubElement(issue, "location", file=str(ROOT / file), line=line, column=column)
-        ET.SubElement(issues, "issue", id="UnusedResources", severity="Warning")
-        ET.ElementTree(issues).write(path)
-        result = app_qa.lint_result(path, 0, "full")
-        self.assertEqual("PASS", result["status"])
-        self.assertEqual(4, len(result["errors"]))
-        self.assertEqual(1, result["warnings"])
-        self.assertTrue(all(f["allowed"] for f in result["findings"]))
-        self.assertNotIn(str(ROOT), json.dumps(result, ensure_ascii=False))
-        self.assertEqual("FAIL", app_qa.lint_result(path, 1, "full")["status"])
-        strict = app_qa.lint_result(path, 0, "release")
-        self.assertEqual("FAIL", strict["status"])
-        self.assertFalse(any(f["allowed"] for f in strict["findings"]))
-        issues.append(issues[0])
-        ET.ElementTree(issues).write(path)
-        self.assertEqual("FAIL", app_qa.lint_result(path, 0, "full")["status"])
-
-    def test_lint_follows_lines_but_not_other_classes_or_functions(self):
-        path = self.folder / "lint-results-debug.xml"
-        relative = "app/src/main/java/com/fgogotran/overlay/DialoguePlaybackView.kt"
-        source = self.folder / relative
-        source.parent.mkdir(parents=True)
-        code = "super.onDraw(canvas)"
-        original = ('internal class DialoguePlaybackView(context: Context) : ImageView(context) {\n'
-                    '    private fun drawBaseContent(canvas: Canvas) {\n'
-                    '        super.onDraw(canvas)\n    }\n}\n')
-
-        def check(content, duplicate=False):
-            source.write_text(content, encoding="utf-8")
-            issues = ET.Element("issues")
-            for i, line in enumerate(content.splitlines(), 1):
-                if line.strip() == code:
-                    issue = ET.SubElement(issues, "issue", severity="Error", id="WrongCall", errorLine1=line)
-                    ET.SubElement(issue, "location", file=relative, line=str(i), column="15")
-                    if duplicate:
-                        ET.SubElement(issue, "location", file=relative, line=str(i), column="15")
-            ET.ElementTree(issues).write(path)
-            with patch.object(app_qa, "ROOT", self.folder):
-                return app_qa.lint_result(path, 0, "full")
-
-        shifted = ('// } shifted lines\n/* { */\n' + original.replace(
-            '        super.', '        val marker = "}"\n        super.'))
-        self.assertEqual(check(original)["status"], "PASS")
-        moved = check(shifted)
-        self.assertEqual(moved["status"], "PASS")
-        self.assertEqual(moved["findings"][0]["line"], "6")
-        for changed in (original.replace("drawBaseContent", "other"),
-                        original.replace("DialoguePlaybackView", "OtherView"),
-                        original.replace("canvas: Canvas", "canvas: Canvas, extra: Int"),
-                        original.replace(code, code + "\n        " + code),
-                        original.replace(code, "/*\n        " + code + "\n        */")):
-            with self.subTest(source=changed):
-                self.assertEqual(check(changed)["status"], "FAIL")
-        self.assertEqual(check(original, duplicate=True)["status"], "FAIL")
-
-    def test_changed_lint_finding_or_missing_evidence_never_passes(self):
+    def test_lint_blocks_all_errors_and_fatals_without_exceptions(self):
         path = self.folder / "lint-results-debug.xml"
         self.assertEqual("BLOCKED", app_qa.lint_result(path, 0, "full")["status"])
+        self.assertEqual("FAIL", app_qa.lint_result(path, 1, "full")["status"])
         path.write_text("<unrelated/>")
         with self.assertRaises(ValueError):
             app_qa.lint_result(path, 0, "full")
-        source = self.folder / "app/src/main/java/com/fgogotran/overlay/DialoguePlaybackView.kt"
-        source.parent.mkdir(parents=True)
-        guard = patch.object(app_qa, "ROOT", self.folder)
-        guard.start()
-        self.addCleanup(guard.stop)
-        sample = ('<issues><issue severity="Error" id="WrongCall" errorLine1="        super.onDraw(canvas)">'
-                  '<location file="app/src/main/java/com/fgogotran/overlay/DialoguePlaybackView.kt" '
-                  'line="3" column="15"/></issue></issues>')
-        path.write_text(sample)
-        self.assertEqual("FAIL", app_qa.lint_result(path, 0, "full")["status"])
-        source.write_text("internal class DialoguePlaybackView(context: Context) : ImageView(context) {\n"
-                          "    private fun drawBaseContent(canvas: Canvas) {\n"
-                          "        super.onDraw(canvas)\n    }\n}\n")
-        self.assertEqual("PASS", app_qa.lint_result(path, 0, "full")["status"])
-        for before, after in (('line="3"', 'line="4"'), ('line="3"', 'line="0"'), ('line="3"', ''),
-                              ("15", "16"), ("overlay/", "other/"),
-                              ("canvas", "other"), ("Error", "Fatal"), ("WrongCall", "NewRule"),
-                              ("</issues>", '<issue severity="Error" id="Other"/></issues>')):
-            with self.subTest(change=after):
-                path.write_text(sample.replace(before, after))
-                self.assertEqual("FAIL", app_qa.lint_result(path, 0, "full")["status"])
-        path.write_text(sample)
-        source.write_text(source.read_text().replace("super.onDraw(canvas)", "super.draw(canvas)"))
-        self.assertEqual("FAIL", app_qa.lint_result(path, 0, "full")["status"])
+
+        issues = ET.Element("issues")
+        ET.SubElement(issues, "issue", id="UnusedResources", severity="Warning")
+        ET.ElementTree(issues).write(path)
+        clean = app_qa.lint_result(path, 0, "full")
+        self.assertEqual("PASS", clean["status"])
+        self.assertEqual([], clean["errors"])
+        self.assertEqual(1, clean["warnings"])
+        self.assertTrue(clean["executed"])
+        self.assertEqual("FAIL", app_qa.lint_result(path, 1, "full")["status"])
+
+        for severity in ("Error", "Fatal"):
+            issues = ET.Element("issues")
+            issue = ET.SubElement(issues, "issue", id="WrongCall", severity=severity,
+                                  errorLine1="        super.onDraw(canvas)")
+            ET.SubElement(issue, "location",
+                          file=str(ROOT / "app/src/main/java/com/fgogotran/overlay/DialoguePlaybackView.kt"),
+                          line="203", column="13")
+            ET.ElementTree(issues).write(path)
+            result = app_qa.lint_result(path, 0, "full")
+            self.assertEqual("FAIL", result["status"])
+            self.assertEqual(["WrongCall"], result["errors"])
+            self.assertEqual([dict(id="WrongCall",
+                                   file="app/src/main/java/com/fgogotran/overlay/DialoguePlaybackView.kt",
+                                   line="203", severity=severity, allowed=False)], result["findings"])
+            self.assertNotIn(str(ROOT), json.dumps(result, ensure_ascii=False))
 
     def test_analytics_requires_both_node_stages(self):
         self.assertTrue(analytics_qa.required("quick", "analytics"))

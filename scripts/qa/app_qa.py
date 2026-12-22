@@ -91,60 +91,6 @@ def unit_result(directory, start_ns, rc, expected=()):
         if seen else f"Gradle exit {rc} · no fresh JUnit results"))
 
 
-# Reviewed at 62da862. Each full-only exception covers one occurrence.
-# Keys retain the exact rule, path, column and statement. Values are the
-# enclosing Kotlin declarations, outermost first. Class declarations are top-level.
-_SRC = "app/src/main/java/com/fgogotran/"
-_PLAYBACK = "internal class DialoguePlaybackView(context: Context) : ImageView(context) {"
-FULL_LINT_EXCEPTIONS = {
-    ("WrongCall", _SRC + "overlay/DialoguePlaybackView.kt", "15", "super.onDraw(canvas)"): (
-        _PLAYBACK, "private fun drawBaseContent(canvas: Canvas) {"),
-    ("WrongConstant", _SRC + "dialoguesubtitle/DialogueSubtitleOverlay.kt", "35",
-     ".setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)"): (
-        "class DialogueSubtitleOverlay(private val context: Context) {",
-        "private class CaptionView(context: Context) : View(context) {",
-        "private fun buildLayout(text: String, size: Float, geometry: DialogueSubtitleRenderGeometry, "
-        "targetLocale: String): CaptionLayout {"),
-    ("AppCompatCustomView", _SRC + "overlay/DialoguePlaybackView.kt", "57", _PLAYBACK): (),
-    ("AppCompatCustomView", _SRC + "overlay/RubyTextView.kt", "49",
-     "internal class RubyTextView(context: Context) : TextView(context) {"): (),
-}
-
-
-# Ignore braces in comments and literals while retaining source line numbers.
-_KOTLIN_NON_CODE = re.compile(
-    r'//[^\n]*|/\*.*?\*/|""".*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
-
-
-def _reviewed_lint_site(file, line, code, declarations):
-    """Use the reported line to locate the finding in this checkout, never as its identity."""
-    if not re.fullmatch(r"[1-9][0-9]{0,8}", line):
-        return False
-    try:
-        text = file.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError):
-        return False
-    index = int(line) - 1
-    lines = text.split("\n")
-    if index >= len(lines) or lines[index].strip() != code:
-        return False
-    clean = _KOTLIN_NON_CODE.sub(lambda m: "\n" * m[0].count("\n"), text).split("\n")
-    if clean[index].strip() != code:
-        return False
-    # Only the reviewed single-line headers may enclose a finding. A different
-    # overload, nested function or extra block requires another review.
-    scopes = []
-    for row in clean[:index]:
-        for brace in re.finditer(r"[{}]", row):
-            if brace[0] == "{":
-                scopes.append(row[:brace.end()].strip())
-            elif scopes:
-                scopes.pop()
-            else:
-                return False
-    return tuple(scopes) == declarations
-
-
 def lint_result(path, rc, mode):
     if not path.is_file():
         return dict(status="FAIL" if rc else "BLOCKED", detail=f"Gradle exit {rc} · no lint XML")
@@ -153,7 +99,6 @@ def lint_result(path, rc, mode):
                                   ("Fatal", "Error", "Warning", "Information", "Informational", "Ignore")
                                   for e in root):
         raise ValueError("Unexpected lint XML")
-    remaining = FULL_LINT_EXCEPTIONS.copy() if mode == "full" else {}
     findings = []
     for issue in root:
         if issue.get("severity") not in ("Error", "Fatal"):
@@ -165,22 +110,14 @@ def lint_result(path, rc, mode):
         file = (ROOT / source).resolve()
         relative = file.relative_to(ROOT).as_posix() if file.is_relative_to(ROOT) else "?"
         line = loc.get("line", "?")
-        code = issue.get("errorLine1", "").strip()
-        key = (issue.get("id", "?"), relative, loc.get("column", "?"), code)
-        allowed = (issue.get("severity") == "Error" and len(locations) == 1 and key in remaining
-                   and _reviewed_lint_site(file, line, code, remaining[key]))
-        if allowed:
-            del remaining[key]
-        findings.append(dict(id=key[0], file=relative, line=line, severity=issue.get("severity"),
-                             allowed=allowed))
+        findings.append(dict(id=issue.get("id", "?"), file=relative, line=line,
+                             severity=issue.get("severity"), allowed=False))
     warnings = sum(e.get("severity") == "Warning" for e in root)
-    allowed_count = sum(f["allowed"] for f in findings)
-    blocking = len(findings) - allowed_count
+    blocking = len(findings)
     report = path.name if mode == "full" else "app/build/reports/lint-results-debug.xml"
-    note = f"⚠ full 既有例外 {allowed_count} · " if allowed_count else ""
     return dict(status="FAIL" if rc or blocking else "PASS",
                 detail=f"Gradle exit {rc} · {len(findings)} errors · {warnings} warnings · "
-                       f"{note}攔截 {blocking} · {report}",
+                       f"攔截 {blocking} · {report}",
                 errors=[f["id"] for f in findings], findings=findings, warnings=warnings, executed=rc == 0)
 
 

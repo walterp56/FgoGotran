@@ -34,20 +34,8 @@
 - 僅限已核對 SHA-256 的 NEG-209 跳過確認視窗。AUTO 或半自動在嚴格菱形可見時只讀出背景對話與可選姓名，記為場景 WARN，Functional 可通過，Strict 仍失敗。必須維持零個劇情選項。誤報選項、菱形證據不一致或其他對照圖誤判仍為 FAIL。
 - JVM 必測清單同時盤點 `app/src/test/java` 和 `app/src/testDebug/java`，逐項對照 `:app:testDebugUnitTest` 的結果。缺漏或額外項目都會阻止通過。
 - **Strict** 另要求各模式 OCR 原始與修正後的正文逐字一致、無警告，及核准的全部原生 PNG 像素吻合。缺少 Android 基準時標示待審。舊 PC 圖不會成為 Android 基準。新候選圖在本輪 `screens/renders/`，每張對應 `screens/results.json` 的 ID 和 variant。只有收到批准才可另行存入 `real_fgo_screens/baselines/android/<ID>/<variant>.png` 並用 `screen_typography.py <本輪screens路徑> --native` 核對索引。該工具只在已批准的圖逐張匹配且索引尚不存在時建立 `cases/typography-android.json`。
-- **Build / Lint** 獨立列示。建置失敗或 Lint 未正常執行會阻止功能通過。Lint 成功執行時依當輪 XML 另判，必須報告所有錯誤。
+- **Build / Lint** 獨立列示。建置失敗或 Lint 未正常執行會阻止功能通過。Lint 成功執行時依當輪 XML 另判，零例外，任何 Error 或 Fatal 都會攔截並列出明細。
 - **涵蓋邊界** 包括設定、LOG、章節目錄、詞庫、快取、字幕與語音的離線流程。目錄使用本機回覆。測試以實際 Accessibility 擷取 JP 畫面，暫停自動輪詢，逐次呼叫正式 App 三種模式的掃描方法。手動模式以辨識所得區域和固定繁中譯文實際上屏，另用標註獨立驗證多語渲染。靜態圖重試與播放器換圖無法驗證真實遊戲動畫、轉場延遲、懸浮觸控轉送、真機相容性、即時收音、雲端語音或翻譯品質。
-
-## Lint 例外
-
-僅 Full QA 採用 [FULL_LINT_EXCEPTIONS](../../scripts/qa/app_qa.py) 中於 `62da862` 核對的四處 Error。每處限一次。行號只用來定位本輪原始碼，增刪前面的行不影響判定。規則、專案相對路徑、欄位、報告與原始碼中的程式碼，以及所在類別與函式宣告都必須吻合。類別宣告本身的例外只限檔案頂層。
-
-找不到原始碼、宣告或程式碼改變、同一例外重複出現、單筆含多個位置、新錯誤或嚴重性升為 Fatal 都會攔截。已知例外仍列出本輪實際行號。新增例外須經人工核對與批准，修正後移除相應條目。
-
-| 規則 | 核對位置 |
-|---|---|
-| WrongCall | `DialoguePlaybackView.drawBaseContent` 內的 `super.onDraw(canvas)` |
-| WrongConstant | `DialogueSubtitleOverlay.CaptionView.buildLayout` 內的 `.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)` |
-| AppCompatCustomView | `DialoguePlaybackView` 繼承 `ImageView`、`RubyTextView` 繼承 `TextView` 的兩處類別宣告 |
 
 ## 維護
 

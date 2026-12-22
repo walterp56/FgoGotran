@@ -4276,8 +4276,8 @@ class FgoAccessibilityService : AccessibilityService() {
 
     /** Follow only the colour of the first name characters, not colourful artwork farther right. */
     private fun measureNameGlyphBounds(source: Bitmap, box: Rect, text: String): NameInkBounds? {
-        val bounds = Rect(box).apply { intersect(0, 0, source.width, source.height) }
-        if (bounds.width() <= 0 || bounds.height() <= 0) return null
+        val bounds = Rect(box)
+        if (!bounds.intersect(0, 0, source.width, source.height) || bounds.width() <= 0 || bounds.height() <= 0) return null
         val width = bounds.width()
         val height = bounds.height()
         val pixels = IntArray(width * height)
@@ -4862,8 +4862,8 @@ class FgoAccessibilityService : AccessibilityService() {
         scope: FgoStoryTextPalette.Scope
     ): List<BaseSpan> {
         if (mainText.isBlank() || mainBounds.width() <= 1 || mainBounds.height() <= 1) return emptyList()
-        val bounds = Rect(mainBounds).apply { intersect(0, 0, source.width, source.height) }
-        if (bounds.width() <= 1 || bounds.height() <= 1) return emptyList()
+        val bounds = Rect(mainBounds)
+        if (!bounds.intersect(0, 0, source.width, source.height) || bounds.width() <= 1 || bounds.height() <= 1) return emptyList()
 
         val width = bounds.width()
         val height = bounds.height()
