@@ -44,6 +44,12 @@ from the actual source inventory.
   [Atlas event index](https://apps.atlasacademy.io/db/JP/events),
   [Atlas API](https://api.atlasacademy.io), and the raw script URLs that Atlas
   publishes.
+- **Approved MuMu gap-fill is the only non-Atlas body source.** When Atlas lists
+  an open-section script but has no body yet, the assistant first asks for the
+  scoped `approve mumu gap-fill` approval, then runs the local root-MuMu
+  capture described in [gap_fill/README.md](gap_fill/README.md). Verified
+  snapshots live in ignored work storage; `prepare` uses them only for
+  Atlas-missing bodies and records explicit provenance.
 - **Atlas is not the rights holder.** It is an index and reference service. FGO
   story text, characters, audio, and artwork remain the property of their
   respective rights holders.
@@ -164,12 +170,18 @@ handoff record. These paths use `80639` only as the reference event; substitute
 the approved `<event-id>`, `main-<war-id>`, or
 `interlude-<quest-id>`. Chocolate chapters use
 `chocolate-<servantId>` and follow the same work-folder shape.
+When an event war exposes the same titled story under both a canonical quest and
+an alternate duplicate quest, only the canonical occurrence is kept;
+`source-inventory.json` records the excluded quest IDs under
+`excluded_duplicate_quests`.
 
 Maintenance commands: `stage` stops after the source handoff, `inventory`
 writes metadata only, and `build <chapter-id> <local-source-dir>` re-converts
 already-staged sources without downloading. `main-501` and
 `interlude-91100102` are valid chapter IDs for the same commands. Do not source
-JP script text from any provider other than Atlas.
+JP script text from any provider other than Atlas, except through the
+approval-gated MuMu gap-fill snapshot documented in
+[gap_fill/README.md](gap_fill/README.md).
 
 The converter handles the line-based speaker, dialogue, choice, ruby, and
 template syntax exercised by the fixtures, plus the markup Atlas publishes in

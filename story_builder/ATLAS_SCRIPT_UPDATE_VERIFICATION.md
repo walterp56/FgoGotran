@@ -159,6 +159,31 @@ missing_script_ids
 
 Pin the translation job to that `war_id` + `jp_hash` + `data_ver`.
 
+### Gap-fill handoff when Atlas is incomplete
+
+An incomplete Atlas check is not the end of the workflow. Run the read-only
+planner so the missing scope is explicit:
+
+```powershell
+node story_builder/gap-fill.mjs plan <chapter-id>
+```
+
+The planner enumerates the same manifest and body checks and separates
+`actionable_missing_script_ids` (open sections) from future placeholders. If it
+returns `needs_mumu_approval: true`, report the exact missing IDs and ask for
+`approve mumu gap-fill`. Only after that approval may the MuMu root capture be
+recorded and run:
+
+```powershell
+node story_builder/gap-fill.mjs approve <chapter-id> --gap-fingerprint <fp>
+node story_builder/gap-fill.mjs capture <chapter-id> --gap-fingerprint <fp>
+```
+
+The captured bodies live in a verified local snapshot under
+`work/gap-fill/<chapter-id>/`; they do not change the Atlas revision or pretend
+to have come from Atlas. Normal `prepare` uses them only where Atlas has no
+body and records their provenance. See [gap_fill/README.md](gap_fill/README.md).
+
 ---
 
 ## 5. Runnable checker

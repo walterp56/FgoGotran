@@ -8,13 +8,19 @@ result in chat, and stops at each approval gate.
 ```text
 event, main-story, interlude, or chocolate servant name
   → assistant identifies the chapter and checks its release scope
+  → verify Atlas completeness; if an open section is missing scripts:
+      ask `approve mumu gap-fill` → capture and verify the missing bodies
   → approve tsv → prepare and validate TSV
   → approve translation → translate, review and report verified range
   → approve db → update catalog, build and verify locally, then stop
   → approve publish only for an explicitly requested publication
 ```
 
-## Three mandatory gates
+## Three mandatory gates plus a conditional gap-fill gate
+
+When Atlas lists a script for a currently open section but its body is missing,
+run the gap-fill preflight before asking for `approve tsv`. The conditional gate
+and its exact approval scope are defined in step 4 of Gate 1 below.
 
 ### Gate 1 — Chapter → TSV
 
@@ -48,7 +54,31 @@ Assistant:
    For a new event or main chapter, check the release scope and
    [verify Atlas scripts](ATLAS_SCRIPT_UPDATE_VERIFICATION.md). If the known
    scripts are present but finality is uncertain, keep `progressing`.
-4. If the match is clear, asks:
+4. **Atlas completeness preflight (before asking for `approve tsv`).** Run:
+
+   ```powershell
+   node story_builder/gap-fill.mjs plan <chapter-id>
+   ```
+
+   - If `needs_mumu_approval` is false and `next_gate` is `approve tsv`, ask for
+     `approve tsv` as usual.
+   - If `needs_mumu_approval` is true, report the missing script IDs and
+     required bundles, and stop by asking for **`approve mumu gap-fill`**.
+     Do not run `gap-fill approve`, `gap-fill capture`, or `adb root` before the
+     user explicitly approves that plan's scope.
+   - After `approve mumu gap-fill`, run
+     `node story_builder/gap-fill.mjs approve <chapter-id> --gap-fingerprint <fp>`
+     and then
+     `node story_builder/gap-fill.mjs capture <chapter-id> --gap-fingerprint <fp>`.
+     If capture returns `needs_download`, ask the user to open the relevant
+     story normally in MuMu and retry the same approved scope. If the scope
+     changed, run `plan` again and ask for fresh approval. Do not continue to
+     `approve tsv` until capture verifies or the user chooses to wait for Atlas.
+   - If `next_gate` is `wait_for_release` (future placeholders only) or
+     `blocked_bundle_mapping`, explain the blocker and stop.
+   - The gap approval is only for the listed capture scope. It does not grant
+     `approve tsv`, translation, DB, or publication approval.
+5. If the match is clear, asks:
 
 ```text
 Reply `approve tsv` to prepare the TSV.
@@ -59,6 +89,10 @@ chooses an ID.
 
 On `approve tsv`, assistant:
 
+- run the normal prepare; verified bodies under `work/gap-fill/<chapter-id>/`
+  are used automatically when Atlas cannot supply a missing body. Report local
+  provenance and any Atlas/local conflict. Do not hand-stage files from a
+  download directory.
 - for an existing daily pack, preserve the prior work and stage the fresh
   inventory separately as described in [section 10](NEW_CHAPTER_RUNBOOK.md#10-day-by-day-re-release)
 - for a new pack, run `story-library.mjs prepare <event-id>` for an event,
@@ -170,6 +204,7 @@ Skip DB creation. Report the unchanged pack digest and exact menu diff.
 | User reply | Meaning |
 |---|---|
 | `approve tsv` | Prepare TSV |
+| `approve mumu gap-fill` | Approve one scoped, single-use MuMu root read from the gap plan just shown |
 | `approve translation` | Start translation and finish the clean batches |
 | `approve db` | Build/package the DB |
 | `approve publish` | Explicit publication authorization |
@@ -219,6 +254,9 @@ Next: reply `approve publish` or stop here
 
 - Never retranslate `event-80639` as part of this flow.
 - Never apply old response files after a policy change.
+- Never run `gap-fill approve`/`capture` or `adb root` before the user explicitly
+  approves the displayed gap-fill plan. Never use MuMu gap-fill on a non-local
+  ADB endpoint, a phone, or a personal account instance.
 - Never merge batches without a clean `check`.
 - Never delete the installed chapter before the new DB is verified.
 - Never expose story scripts in chat or commit them.

@@ -7,6 +7,7 @@ import { parseTsv } from './lib/story-catalog.mjs';
 import { dialogueSizeOf, stripDialogueMarker } from './lib/dialogue-size.mjs';
 import { extractRawScriptMeta } from './lib/fgo-script-meta.mjs';
 import { approxS2T } from './lib/glossary-matcher.mjs';
+import { loadGapFillSources } from './lib/gap-fill.mjs';
 
 const atlas = 'https://api.atlasacademy.io';
 const atlasEventIndex = atlas + '/export/JP/nice_event.json';
@@ -45,7 +46,57 @@ function scriptUrl(scriptId, value) {
   return url.href;
 }
 
-function warOccurrences(war, { questTypes = null } = {}) {
+/**
+ * Some event wars expose the same story twice under a second "alternate" quest
+ * id. Keep the canonical quest (the one referenced by progression when
+ * possible; otherwise the lower id) and record the excluded duplicate.
+ */
+export function canonicalQuestsForWar(war, { questTypes = null } = {}) {
+  const quests = (war.spots ?? []).flatMap((spot) => spot.quests ?? [])
+    .filter((quest) => !questTypes || questTypes.has(quest.type));
+  const referenced = new Set();
+  for (const quest of quests) {
+    for (const condition of quest.releaseConditions ?? []) {
+      if (condition?.type === 'questClear') referenced.add(condition.targetId);
+    }
+  }
+  const groups = new Map();
+  for (const quest of quests) {
+    const hasScripts = (quest.phaseScripts ?? []).some((phase) =>
+      (phase.scripts ?? []).some((script) => script.scriptId && script.scriptId !== 'NONE'));
+    if (!hasScripts) continue;
+    const signature = JSON.stringify([
+      String(quest.name ?? ''),
+      (quest.phaseScripts ?? []).map((phase) => [
+        phase.phase,
+        (phase.scripts ?? []).map((script) => script.scriptId),
+      ]),
+    ]);
+    const group = groups.get(signature) ?? [];
+    group.push(quest);
+    groups.set(signature, group);
+  }
+  const excluded = [];
+  const excludedIds = new Set();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const ordered = [...group].sort((a, b) =>
+      Number(referenced.has(b.id)) - Number(referenced.has(a.id)) || a.id - b.id);
+    const kept = ordered[0];
+    for (const quest of ordered.slice(1)) {
+      excludedIds.add(quest.id);
+      excluded.push({
+        quest_id: quest.id,
+        kept_quest_id: kept.id,
+        script_ids: [...new Set((quest.phaseScripts ?? []).flatMap((phase) =>
+          (phase.scripts ?? []).map((script) => script.scriptId)))].sort(),
+      });
+    }
+  }
+  return { quests: quests.filter((quest) => !excludedIds.has(quest.id)), excluded };
+}
+
+function warOccurrences(war, { questTypes = null, questSelection = null } = {}) {
   const occurrences = [];
   if (war.scriptId && war.scriptId !== 'NONE') {
     occurrences.push({
@@ -53,8 +104,8 @@ function warOccurrences(war, { questTypes = null } = {}) {
       script_id: war.scriptId, script_url: scriptUrl(war.scriptId, war.script),
     });
   }
-  const quests = war.spots.flatMap((spot) => spot.quests)
-    .filter((quest) => !questTypes || questTypes.has(quest.type));
+  const selection = questSelection ?? canonicalQuestsForWar(war, { questTypes });
+  const quests = selection.quests;
   for (const quest of quests) {
     for (const phase of quest.phaseScripts) {
       for (const [index, script] of phase.scripts.entries()) {
@@ -252,13 +303,16 @@ async function inventoryEvent(eventId) {
   }
   const sources = [eventSource];
   const occurrences = [];
+  const excludedDuplicates = [];
   for (const id of event.warIds) {
     const { data: war, ...warSource } = await metadata('/nice/JP/war/' + id);
     if (war.id !== id || war.eventId !== eventId) {
       throw new Error('Atlas war ' + id + ' does not match the event');
     }
     sources.push(warSource);
-    occurrences.push(...warOccurrences(war));
+    const selection = canonicalQuestsForWar(war);
+    occurrences.push(...warOccurrences(war, { questSelection: selection }));
+    excludedDuplicates.push(...selection.excluded.map((item) => ({ ...item, war_id: id })));
   }
   const after = (await metadata('/info')).data.JP;
   if (!before?.hash || before.hash !== after?.hash || before.timestamp !== after?.timestamp) {
@@ -276,6 +330,7 @@ async function inventoryEvent(eventId) {
     retrieved_at_utc: new Date().toISOString(),
     sources,
     script_occurrences: occurrences,
+    ...(excludedDuplicates.length ? { excluded_duplicate_quests: excludedDuplicates } : {}),
   };
   checkInventory(inventory, { kind: 'event', id: eventId, chapterId: 'event-' + eventId });
   return inventory;
@@ -287,7 +342,8 @@ async function inventoryWar(warId) {
   if (war.id !== warId || !Array.isArray(war.spots) || !war.spots.length) {
     throw new Error('Atlas war has an invalid identity or no spots');
   }
-  const occurrences = warOccurrences(war, { questTypes: new Set(['main']) });
+  const selection = canonicalQuestsForWar(war, { questTypes: new Set(['main']) });
+  const occurrences = warOccurrences(war, { questTypes: new Set(['main']), questSelection: selection });
   if (!occurrences.length) {
     throw new Error('Atlas war ' + warId + ' has no main-story scripts');
   }
@@ -308,6 +364,9 @@ async function inventoryWar(warId) {
     retrieved_at_utc: new Date().toISOString(),
     sources: [warSource],
     script_occurrences: occurrences,
+    ...(selection.excluded.length ? {
+      excluded_duplicate_quests: selection.excluded.map((item) => ({ ...item, war_id: warId })),
+    } : {}),
   };
   checkInventory(inventory, { kind: 'war', id: warId, chapterId });
   return inventory;
@@ -631,7 +690,7 @@ async function lookupWar(query) {
   return { query, read_only: true, candidates };
 }
 
-function checkedSource(scriptId, file, bytes, url) {
+function checkedSource(scriptId, file, bytes, url, provenance = null) {
   let text;
   try {
     text = utf8.decode(bytes);
@@ -639,10 +698,12 @@ function checkedSource(scriptId, file, bytes, url) {
     throw new Error(scriptId + ': source is not valid UTF-8');
   }
   if (!text.trim()) throw new Error(scriptId + ': source is empty');
+  const metadata = { script_id: scriptId, file, sha256: sha256(bytes), source_url: url };
+  if (provenance && typeof provenance === 'object') Object.assign(metadata, provenance);
   return {
     bytes,
     text,
-    metadata: { script_id: scriptId, file, sha256: sha256(bytes), source_url: url },
+    metadata,
   };
 }
 
@@ -683,18 +744,93 @@ function atlasSources(inventory) {
   return urls;
 }
 
-async function downloadSources(inventory) {
-  const sources = new Map();
-  for (const [scriptId, url] of atlasSources(inventory)) {
-    const response = await fetch(url, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!response.ok) throw new Error('Atlas script ' + scriptId + ' returned HTTP ' + response.status);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    sources.set(scriptId, checkedSource(scriptId, scriptId + '.txt', bytes, url));
+function gapProvenance(gap) {
+  return {
+    acquisition_provider: 'mumu_local_bundle',
+    gap_fill_snapshot: gap.snapshot.snapshotId,
+    gap_fill_script_sha256: gap.sha256,
+    gap_fill_bundle_device_file: gap.bundle.device_file,
+    gap_fill_bundle_asset_name: gap.bundle.asset_name,
+    gap_fill_bundle_sha256: gap.bundle.sha256,
+  };
+}
+
+function gapFillInventoryRecord(gapUsed) {
+  if (!gapUsed.size) return null;
+  const snapshots = new Map();
+  const scripts = {};
+  for (const [scriptId, item] of gapUsed) {
+    const { snapshotId, gap } = item;
+    if (!snapshots.has(snapshotId)) {
+      snapshots.set(snapshotId, {
+        snapshot_id: snapshotId,
+        bundle_asset_name: gap.bundle.asset_name,
+        bundle_device_file: gap.bundle.device_file,
+        bundle_sha256: gap.bundle.sha256,
+      });
+    }
+    scripts[scriptId] = {
+      provider: 'mumu_local_bundle',
+      snapshot_id: snapshotId,
+      script_sha256: gap.sha256,
+      bundle_asset_name: gap.bundle.asset_name,
+      bundle_device_file: gap.bundle.device_file,
+      bundle_sha256: gap.bundle.sha256,
+    };
   }
-  return sources;
+  return { provider: 'mumu_local_bundle', snapshots: [...snapshots.values()], scripts };
+}
+
+export async function downloadSources(inventory, gapSources = new Map()) {
+  const sources = new Map();
+  const gapUsed = new Map();
+  const conflicts = [];
+  const failures = [];
+  for (const [scriptId, url] of atlasSources(inventory)) {
+    const file = scriptId + '.txt';
+    let bytes = null;
+    let atlasError = null;
+    try {
+      const response = await fetch(url, {
+        redirect: 'error',
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) throw new Error('Atlas script ' + scriptId + ' returned HTTP ' + response.status);
+      bytes = Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      atlasError = error;
+    }
+    const gap = gapSources.get(scriptId);
+    if (bytes) {
+      const source = checkedSource(scriptId, file, bytes, url);
+      if (gap) {
+        let same = false;
+        try {
+          same = JSON.stringify(parseJapaneseScript(scriptId, source.text)) ===
+            JSON.stringify(parseJapaneseScript(scriptId, gap.text));
+        } catch {
+          same = false;
+        }
+        if (!same) conflicts.push(scriptId);
+      }
+      sources.set(scriptId, source);
+      continue;
+    }
+    if (gap) {
+      const source = checkedSource(scriptId, file, gap.bytes, url, gapProvenance(gap));
+      sources.set(scriptId, source);
+      gapUsed.set(scriptId, { snapshotId: gap.snapshot.snapshotId, gap });
+      continue;
+    }
+    failures.push(scriptId + ': ' + (atlasError?.message ?? 'Atlas body unavailable'));
+  }
+  if (conflicts.length) {
+    throw new Error('Atlas and verified gap-fill bodies disagree for script IDs: ' + conflicts.join(', '));
+  }
+  if (failures.length) {
+    throw new Error('Missing Atlas bodies and no verified gap-fill source for: ' + failures.join('; '));
+  }
+  return { sources, gapUsed };
 }
 
 async function stageSources(work, inventory) {
@@ -703,18 +839,20 @@ async function stageSources(work, inventory) {
   const local = sourceFolder(work, id);
   try {
     if (!(await stat(local)).isDirectory()) throw new Error('Expected a source directory at ' + local);
-    return await readSources(inventory, local);
+    return { sources: await readSources(inventory, local), gapFill: null };
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  const sources = await downloadSources(inventory);
+  const gap = await loadGapFillSources(work, id);
+  const { sources, gapUsed } = await downloadSources(inventory, gap.sources);
+  const gapFill = gapFillInventoryRecord(gapUsed);
   await mkdir(parent, { recursive: true });
   const files = new Map([...sources.values()].map(({ metadata, bytes }) => [metadata.file, bytes]));
   await publish(parent, id, files);
-  return sources;
+  return { sources, gapFill };
 }
 
-function chapterFiles(inventory, sources) {
+function chapterFiles(inventory, sources, gapFill = null) {
   const scripts = new Map([...sources].map(([id, source]) => [id, parseJapaneseScript(id, source.text)]));
   const script_cast = {};
   const scene_cut_lines = {};
@@ -760,6 +898,7 @@ function chapterFiles(inventory, sources) {
       local_sources: [...sources.values()].map((value) => value.metadata),
       ...(Object.keys(script_cast).length ? { script_cast } : {}),
       ...(Object.keys(scene_cut_lines).length ? { scene_cut_lines } : {}),
+      ...(gapFill ? { gap_fill: gapFill } : {}),
       entries,
     })],
     ['validation.json', json(validation)],
@@ -792,7 +931,7 @@ async function patchSizeTokens(work, id) {
   const folder = join(work, id);
   const tsvPath = join(folder, id + '.tsv');
   const inventory = JSON.parse(await readFile(join(folder, 'source-inventory.json'), 'utf8'));
-  const sources = await stageSources(work, inventory);
+  const { sources } = await stageSources(work, inventory);
   const { files } = chapterFiles(inventory, sources);
   const rebuilt = parseTsv(files.get(id + '.tsv')).slice(1);
   const current = parseTsv(await readFile(tsvPath, 'utf8'));
@@ -924,6 +1063,10 @@ function parseChapterArg(raw) {
   if (chocolate) {
     return { chapterId: raw, source: { kind: 'chocolate', id: Number(chocolate[1]), chapterId: raw } };
   }
+  const event = /^event-(\d+)$/.exec(raw);
+  if (event) {
+    return { chapterId: raw, source: { kind: 'event', id: Number(event[1]), chapterId: raw } };
+  }
   if (/^valentine-\d+$/.test(raw)) throw new Error(usage);
   return { chapterId: raw, source: { kind: null, id: null, chapterId: raw } };
 }
@@ -955,6 +1098,20 @@ async function inventoryFor(work, chapterId, source, { create = false } = {}) {
   await mkdir(work, { recursive: true });
   await writeInventory(work, 'atlas-' + chapterId + '.json', inventory);
   return inventory;
+}
+
+/**
+ * Fetch the Atlas manifest for an already-identified chapter id. Used by the
+ * gap-fill planner; it never downloads script bodies or writes work files.
+ */
+export async function loadAtlasInventory(chapterId, { work = defaultWork } = {}) {
+  const chapter = parseChapterArg(chapterId);
+  if (!chapter.source.kind) throw new Error('Unsupported chapter id: ' + chapterId);
+  if (chapter.source.kind === 'event') return inventoryEvent(chapter.source.id);
+  if (chapter.source.kind === 'war') return inventoryWar(chapter.source.id);
+  if (chapter.source.kind === 'quest') return inventoryInterlude(chapter.source.id);
+  if (chapter.source.kind === 'chocolate') return inventoryChocolate(chapter.source.id, work);
+  throw new Error('Unsupported chapter id: ' + chapterId);
 }
 
 async function main(argv) {
@@ -1066,14 +1223,15 @@ async function main(argv) {
     console.log(JSON.stringify({ ...(await patchSizeTokens(work, chapterId)), ...paths() }));
     return;
   }
-  const sources = isBuild
-    ? await readSources(inventory, localSource)
+  const staged = isBuild
+    ? { sources: await readSources(inventory, localSource), gapFill: null }
     : await stageSources(work, inventory);
+  const { sources, gapFill } = staged;
   if (action === 'stage') {
-    console.log(JSON.stringify({ ...paths(), jp_files: sources.size }));
+    console.log(JSON.stringify({ ...paths(), jp_files: sources.size, gap_fill: Boolean(gapFill) }));
     return;
   }
-  const { files, validation } = chapterFiles(inventory, sources);
+  const { files, validation } = chapterFiles(inventory, sources, gapFill);
   await publish(work, chapterId, files);
   console.log(JSON.stringify({
     ...validation,

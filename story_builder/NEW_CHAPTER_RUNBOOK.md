@@ -21,7 +21,44 @@ checks in [section 10](#10-day-by-day-re-release) before preparing the TSV.
 Before `prepare`, verify the chapter's Atlas script completeness with
 [ATLAS_SCRIPT_UPDATE_VERIFICATION.md](ATLAS_SCRIPT_UPDATE_VERIFICATION.md). The
 gate requires every script in the war manifest to return metadata and non-empty
-raw text; a single working script is not sufficient.
+raw text; a single working script is not sufficient. If only the body of an
+open-section script is missing, use the conditional MuMu gap-fill gate below
+before asking for `approve tsv`.
+
+### Atlas gap preflight and MuMu gap-fill
+
+```powershell
+node story_builder/gap-fill.mjs plan <chapter-id>
+```
+
+`plan` is read-only and checks every manifest script body, future placeholders,
+and already verified snapshots under `work/gap-fill/<chapter-id>/`.
+
+- `next_gate: approve tsv`: Atlas (or a verified local snapshot) covers all
+  expected scripts. Continue to `approve tsv`.
+- `next_gate: approve mumu gap-fill`: report the missing IDs and required
+  bundles, then ask the user for `approve mumu gap-fill`. Only after that reply:
+
+  ```powershell
+  node story_builder/gap-fill.mjs approve <chapter-id> --gap-fingerprint <fp>
+  node story_builder/gap-fill.mjs capture <chapter-id> --gap-fingerprint <fp>
+  ```
+
+  `capture` reads only the listed bundles from the dedicated local MuMu instance
+  over loopback ADB; it never writes to FGO. If it reports `needs_download`, the
+  user must open the relevant story normally in FGO in MuMu and the same
+  approved capture can be retried. If the scope changed, run `plan` again and
+  request fresh approval. [gap_fill/README.md](gap_fill/README.md) documents the
+  decoder venv, key table, and failure states.
+- `wait_for_release`: only future placeholder scripts are missing; do not ask
+  for root capture or continue preparation yet.
+- `blocked_bundle_mapping`: report the blocker; do not capture.
+
+After a verified snapshot exists, the normal `prepare` automatically resolves
+Atlas-missing bodies from `work/gap-fill/<chapter-id>/` and records `gap_fill`
+provenance in `source-inventory.json`. Do not stage files by hand. A verified
+snapshot whose parsed content disagrees with a newly available Atlas body is a
+blocking conflict, not an automatic replacement.
 
 Do **not** reuse old response files after a policy change. A response produced
 before the current quote/punctuation rules may still contain `「」` and will fail
@@ -387,7 +424,9 @@ game has released every quest.
    [Atlas verification procedure](ATLAS_SCRIPT_UPDATE_VERIFICATION.md).
    Enumerate every phase script and any war-level script. Check every ID's
    metadata and raw text, compare the JP `/info` hash with the latest data
-   commit, and recheck the hash at the end. Report missing IDs. On Day 1,
+   commit, and recheck the hash at the end. Report missing IDs. Run
+   `gap-fill.mjs plan <chapter-id>`; if it returns `approve mumu gap-fill`,
+   obtain that explicit approval and capture before continuing. On Day 1,
    follow the new-pack flow and create the daily row as `progressing` at
    section 7 after `approve db`. The next two steps cover later updates.
 2. **Later days.** On Windows or MacBook, confirm the same chapter ID,

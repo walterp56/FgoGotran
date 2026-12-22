@@ -1,0 +1,4 @@
+# Only the decoder needs these dependencies. Install them into a local venv
+# and point gap-fill.mjs at it with --python or FGO_GAPFILL_PYTHON.
+UnityPy==1.25.4
+lz4==4.4.5
