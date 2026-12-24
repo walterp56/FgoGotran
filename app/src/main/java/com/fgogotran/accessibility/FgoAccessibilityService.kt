@@ -335,7 +335,6 @@ class FgoAccessibilityService : AccessibilityService() {
         private const val CROP_TRANSLATION_MAX_TOKENS = 512
         private const val CROP_OCR_SCALE = 2
         private const val CHOICE_OCR_SCALE = 2
-        private const val RARE_SIX_CHOICE_COUNT = 6
         private const val MIN_FIXED_SLOT_CONFIDENCE = 0.55f
         private const val SEMI_AUTO_BLANK_OCR_BASE_COOLDOWN = 300L
         private const val SEMI_AUTO_BLANK_OCR_MAX_COOLDOWN = 900L
@@ -5483,78 +5482,20 @@ class FgoAccessibilityService : AccessibilityService() {
         pixels: FramePixelReader = source.framePixels()
     ): List<Rect> {
         if (source.width <= source.height) return emptyList()
-        val discoveryStartedAt = SystemClock.elapsedRealtime()
-        val primaryChoiceBounds = withRunnerContext(Dispatchers.Default) {
-            backgroundDetector.detectChoiceButtons(source, screenRegions.choiceSearch, pixels)
-        }
-        val detectedChoiceBounds = if (shouldExpandChoiceSearch(primaryChoiceBounds, screenRegions.choiceSearch)) {
-            val expandedSearch = Rect(
-                screenRegions.choiceSearch.left,
-                screenRegions.viewport.top,
-                screenRegions.choiceSearch.right,
-                screenRegions.choiceSearch.bottom
-            )
-            FgoLogger.debug(
-                tag,
-                "Expanding choice search upward for tall list candidate: ${primaryChoiceBounds.map { it.flattenToString() }}"
-            )
-            val expanded = withRunnerContext(Dispatchers.Default) {
-                backgroundDetector.detectChoiceButtons(source, expandedSearch, pixels)
-            }
-            // An upward merge can swallow the top panel into one oversized run. When the
-            // expanded pass loses panels the primary pass had, keep the primary evidence
-            // instead of discarding the top button.
-            if (expanded.size < primaryChoiceBounds.size) primaryChoiceBounds else expanded
-        } else {
-            primaryChoiceBounds
-        }
-        val rawChoiceBounds = appendRareSixthChoiceCandidate(
-            source = source,
-            detectedBounds = detectedChoiceBounds,
-            fixedSlotLayouts = screenRegions.choiceSlotLayouts,
-            pixels = pixels
-        )
-        val filteredChoiceBounds = filterChoiceBounds(rawChoiceBounds, screenRegions.choiceSearch)
-        val validationStartedAt = SystemClock.elapsedRealtime()
+        val startedAt = SystemClock.elapsedRealtime()
         val fixedChoiceBounds = withRunnerContext(Dispatchers.Default) {
-            backgroundDetector.snapChoiceButtonsToFixedSlots(
+            backgroundDetector.detectFixedChoiceSlots(
                 bitmap = source,
-                rawButtons = filteredChoiceBounds,
                 fixedSlotLayouts = screenRegions.choiceSlotLayouts,
                 pixels = pixels
             )
         }
-        FgoLogger.debug(tag, "Choice detection timing: discovery=${validationStartedAt - discoveryStartedAt}ms, " +
-            "fixedSlots=${SystemClock.elapsedRealtime() - validationStartedAt}ms, buttons=${fixedChoiceBounds.size}")
-        return fixedChoiceBounds
-    }
-
-    /**
-     * Six-choice screens are the only FGO choice layout that reaches below the normal search zone.
-     * Probe only its known final slot, and only after the normal detector found the preceding five
-     * panels. The complete six-slot signature is still verified by BackgroundDetector afterwards.
-     */
-    private suspend fun appendRareSixthChoiceCandidate(
-        source: Bitmap,
-        detectedBounds: List<Rect>,
-        fixedSlotLayouts: List<List<Rect>>,
-        pixels: FramePixelReader
-    ): List<Rect> {
-        if (detectedBounds.size != RARE_SIX_CHOICE_COUNT - 1) return detectedBounds
-        val sixthSlot = fixedSlotLayouts
-            .firstOrNull { layout -> layout.size == RARE_SIX_CHOICE_COUNT }
-            ?.lastOrNull()
-            ?: return detectedBounds
-
-        val candidates = withRunnerContext(Dispatchers.Default) {
-            backgroundDetector.detectChoiceButtons(source, sixthSlot, pixels)
-        }
-        val sixthCandidate = candidates.singleOrNull() ?: return detectedBounds
         FgoLogger.debug(
             tag,
-            "Rare six-choice lower panel detected: ${sixthCandidate.flattenToString()}"
+            "Choice detection timing: fixedSlots=${SystemClock.elapsedRealtime() - startedAt}ms, " +
+                "buttons=${fixedChoiceBounds.size}"
         )
-        return (detectedBounds + sixthCandidate).sortedBy { bounds -> bounds.top }
+        return fixedChoiceBounds
     }
 
     private suspend fun recognizeChoiceRegions(

@@ -3,6 +3,7 @@ package com.fgogotran.overlay
 import android.graphics.Bitmap
 import android.graphics.Rect
 import com.fgogotran.util.FramePixelReader
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -13,9 +14,9 @@ import org.robolectric.annotation.Config
 
 /**
  * Fixed-layout choice validation must accept every real FGO choice plate (1–6 slots across
- * supported aspect ratios, black narration backgrounds, long choice text, and floating-button
- * overlap on one edge) while rejecting non-story UI (title logo, LOG backlog, dark-blue menus,
- * white-framed boxes, half-height background bands, and portrait screens).
+ * supported aspect ratios, black narration backgrounds, long choice text/dashes, and floating-button
+ * full-edge occlusion on either side) while rejecting non-story UI (title logo, LOG backlog,
+ * dark-blue menus, white-framed boxes, faint alpha fades, and portrait screens).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -24,10 +25,7 @@ class FixedChoiceLayoutSelectionTest {
 
     private companion object {
         const val DARK_FILL = 0xFF0A0A0A.toInt()
-        const val TOP_BEVEL_CYAN = 0xFFB8EEE6.toInt()
         const val BOTTOM_BEVEL_STEEL = 0xFF4E6FAF.toInt()
-        const val LEFT_BEVEL_BLUE = 0xFF82AFCC.toInt()
-        const val RIGHT_BEVEL_BLUE = 0xFF94C2D2.toInt()
         const val WHITE_BG = 0xFFFFFFFF.toInt()
         const val GREY_BORDER = 0xFFC8C8C8.toInt()
     }
@@ -44,12 +42,25 @@ class FixedChoiceLayoutSelectionTest {
         backgroundColor: Int = WHITE_BG,
         plates: List<Rect> = emptyList(),
         bands: List<Rect> = emptyList(),
+        plateAlpha: Float = 1f,
         decorate: (pixels: IntArray, width: Int, height: Int, regions: FgoScreenRegions) -> Unit = { _, _, _, _ -> }
     ): Fixture {
         val pixels = IntArray(width * height) { backgroundColor }
         val regions = FgoViewportLayout.regionsForScreen(width, height)
         val viewport = regions.viewport
-        val scale = FgoViewportLayout.viewportScaleForScreen(width, height)
+        val scaleX = viewport.width() / 1920f
+        val scaleY = viewport.height() / 1080f
+
+        fun blend(dst: Int, r: Int, g: Int, b: Int, alpha: Float): Int {
+            if (alpha >= 0.999f) return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            val dr = (dst shr 16) and 0xFF
+            val dg = (dst shr 8) and 0xFF
+            val db = dst and 0xFF
+            val nr = (dr * (1f - alpha) + r * alpha).roundToInt().coerceIn(0, 255)
+            val ng = (dg * (1f - alpha) + g * alpha).roundToInt().coerceIn(0, 255)
+            val nb = (db * (1f - alpha) + b * alpha).roundToInt().coerceIn(0, 255)
+            return (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+        }
 
         fun fillRect(rect: Rect, color: Int) {
             val l = rect.left.coerceIn(0, width)
@@ -61,34 +72,71 @@ class FixedChoiceLayoutSelectionTest {
             }
         }
 
-        fun paintNativePlate(slot: Rect) {
-            val bevelThickness = maxOf(3, (6f * scale).roundToInt())
-            val plateLeft = viewport.left + (234f * scale).roundToInt()
-            val plateRight = viewport.left + (1686f * scale).roundToInt()
-            val chamferX = (34f * scale).roundToInt()
-            val chamferY = (32f * scale).roundToInt()
+        val corners = StoryUiTemplates.choiceCorners
+        // Reconstruct corner RGB arrays from StoryUiTemplates zero-mean values shifted to plate baseline.
+        fun paintCorner(
+            rx0: Float,
+            ry0: Float,
+            rx1: Float,
+            ry1: Float,
+            corner: StoryUiTemplates.ChoiceCornerTemplate
+        ) {
+            val l = floor(rx0).toInt().coerceIn(0, width)
+            val t = floor(ry0).toInt().coerceIn(0, height)
+            val r = kotlin.math.ceil(rx1).toInt().coerceIn(l, width)
+            val b = kotlin.math.ceil(ry1).toInt().coerceIn(t, height)
+            val maskLookup = IntArray(corner.width * corner.height) { -1 }
+            for (i in corner.maskIndices.indices) maskLookup[corner.maskIndices[i]] = i
+            // Shift zero-mean RGB so interior dark pixels sit around RGB(18, 18, 22) like native FGO plates.
+            var minVal = Float.MAX_VALUE
+            for (v in corner.zeroMeanRgb) if (v < minVal) minVal = v
+            val shift = 14f - minVal
+            for (y in t until b) {
+                val ty = ((y + 0.5f - ry0) / (ry1 - ry0) * corner.height).toInt().coerceIn(0, corner.height - 1)
+                for (x in l until r) {
+                    val tx = ((x + 0.5f - rx0) / (rx1 - rx0) * corner.width).toInt().coerceIn(0, corner.width - 1)
+                    val mIdx = maskLookup[ty * corner.width + tx]
+                    if (mIdx >= 0) {
+                        val off = mIdx * 3
+                        val cr = (corner.zeroMeanRgb[off] + shift).roundToInt().coerceIn(0, 255)
+                        val cg = (corner.zeroMeanRgb[off + 1] + shift).roundToInt().coerceIn(0, 255)
+                        val cb = (corner.zeroMeanRgb[off + 2] + shift).roundToInt().coerceIn(0, 255)
+                        pixels[y * width + x] = blend(pixels[y * width + x], cr, cg, cb, plateAlpha)
+                    }
+                }
+            }
+        }
 
-            fillRect(Rect(plateLeft, slot.top, plateRight, slot.bottom), DARK_FILL)
-            // Top ice-cyan bevel (inset past top-left chamfer)
-            fillRect(
-                Rect(plateLeft + chamferX, slot.top, plateRight, slot.top + bevelThickness),
-                TOP_BEVEL_CYAN
+        fun paintNativePlate(slot: Rect) {
+            val plateLeft = (viewport.left + 234f * scaleX).roundToInt()
+            val plateRight = (viewport.left + 1686f * scaleX).roundToInt()
+            // Fill inner body first, then stamp the 4 real corner bevel patterns.
+            val body = Rect(
+                (viewport.left + 272f * scaleX).roundToInt(),
+                slot.top,
+                (viewport.left + 1648f * scaleX).roundToInt(),
+                slot.bottom
             )
-            // Bottom steel-blue bevel (inset past bottom-right chamfer)
-            fillRect(
-                Rect(plateLeft, slot.bottom - bevelThickness, plateRight - chamferX, slot.bottom),
-                BOTTOM_BEVEL_STEEL
-            )
-            // Left vertical bevel (below top-left chamfer)
-            fillRect(
-                Rect(plateLeft, slot.top + chamferY, plateLeft + bevelThickness, slot.bottom),
-                LEFT_BEVEL_BLUE
-            )
-            // Right vertical bevel (above bottom-right chamfer)
-            fillRect(
-                Rect(plateRight - bevelThickness, slot.top, plateRight, slot.bottom - chamferY),
-                RIGHT_BEVEL_BLUE
-            )
+            for (y in body.top.coerceIn(0, height) until body.bottom.coerceIn(0, height)) {
+                for (x in body.left.coerceIn(0, width) until body.right.coerceIn(0, width)) {
+                    pixels[y * width + x] = blend(pixels[y * width + x], 10, 10, 10, plateAlpha)
+                }
+            }
+            val leftX0 = viewport.left + 230f * scaleX
+            val leftX1 = viewport.left + 286f * scaleX
+            val rightX0 = viewport.left + 1634f * scaleX
+            val rightX1 = viewport.left + 1690f * scaleX
+            paintCorner(leftX0, slot.top - 2f * scaleY, leftX1, slot.top + 46f * scaleY, corners[0])
+            paintCorner(rightX0, slot.top - 2f * scaleY, rightX1, slot.top + 46f * scaleY, corners[1])
+            paintCorner(leftX0, slot.bottom - 46f * scaleY, leftX1, slot.bottom + 2f * scaleY, corners[2])
+            paintCorner(rightX0, slot.bottom - 46f * scaleY, rightX1, slot.bottom + 2f * scaleY, corners[3])
+            // Connect side fill between top and bottom corners.
+            for (y in (slot.top + 44f * scaleY).roundToInt().coerceIn(0, height) until
+                (slot.bottom - 44f * scaleY).roundToInt().coerceIn(0, height)) {
+                for (x in plateLeft.coerceIn(0, width) until plateRight.coerceIn(0, width)) {
+                    pixels[y * width + x] = blend(pixels[y * width + x], 10, 10, 10, plateAlpha)
+                }
+            }
         }
 
         bands.forEach { fillRect(it, DARK_FILL) }
@@ -104,6 +152,20 @@ class FixedChoiceLayoutSelectionTest {
             }
         }
         return Fixture(bitmap, reader, regions)
+    }
+
+    private fun assertDetectedLayout(fixture: Fixture, layout: List<Rect>) {
+        val (bitmap, pixels, regions) = fixture
+        val direct = detector.detectFixedChoiceSlots(bitmap, regions.choiceSlotLayouts, pixels)
+        assertEquals("direct resolution=${bitmap.width}x${bitmap.height}", layout, direct)
+
+        val search = Rect(regions.choiceSearch).apply {
+            union(layout.first())
+            union(layout.last())
+        }
+        val raw = detector.detectChoiceButtons(bitmap, search, pixels)
+        val snapped = detector.snapChoiceButtonsToFixedSlots(bitmap, raw, regions.choiceSlotLayouts, pixels)
+        assertEquals("pipeline resolution=${bitmap.width}x${bitmap.height} raw=$raw", layout, snapped)
     }
 
     @Test
@@ -127,22 +189,12 @@ class FixedChoiceLayoutSelectionTest {
         assertEquals(listOf(realPlate), snapped)
     }
 
-    private fun assertDetectedLayout(fixture: Fixture, layout: List<Rect>) {
-        val (bitmap, pixels, regions) = fixture
-        // Include the upper rows of tall lists and the rare sixth slot in the search.
-        val search = Rect(regions.choiceSearch).apply {
-            union(layout.first())
-            union(layout.last())
-        }
-        val raw = detector.detectChoiceButtons(bitmap, search, pixels)
-        val snapped = detector.snapChoiceButtonsToFixedSlots(bitmap, raw, regions.choiceSlotLayouts, pixels)
-        assertEquals("resolution=${bitmap.width}x${bitmap.height} raw=$raw", layout, snapped)
-    }
-
     @Test
     fun `one through six real plates pass across phone and tablet resolutions`() {
         val resolutions = listOf(
+            960 to 540,
             1280 to 720,
+            1366 to 768,
             1920 to 1080,
             2340 to 1080,
             2560 to 1440,
@@ -168,19 +220,17 @@ class FixedChoiceLayoutSelectionTest {
     }
 
     @Test
-    fun `long text crossing both anchors keeps two choices through discovery and validation`() {
+    fun `long text and dashes across plate middle keep two choices`() {
         for ((width, height) in listOf(2340 to 1080, 1280 to 720, 2560 to 1440)) {
             val regions = FgoViewportLayout.regionsForScreen(width, height)
             val layout = regions.choiceSlotLayouts[1]
             val first = layout.first()
             val scale = FgoViewportLayout.viewportScaleForScreen(width, height)
-            // At 1080p the first button's text breaks the dark run at y=335..339.
-            // Splitting there leaves only a 91px candidate for a 135px slot.
-            val strokeTop = first.top + (85 * scale).roundToInt()
-            val fixture = buildFixture(width, height, plates = layout) { pixels, stride, _, _ ->
-                for (y in strokeTop until strokeTop + (5 * scale).roundToInt()) {
-                    for (x in first.left + 40 until first.right - 40) {
-                        if (x % 5 < 3) pixels[y * stride + x] = WHITE_BG
+            val strokeTop = first.top + (68 * scale).roundToInt()
+            val fixture = buildFixture(width, height, backgroundColor = DARK_FILL, plates = layout) { pixels, stride, _, _ ->
+                for (y in strokeTop until strokeTop + (8 * scale).roundToInt()) {
+                    for (x in first.left + (100 * scale).roundToInt() until first.right - (100 * scale).roundToInt()) {
+                        pixels[y * stride + x] = WHITE_BG
                     }
                 }
             }
@@ -189,89 +239,31 @@ class FixedChoiceLayoutSelectionTest {
     }
 
     @Test
-    fun `long dashes across both anchors keep the whole first plate on dark backgrounds`() {
-        for ((width, height) in listOf(2340 to 1080, 1366 to 768, 1280 to 720, 2560 to 1440, 2048 to 1536)) {
-            val layout = FgoViewportLayout.regionsForScreen(width, height).choiceSlotLayouts[1]
-            val slot = layout.first()
-            val scale = FgoViewportLayout.viewportScaleForScreen(width, height)
-            // REG-024: the dashes at y=318..324 leave 56% and 51% dark in the two anchors.
-            val top = slot.top + (68 * scale).roundToInt()
-            val fixture = buildFixture(width, height, backgroundColor = DARK_FILL, plates = layout) { pixels, stride, _, _ ->
-                for (y in top until top + (7 * scale).roundToInt()) {
-                    for (x in slot.left until slot.right) {
-                        val fraction = (x - slot.left).toFloat() / slot.width()
-                        if (fraction in 0.132f..0.237f || fraction in 0.753f..0.868f) {
-                            pixels[y * stride + x] = WHITE_BG
+    fun `floating button occluding entire right or left edge still passes`() {
+        val regions = FgoViewportLayout.regionsForScreen(2340, 1080)
+        val layout = regions.choiceSlotLayouts[1]
+        for (occludeRight in listOf(true, false)) {
+            val fixture = buildFixture(plates = layout) { pixels, width, _, _ ->
+                for (slot in layout) {
+                    val xStart = if (occludeRight) slot.right - 130 else slot.left - 20
+                    val xEnd = if (occludeRight) slot.right + 20 else slot.left + 130
+                    for (y in (slot.top - 6).coerceAtLeast(0) until (slot.bottom + 6).coerceAtMost(1080)) {
+                        for (x in xStart.coerceAtLeast(0) until xEnd.coerceAtMost(width)) {
+                            pixels[y * width + x] = 0xFF333333.toInt()
                         }
                     }
                 }
             }
-            assertTrue(detector.mayContainChoiceButtons(fixture.bitmap, fixture.regions.choiceSearch, fixture.pixels))
             assertDetectedLayout(fixture, layout)
         }
     }
 
     @Test
-    fun `a full width bright divider still splits dark bands at bevel thickness`() {
-        val slot = FgoViewportLayout.regionsForScreen(2340, 1080).choiceSlotLayouts[1].first()
-        val fixture = buildFixture(bands = listOf(slot)) { pixels, stride, _, _ ->
-            for (y in slot.top + 65 until slot.top + 71) {
-                for (x in slot.left until slot.right) pixels[y * stride + x] = WHITE_BG
-            }
-        }
-        val raw = detector.detectChoiceButtons(fixture.bitmap, fixture.regions.choiceSearch, fixture.pixels)
-        assertEquals(2, raw.size)
-        assertTrue(raw.all { it.height() < slot.height() * 0.8f })
-    }
-
-    @Test
-    fun `partial darkness cannot join bands across an oversized text gap`() {
-        val slot = FgoViewportLayout.regionsForScreen(2340, 1080).choiceSlotLayouts[1].first()
-        val fixture = buildFixture(plates = listOf(slot)) { pixels, stride, _, _ ->
-            for (y in slot.top + 60 until slot.top + 70) {
-                for (x in slot.left + 195 until slot.left + 345) pixels[y * stride + x] = WHITE_BG
-            }
-        }
-        val raw = detector.detectChoiceButtons(fixture.bitmap, fixture.regions.choiceSearch, fixture.pixels)
-        assertTrue(raw.none { it.height() >= slot.height() * 0.8f })
-    }
-
-    @Test
-    fun `bright streak at the plate edge cannot extend the normal gap`() {
-        val slot = FgoViewportLayout.regionsForScreen(2340, 1080).choiceSlotLayouts[1].first()
-        val fixture = buildFixture(bands = listOf(slot)) { pixels, stride, _, _ ->
-            // Same left dark ratio as a centered dash, but no dark margin on the outside.
-            for (y in slot.top + 64 until slot.top + 71) {
-                for (x in slot.left + 29 until slot.left + 159) pixels[y * stride + x] = WHITE_BG
-            }
-        }
-        val raw = detector.detectChoiceButtons(fixture.bitmap, fixture.regions.choiceSearch, fixture.pixels)
-        assertEquals(2, raw.size)
-    }
-
-    @Test
-    fun `real choice plate with long white text and floating button occluding right edge still passes`() {
+    fun `faint fade-in alpha choice plate is rejected by visibility gate`() {
         val regions = FgoViewportLayout.regionsForScreen(2340, 1080)
-        val layout = regions.choiceSlotLayouts[0] // 1-choice
-        val slot = layout.single()
-        val fixture = buildFixture(plates = layout) { pixels, width, _, _ ->
-            // Simulate long white choice text reaching slightly into anchor areas (~15% bright rows)
-            for (y in slot.top + 52 until slot.top + 82) {
-                for (x in slot.left + 140 until slot.right - 140 step 2) {
-                    pixels[y * width + x] = WHITE_BG
-                }
-            }
-            // Simulate floating button completely covering the right vertical bevel and 10% of top/bottom bevels
-            for (y in slot.top - 4 until slot.bottom + 4) {
-                for (x in slot.right - 130 until slot.right + 20) {
-                    pixels[y * width + x] = 0xFF333333.toInt()
-                }
-            }
-        }
-        val snapped = detector.snapChoiceButtonsToFixedSlots(
-            fixture.bitmap, listOf(Rect(slot)), regions.choiceSlotLayouts, fixture.pixels
-        )
-        assertEquals(layout, snapped)
+        val layout = regions.choiceSlotLayouts[0]
+        val fixture = buildFixture(backgroundColor = WHITE_BG, plates = layout, plateAlpha = 0.25f)
+        assertTrue(detector.detectFixedChoiceSlots(fixture.bitmap, regions.choiceSlotLayouts, fixture.pixels).isEmpty())
     }
 
     @Test
@@ -280,18 +272,17 @@ class FixedChoiceLayoutSelectionTest {
         val fixture = buildFixture(
             backgroundColor = 0xFF1A1E28.toInt(),
             decorate = { pixels, width, _, _ ->
-                // Bright white/silver FGO title logo streaks near slot edges
                 for (y in listOf(250, 251, 380, 381, 437, 438, 568, 569)) {
                     for (x in 500 until 1800) pixels[y * width + x] = GREY_BORDER
                 }
             }
         )
-        // Mirrors real title-screen log: 1 half-height raw panel, second slot missing
         val raw = listOf(Rect(430, 280, 1900, 368))
         val snapped = detector.snapChoiceButtonsToFixedSlots(
             fixture.bitmap, raw, regions.choiceSlotLayouts, fixture.pixels
         )
         assertTrue(snapped.isEmpty())
+        assertTrue(detector.detectFixedChoiceSlots(fixture.bitmap, regions.choiceSlotLayouts, fixture.pixels).isEmpty())
     }
 
     @Test
@@ -299,10 +290,7 @@ class FixedChoiceLayoutSelectionTest {
         val regions = FgoViewportLayout.regionsForScreen(2340, 1080)
         val slot = regions.choiceSlotLayouts[0].single()
         val fixture = buildFixture(bands = listOf(slot))
-        val snapped = detector.snapChoiceButtonsToFixedSlots(
-            fixture.bitmap, listOf(Rect(slot)), regions.choiceSlotLayouts, fixture.pixels
-        )
-        assertTrue(snapped.isEmpty())
+        assertTrue(detector.detectFixedChoiceSlots(fixture.bitmap, regions.choiceSlotLayouts, fixture.pixels).isEmpty())
     }
 
     @Test
@@ -321,10 +309,7 @@ class FixedChoiceLayoutSelectionTest {
                 for (x in 1890 until 1896) pixels[y * width + x] = WHITE_BG
             }
         }
-        val snapped = detector.snapChoiceButtonsToFixedSlots(
-            fixture.bitmap, listOf(Rect(slot)), regions.choiceSlotLayouts, fixture.pixels
-        )
-        assertTrue(snapped.isEmpty())
+        assertTrue(detector.detectFixedChoiceSlots(fixture.bitmap, regions.choiceSlotLayouts, fixture.pixels).isEmpty())
     }
 
     @Test
@@ -336,10 +321,7 @@ class FixedChoiceLayoutSelectionTest {
                 for (x in 444 until 1896) pixels[y * width + x] = BOTTOM_BEVEL_STEEL
             }
         }
-        val snapped = detector.snapChoiceButtonsToFixedSlots(
-            fixture.bitmap, listOf(Rect(slot)), regions.choiceSlotLayouts, fixture.pixels
-        )
-        assertTrue(snapped.isEmpty())
+        assertTrue(detector.detectFixedChoiceSlots(fixture.bitmap, regions.choiceSlotLayouts, fixture.pixels).isEmpty())
     }
 
     @Test
@@ -347,9 +329,11 @@ class FixedChoiceLayoutSelectionTest {
         val regions = FgoViewportLayout.regionsForScreen(1080, 2340)
         val layout = regions.choiceSlotLayouts[0]
         val fixture = buildFixture(width = 1080, height = 2340, plates = layout)
-        val snapped = detector.snapChoiceButtonsToFixedSlots(
-            fixture.bitmap, layout.map { Rect(it) }, regions.choiceSlotLayouts, fixture.pixels
+        assertTrue(detector.detectFixedChoiceSlots(fixture.bitmap, regions.choiceSlotLayouts, fixture.pixels).isEmpty())
+        assertTrue(
+            detector.snapChoiceButtonsToFixedSlots(
+                fixture.bitmap, layout.map { Rect(it) }, regions.choiceSlotLayouts, fixture.pixels
+            ).isEmpty()
         )
-        assertTrue(snapped.isEmpty())
     }
 }
