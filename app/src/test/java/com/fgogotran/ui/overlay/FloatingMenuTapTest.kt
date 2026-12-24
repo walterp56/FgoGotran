@@ -6,6 +6,7 @@ import com.fgogotran.data.SettingsRepository
 import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.overlay.TranslationOverlay
 import com.fgogotran.runner.FgoRunnerOverlay
+import com.fgogotran.speech.VoiceSubtitleOverlay
 import com.fgogotran.subtitle.ScreenOcrWorkflow
 import com.fgogotran.subtitle.ScreenOcrWorkflowState
 import com.fgogotran.terminology.LocalGlossaryDao
@@ -31,8 +32,9 @@ class FloatingMenuTapTest {
         val state = ScreenOcrWorkflowState()
         val dao = Proxy.newProxyInstance(LocalGlossaryDao::class.java.classLoader,
             arrayOf(LocalGlossaryDao::class.java)) { _, method, _ -> error(method.name) } as LocalGlossaryDao
-        val overlay = FgoRunnerOverlay(app, CropSelectionOverlay(app), SettingsRepository(app, dao),
-            state, diagnostics, TranslationOverlay(app, diagnostics))
+        val settings = SettingsRepository(app, dao)
+        val overlay = FgoRunnerOverlay(app, CropSelectionOverlay(app), settings,
+            state, diagnostics, TranslationOverlay(app, diagnostics), VoiceSubtitleOverlay(app, settings))
         var windows = 0
         val wm = Proxy.newProxyInstance(WindowManager::class.java.classLoader,
             arrayOf(WindowManager::class.java)) { _, method, _ ->

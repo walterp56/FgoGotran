@@ -61,6 +61,10 @@ object TranslationTrigger {
         historyVisible.set(visible)
     }
 
+    fun isHistoryVisible(): Boolean {
+        return historyVisible.get()
+    }
+
     fun setMenuVisible(visible: Boolean) {
         menuVisible.set(visible)
     }

@@ -52,6 +52,7 @@ class TranslationOverlay @Inject constructor(
     private var overlayTouchable = true
     private var requestedOverlayTouchable = true
     private var controlsVisible = false
+    private var historyHidden = false
     private var screenWidth = 0
     private var screenHeight = 0
     private var latestTranslatedBitmap: Bitmap? = null
@@ -91,7 +92,7 @@ class TranslationOverlay @Inject constructor(
 
     private fun updateFloatingHandleGestureExclusion() {
         overlayView?.setFloatingHandleGestureExclusion(
-            floatingHandleBounds.takeIf { isOverlayShowing && overlayTouchable }
+            floatingHandleBounds.takeIf { isOverlayShowing && overlayTouchable && !historyHidden }
         )
     }
 
@@ -178,7 +179,7 @@ class TranslationOverlay @Inject constructor(
         renderedDialogueBounds = frame.panels.map { Rect(it.bounds) }
         hasNonChoiceContent = true
         overlayView?.startPlayback(frame)
-        if (!overlayTouchable) overlayView?.pausePlayback()
+        if (!overlayTouchable || historyHidden) overlayView?.pausePlayback()
         return true
     }
 
@@ -229,7 +230,7 @@ class TranslationOverlay @Inject constructor(
     internal fun beginChoiceExit(tap: ChoiceTap, gameTapCompletedAtMs: Long): Deferred<Boolean>? {
         val view = overlayView ?: return null
         val bitmap = latestTranslatedBitmap ?: return null
-        if (tap.generation != renderGeneration || !isOverlayShowing || controlsVisible ||
+        if (tap.generation != renderGeneration || !isOverlayShowing || controlsVisible || historyHidden ||
             tap.selectedIndex !in renderedChoices.indices || view.hasRetiredChoices()) return null
         val frame = try {
             ChoiceExitFrame.capture(bitmap, renderedChoices, tap.selectedIndex)
@@ -263,7 +264,7 @@ class TranslationOverlay @Inject constructor(
 
     /** Called after the existing read hold and only after a successful game-tap replay. */
     internal suspend fun awaitDialogueExitTail(generation: Long): Boolean {
-        if (generation != renderGeneration || !isOverlayShowing || controlsVisible) return false
+        if (generation != renderGeneration || !isOverlayShowing || controlsVisible || historyHidden) return false
         val view = overlayView ?: return false
         if (latestTranslatedBitmap == null) return false
         // Choices, including mixed frames, keep their existing complete exit workflow.
@@ -273,7 +274,7 @@ class TranslationOverlay @Inject constructor(
         view.showDialogueExitTail()
         try {
             delay(DIALOGUE_EXIT_TAIL_MS)
-            return generation == renderGeneration && isOverlayShowing && !controlsVisible && view.hasDialogueExitTail()
+            return generation == renderGeneration && isOverlayShowing && !controlsVisible && !historyHidden && view.hasDialogueExitTail()
         } finally {
             if (generation == renderGeneration && view.hasDialogueExitTail()) retireDialogueExitTail()
         }
@@ -307,10 +308,17 @@ class TranslationOverlay @Inject constructor(
             latestTranslatedBitmap = bitmap
             it.setImageBitmap(bitmap)
             it.restoreBaseContent()
-            it.visibility = View.VISIBLE
-            it.alpha = 1f
             isOverlayShowing = true
-            if (overlayTouchable) it.resumePlayback() else it.pausePlayback()
+            if (historyHidden) {
+                it.visibility = View.GONE
+                it.alpha = 0f
+                it.pausePlayback()
+            } else {
+                it.visibility = View.VISIBLE
+                it.alpha = 1f
+                if (overlayTouchable) it.resumePlayback() else it.pausePlayback()
+            }
+            updateFloatingHandleGestureExclusion()
             FgoLogger.info(tag, "Showing translated image: ${bitmap.width}x${bitmap.height}")
             return
         }
@@ -318,11 +326,12 @@ class TranslationOverlay @Inject constructor(
         val imageView = DialoguePlaybackView(context).apply {
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateFloatingHandleGestureExclusion() }
             setImageBitmap(bitmap)
-            alpha = 1f
+            visibility = if (historyHidden) View.GONE else View.VISIBLE
+            alpha = if (historyHidden) 0f else 1f
             scaleType = ImageView.ScaleType.FIT_XY
             setOnTouchListener { _, event ->
-                // A queued event from the old input target must not replay through a menu.
-                if (controlsVisible) return@setOnTouchListener true
+                // A queued event from the old input target must not replay through a menu or LOG.
+                if (controlsVisible || historyHidden) return@setOnTouchListener true
                 if (onOverlayTouch?.invoke(event) == true) {
                     choiceTapGate.cancel()
                     pendingChoiceTap = null
@@ -342,7 +351,7 @@ class TranslationOverlay @Inject constructor(
 
         try {
             requestedOverlayTouchable = true
-            wm.addView(imageView, if (controlsVisible) overlayPassthroughParams else overlayParams)
+            wm.addView(imageView, if (controlsVisible || historyHidden) overlayPassthroughParams else overlayParams)
         } catch (e: Exception) {
             imageView.setImageBitmap(null)
             isOverlayShowing = false
@@ -363,7 +372,7 @@ class TranslationOverlay @Inject constructor(
         overlayView = imageView
         latestTranslatedBitmap = bitmap
         isOverlayShowing = true
-        overlayTouchable = !controlsVisible
+        overlayTouchable = !controlsVisible && !historyHidden
         updateFloatingHandleGestureExclusion()
         FgoLogger.info(tag, "Showing translated image: ${bitmap.width}x${bitmap.height}")
     }
@@ -403,7 +412,7 @@ class TranslationOverlay @Inject constructor(
 
     fun setTranslatedOverlayTouchable(touchable: Boolean): Boolean {
         requestedOverlayTouchable = touchable
-        val effectiveTouchable = touchable && !controlsVisible
+        val effectiveTouchable = touchable && !controlsVisible && !historyHidden
         val wm = windowManager ?: return false
         val view = overlayView ?: return false
         val currentParams = view.layoutParams
@@ -413,9 +422,9 @@ class TranslationOverlay @Inject constructor(
         try {
             wm.updateViewLayout(view, params)
             overlayTouchable = effectiveTouchable
-            if (!effectiveTouchable) view.pausePlayback() else if (isOverlayShowing) view.resumePlayback()
+            if (!effectiveTouchable || historyHidden) view.pausePlayback() else if (isOverlayShowing) view.resumePlayback()
             updateFloatingHandleGestureExclusion()
-            FgoLogger.debug(tag, "Translated overlay touchable=$effectiveTouchable, requested=$touchable, controlsVisible=$controlsVisible")
+            FgoLogger.debug(tag, "Translated overlay touchable=$effectiveTouchable, requested=$touchable, controlsVisible=$controlsVisible, historyHidden=$historyHidden")
             return true
         } catch (e: Exception) {
             FgoLogger.warn(tag, "Failed to update translated overlay touchable=$touchable", e)
@@ -423,7 +432,7 @@ class TranslationOverlay @Inject constructor(
         }
     }
 
-    /** Modal controls own input until every menu/history window has closed. The image stays visible. */
+    /** Modal controls own input until every menu/history window has closed. The image stays visible for menu. */
     fun setControlsVisible(visible: Boolean) {
         if (controlsVisible == visible) return
         controlsVisible = visible
@@ -434,6 +443,30 @@ class TranslationOverlay @Inject constructor(
             if (overlayView?.hasDialogueExitTail() == true) retireDialogueExitTail()
         }
         setTranslatedOverlayTouchable(requestedOverlayTouchable)
+    }
+
+    /** Hides the rendered overlay while History LOG is open, and restores the retained scene on close. */
+    fun setHistoryVisible(visible: Boolean) {
+        if (historyHidden == visible) return
+        historyHidden = visible
+        if (visible) {
+            choiceTapGate.cancel()
+            pendingChoiceTap = null
+            overlayView?.cancelChoiceExit()
+            if (overlayView?.hasDialogueExitTail() == true) retireDialogueExitTail()
+            overlayView?.let {
+                it.pausePlayback()
+                it.visibility = View.GONE
+                it.alpha = 0f
+            }
+        } else if (isOverlayShowing && latestTranslatedBitmap != null) {
+            overlayView?.let {
+                it.visibility = View.VISIBLE
+                it.alpha = 1f
+            }
+        }
+        setTranslatedOverlayTouchable(requestedOverlayTouchable)
+        updateFloatingHandleGestureExclusion()
     }
 
     /** Restores the translated window after an OCR check found no source-text change. */

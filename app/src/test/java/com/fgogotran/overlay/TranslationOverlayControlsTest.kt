@@ -48,6 +48,7 @@ class TranslationOverlayControlsTest {
         fun show()=overlay.showTranslatedImage(bitmap)
         fun acceptsInput():Boolean = ((view!!.layoutParams as WindowManager.LayoutParams).flags and
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)==0
+        fun visiblyRendered():Boolean = view != null && view!!.visibility == View.VISIBLE && view!!.alpha > 0f
         fun playbackPaused():Boolean=DialoguePlaybackView::class.java.getDeclaredField("paused")
             .apply { isAccessible=true }.getBoolean(view)
         override fun close() {
@@ -58,11 +59,13 @@ class TranslationOverlayControlsTest {
 
     @Test fun `menu yields translation input while retaining the rendered image and restores on close`() {
         Harness().use { h ->
-            h.show();assertTrue(h.acceptsInput())
+            h.show();assertTrue(h.acceptsInput());assertTrue(h.visiblyRendered())
             h.overlay.setControlsVisible(true)
             assertTrue(h.overlay.isShowing())
+            assertTrue(h.visiblyRendered(),"Arc menu should keep story translation visible behind controls")
             assertFalse(h.acceptsInput(),"Translation still intercepts the lower menu")
             h.overlay.setControlsVisible(false)
+            assertTrue(h.visiblyRendered())
             assertTrue(h.acceptsInput())
         }
     }
@@ -104,16 +107,57 @@ class TranslationOverlayControlsTest {
                 h.show()
                 TranslationTrigger.setMenuVisible(true)
                 h.overlay.setControlsVisible(TranslationTrigger.isUiBlockingOcr())
+                h.overlay.setHistoryVisible(TranslationTrigger.isHistoryVisible())
+                assertTrue(h.visiblyRendered())
                 TranslationTrigger.setHistoryVisible(true)
                 TranslationTrigger.setMenuVisible(false)
                 h.overlay.setControlsVisible(TranslationTrigger.isUiBlockingOcr())
+                h.overlay.setHistoryVisible(TranslationTrigger.isHistoryVisible())
                 assertFalse(h.acceptsInput())
+                assertFalse(h.visiblyRendered(),"Rendered overlay stayed visible over History LOG")
                 TranslationTrigger.setHistoryVisible(false)
                 h.overlay.setControlsVisible(TranslationTrigger.isUiBlockingOcr())
+                h.overlay.setHistoryVisible(TranslationTrigger.isHistoryVisible())
                 assertTrue(h.acceptsInput())
+                assertTrue(h.visiblyRendered())
             } finally {
                 TranslationTrigger.setMenuVisible(false);TranslationTrigger.setHistoryVisible(false)
             }
+        }
+    }
+    @Test fun `history hides rendered overlay immediately blocks late draws and restores on close`() {
+        Harness().use { h ->
+            h.show()
+            assertTrue(h.visiblyRendered())
+            h.overlay.setHistoryVisible(true)
+            assertFalse(h.visiblyRendered(),"Story overlay must disappear while History LOG is open")
+            assertFalse(h.acceptsInput())
+            // Late image, capture restore, and playback frames must remain hidden while LOG is open.
+            h.overlay.updateImage(h.bitmap)
+            assertFalse(h.visiblyRendered())
+            h.overlay.hideForCapture()
+            h.overlay.restoreAfterCapture()
+            assertFalse(h.visiblyRendered())
+            val frame=DialoguePlaybackFrame(h.bitmap,emptyList(),emptyList(),DialoguePlaybackSettings(DialogueTextSpeed.NORMAL,1))
+            assertTrue(h.overlay.updatePlayback(frame))
+            assertFalse(h.visiblyRendered())
+            assertTrue(h.playbackPaused())
+            // Closing History LOG restores the retained translation cleanly.
+            h.overlay.setHistoryVisible(false)
+            assertTrue(h.visiblyRendered())
+            assertTrue(h.acceptsInput())
+            assertFalse(h.playbackPaused())
+        }
+    }
+    @Test fun `closing history does not resurrect an explicitly hidden scene`() {
+        Harness().use { h ->
+            h.show()
+            h.overlay.setHistoryVisible(true)
+            h.overlay.hide()
+            h.overlay.setHistoryVisible(false)
+            assertFalse(h.overlay.isShowing())
+            assertFalse(h.visiblyRendered())
+            assertFalse(h.acceptsInput())
         }
     }
 }

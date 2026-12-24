@@ -11,6 +11,7 @@ import com.fgogotran.subtitle.ScreenOcrWorkflowState
 import com.fgogotran.overlay.FgoReferenceRect
 import com.fgogotran.translation.BattleHistoryReservation
 import com.fgogotran.translation.SessionTranslationHistory
+import com.fgogotran.translation.TranslationTrigger
 import com.fgogotran.translation.TranslateResult
 import com.fgogotran.translation.TranslationPromptProfile
 import com.fgogotran.translation.Translator
@@ -294,7 +295,7 @@ class BattleSubtitleController @Inject constructor(
     fun refreshCaption() {
         val now = SystemClock.elapsedRealtime()
 
-        if (paused || screenWidth <= 0 || screenHeight <= 0) {
+        if (paused || TranslationTrigger.isUiBlockingOcr() || screenWidth <= 0 || screenHeight <= 0) {
             delivery.pauseDisplay(now)
             overlay?.hide()
             return
@@ -326,6 +327,7 @@ class BattleSubtitleController @Inject constructor(
             ) {
                 if (
                     !paused &&
+                    !TranslationTrigger.isUiBlockingOcr() &&
                     version == sessionGeneration &&
                     delivery.markVisible(
                         item.event.id,

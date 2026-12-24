@@ -60,6 +60,7 @@ class VoiceSubtitleOverlay @Inject constructor(
     private val windowManager by lazy { windowContext.getSystemService(WindowManager::class.java) }
     private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val active = AtomicBoolean(false)
+    private val hiddenForHistory = AtomicBoolean(false)
     private val displayGeneration = AtomicLong()
     @Volatile private var sessionCurrent: () -> Boolean = { false }
     private var touchSlop = 0 // Initialized from the UI context before the view accepts touches.
@@ -183,6 +184,26 @@ class VoiceSubtitleOverlay @Inject constructor(
         }
     }
 
+    /** Hides live voice subtitles while History LOG is open without interrupting MediaProjection audio. */
+    fun setHistoryVisible(visible: Boolean) {
+        if (hiddenForHistory.getAndSet(visible) == visible) return
+        mainHandler.post {
+            if (hiddenForHistory.get()) {
+                textView?.visibility = View.GONE
+            } else if (active.get() && sessionCurrent()) {
+                val view = textView ?: return@post
+                val hasContent = !statusText.isNullOrBlank() || subtitleHistory.text().isNotBlank()
+                if (hasContent) {
+                    view.alpha = 1f
+                    view.visibility = View.VISIBLE
+                    updateMaximumWidth(view)
+                    updateDisplayText(view)
+                    view.requestLayout()
+                }
+            }
+        }
+    }
+
     private fun show(
         text: String,
         isFinal: Boolean,
@@ -218,7 +239,7 @@ class VoiceSubtitleOverlay @Inject constructor(
             view.setTextColor(if (isError) ERROR_TEXT_COLOR else Color.WHITE)
             // Partial and final Azure results use identical brightness to avoid visual flashing.
             view.alpha = 1f
-            view.visibility = View.VISIBLE
+            view.visibility = if (hiddenForHistory.get()) View.GONE else View.VISIBLE
             updateMaximumWidth(view)
             updateDisplayText(view)
             view.requestLayout()

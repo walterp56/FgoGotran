@@ -1178,6 +1178,15 @@ class FgoAccessibilityService : AccessibilityService() {
         runnerOverlay.clearCropSelectionUi()
     }
 
+    fun onHistoryVisibilityChanged(visible: Boolean) {
+        if (visible) {
+            battleSubtitles.pause()
+            battleScanJob?.cancel()
+            dialogueSubtitles.pause()
+            dialogueScanJob?.cancel()
+        }
+    }
+
     fun stopRunnerSession(expectedToken: Long? = runnerContext?.token) {
         val ended = runnerContext ?: return
         if (expectedToken != ended.token) return
@@ -1888,7 +1897,7 @@ class FgoAccessibilityService : AccessibilityService() {
                     targetLocale = translationResult.targetLocale
                 )
             }
-            if (processingVersion != stopVersion || !isEffectiveFgoForeground) {
+            if (processingVersion != stopVersion || !isEffectiveFgoForeground || TranslationTrigger.isUiBlockingOcr()) {
                 rendered.recycle()
                 return
             }
@@ -1929,7 +1938,8 @@ class FgoAccessibilityService : AccessibilityService() {
         AppLanguageManager.wrap(this).getString(resId)
 
     private fun showCropStatus(bounds: Rect, message: String, processingVersion: Long) {
-        if (!isRunnerWorkCurrent() || processingVersion != stopVersion || !isEffectiveFgoForeground) return
+        if (!isRunnerWorkCurrent() || processingVersion != stopVersion || !isEffectiveFgoForeground ||
+            TranslationTrigger.isUiBlockingOcr()) return
         val screen = (getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
         if (screen.width() <= 0 || screen.height() <= 0) return
         val metrics = resources.displayMetrics

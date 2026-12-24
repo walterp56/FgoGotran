@@ -27,6 +27,7 @@ import com.fgogotran.data.SettingsRepository
 import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.localization.AppLanguageManager
 import com.fgogotran.overlay.TranslationOverlay
+import com.fgogotran.speech.VoiceSubtitleOverlay
 import com.fgogotran.translation.TranslationMode
 import com.fgogotran.translation.TranslationTrigger
 import com.fgogotran.ui.overlay.FloatingButton
@@ -75,7 +76,8 @@ class FgoRunnerOverlay @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val ocrWorkflowState: ScreenOcrWorkflowState,
     private val diagnosticEventStore: DiagnosticEventStore,
-    private val translationOverlay: TranslationOverlay
+    private val translationOverlay: TranslationOverlay,
+    private val voiceSubtitleOverlay: VoiceSubtitleOverlay
 ) {
     private var windowManager: WindowManager? = null
     private var composeHost: FakeComposeHost? = null
@@ -920,8 +922,8 @@ class FgoRunnerOverlay @Inject constructor(
                 },
                 onHistoryClick = {
                     if (isJapaneseServer()) {
-                        dismissMenu()
                         showHistoryPanel()
+                        dismissMenu()
                     }
                 },
                 onCloseClick = { requestClose() }
@@ -1065,6 +1067,7 @@ class FgoRunnerOverlay @Inject constructor(
     private fun showHistoryPanel() {
         val wm = windowManager ?: return
         dismissHistoryPanel()
+        cancelCropMode()
         TranslationTrigger.setHistoryVisible(true)
         syncTranslatedOverlayControls()
 
@@ -1086,17 +1089,22 @@ class FgoRunnerOverlay @Inject constructor(
 
     private fun dismissHistoryPanel() {
         val wm = windowManager
+        val hadHistory = historyHost != null || TranslationTrigger.isHistoryVisible()
         historyHost?.let {
             try { wm?.removeView(it.view) } catch (_: Exception) {}
             it.close()
         }
         historyHost = null
         TranslationTrigger.setHistoryVisible(false)
-        syncTranslatedOverlayControls()
+        if (hadHistory) syncTranslatedOverlayControls()
     }
 
     private fun syncTranslatedOverlayControls() {
+        val historyVisible = TranslationTrigger.isHistoryVisible()
         translationOverlay.setControlsVisible(TranslationTrigger.isUiBlockingOcr())
+        translationOverlay.setHistoryVisible(historyVisible)
+        voiceSubtitleOverlay.setHistoryVisible(historyVisible)
+        FgoAccessibilityService.instance?.onHistoryVisibilityChanged(historyVisible)
     }
 
 }
