@@ -46,6 +46,9 @@ export function punctuationProblems(locale, sourceText, targetText) {
     if (FULLWIDTH_CHINESE_PUNCTUATION.test(targetText)) {
       warnings.push('fullwidth-punctuation-in-english');
     }
+    if (/\.{4,}/.test(targetText)) {
+      warnings.push('multi-dot-ellipsis-in-english');
+    }
   }
 
   if (count(sourceText, LINE_RULE_BAR) !== count(targetText, LINE_RULE_BAR)) {

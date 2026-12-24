@@ -266,6 +266,53 @@ export function buildGlossaryIndex({
   };
 }
 
+const KATAKANA_LETTER = /[\u30A1-\u30FA\u30FC]/;
+
+function hasKatakanaBoundary(text, start, end, needle) {
+  if (KATAKANA_LETTER.test(needle[0])) {
+    const prev = text[start - 1];
+    if (prev && KATAKANA_LETTER.test(prev)) return false;
+  }
+  if (KATAKANA_LETTER.test(needle[needle.length - 1])) {
+    const next = text[end];
+    if (next && KATAKANA_LETTER.test(next)) return false;
+  }
+  return true;
+}
+
+function isSpanCovered(start, end, maskedSpans) {
+  for (const [mStart, mEnd] of maskedSpans) {
+    if (start >= mStart && end <= mEnd) return true;
+  }
+  return false;
+}
+
+/**
+ * Find all non-covered, boundary-safe occurrences of `needle` in `text`.
+ * Prevents garbage katakana substring leaks (e.g. `チン -> 陈` inside
+ * `ナイチンゲール・サンタ`, or `マリー`/`オルガ` inside `オルガマリー`) while still
+ * allowing separated components (e.g. `アルトリア` inside `アルトリア・キャスター`
+ * when the full compound is not already matched).
+ */
+function findValidSpans(text, needle, maskedSpans, { checkBoundary = true } = {}) {
+  const spans = [];
+  if (!needle) return spans;
+  let pos = text.indexOf(needle);
+  while (pos >= 0) {
+    const end = pos + needle.length;
+    if ((!checkBoundary || hasKatakanaBoundary(text, pos, end, needle)) &&
+        !isSpanCovered(pos, end, maskedSpans)) {
+      spans.push([pos, end]);
+    }
+    pos = text.indexOf(needle, pos + 1);
+  }
+  return spans;
+}
+
+function recordSpans(maskedSpans, spans) {
+  for (const span of spans) maskedSpans.push(span);
+}
+
 function addUnique(list, seen, entry) {
   if (!entry?.source || !entry?.target) return false;
   if (seen.has(entry.source)) return false;
@@ -275,7 +322,8 @@ function addUnique(list, seen, entry) {
 }
 
 /**
- * Resolve request-local glossary entries for a single row.
+ * Resolve request-local glossary entries for a single row using longest-match
+ * span masking and katakana boundary protection.
  *
  * Guaranteed (never evicted by the shipped-glossary cap):
  * 1. `first_person` / `second_person` mappings from `first_second_person.tsv`
@@ -290,6 +338,7 @@ function addUnique(list, seen, entry) {
 export function matchGlossaryForRow(text, speaker, locale, index) {
   const list = [];
   const seen = new Set();
+  const maskedSpans = [];
   const cleanSpeaker = String(speaker ?? '').trim();
 
   const twTarget = (source, cn) => {
@@ -297,7 +346,9 @@ export function matchGlossaryForRow(text, speaker, locale, index) {
     if (override && (!override.reference || override.reference === cn)) {
       return { target: override.traditional, note: 'reviewed zh-Hant override' };
     }
-    return { target: cn, note: 'zh-Hans glossary; render in Traditional Chinese unless a reviewed override exists' };
+    // Pre-convert to Traditional Chinese with a compact tag so TW batches are
+    // not flooded with Simplified characters or 74-char boilerplate notes.
+    return { target: approxS2T(cn), note: 's2t ref' };
   };
 
   const formatShipped = (source, cn, en, category, gender, includeGender) => {
@@ -336,35 +387,43 @@ export function matchGlossaryForRow(text, speaker, locale, index) {
     });
   }
 
-  // 2. Guaranteed: chapter-sheet.json locked character & term decisions.
+  // 2. Guaranteed: chapter-sheet.json locked character & term decisions (longest first).
   if (index.sheet) {
     const sheetChars = [...(index.sheet.characters ?? [])]
       .filter((c) => c?.jp && c?.[locale])
       .sort((a, b) => b.jp.length - a.jp.length);
     for (const ch of sheetChars) {
-      if (ch.jp === cleanSpeaker || (ch.jp.length >= 2 && text.includes(ch.jp))) {
+      const isSpeaker = ch.jp === cleanSpeaker;
+      const spans = ch.jp.length >= 2 ? findValidSpans(text, ch.jp, maskedSpans) : [];
+      if (isSpeaker || spans.length) {
         const shippedRec = index.namesByExact.get(ch.jp);
         const genderVal = ch.gender !== undefined ? ch.gender : (shippedRec?.gender ?? '');
         const notes = ['chapter sheet', formatGenderNote(genderVal), ch.note].filter(Boolean);
-        addUnique(list, seen, {
+        if (addUnique(list, seen, {
           source: ch.jp,
           target: ch[locale],
           category: 'character',
           note: notes.join('; '),
-        });
+        })) {
+          recordSpans(maskedSpans, spans);
+        }
       }
     }
     const sheetTerms = [...(index.sheet.terms ?? [])]
       .filter((t) => t?.jp && t?.[locale])
       .sort((a, b) => b.jp.length - a.jp.length);
     for (const term of sheetTerms) {
-      if (term.jp.length >= 2 && text.includes(term.jp)) {
-        addUnique(list, seen, {
+      if (term.jp.length < 2) continue;
+      const spans = findValidSpans(text, term.jp, maskedSpans);
+      if (spans.length) {
+        if (addUnique(list, seen, {
           source: term.jp,
           target: term[locale],
           category: term.category ?? 'game_term',
           note: ['chapter sheet', term.note].filter(Boolean).join('; '),
-        });
+        })) {
+          recordSpans(maskedSpans, spans);
+        }
       }
     }
   }
@@ -373,79 +432,92 @@ export function matchGlossaryForRow(text, speaker, locale, index) {
   if (cleanSpeaker) {
     const speakerRec = index.namesByExact.get(cleanSpeaker);
     if (speakerRec) {
-      addUnique(list, seen, formatShipped(
-        speakerRec.jp, speakerRec.cn, speakerRec.en, 'character', speakerRec.gender, true));
+      const spans = findValidSpans(text, speakerRec.jp, maskedSpans, { checkBoundary: false });
+      if (addUnique(list, seen, formatShipped(
+        speakerRec.jp, speakerRec.cn, speakerRec.en, 'character', speakerRec.gender, true))) {
+        recordSpans(maskedSpans, spans);
+      }
     }
   }
 
   // 4. Guaranteed: chapter ledger (terms.json) entries (longest first).
   for (const entry of index.sortedOverlay) {
-    if (entry.source.length >= 2 && text.includes(entry.source)) {
+    if (entry.source.length < 2) continue;
+    const spans = findValidSpans(text, entry.source, maskedSpans);
+    if (spans.length) {
       const shippedRec = index.namesByExact.get(entry.source);
       const notes = ['chapter glossary', entry.note];
       if (shippedRec) notes.push(formatGenderNote(shippedRec.gender));
-      addUnique(list, seen, {
+      if (addUnique(list, seen, {
         source: entry.source,
         target: entry.target,
         category: entry.category ?? '',
         note: notes.filter(Boolean).join('; '),
-      });
-    }
-  }
-
-  // 5. Guaranteed for TW: direct matches from traditional_glossary_overrides.tsv
-  // (longest first), so names like `アルトリア` match even when character_names.tsv
-  // only lists longer compound names like `アルトリア・ペンドラゴン`.
-  if (locale === 'tw') {
-    for (const ov of index.overridesList) {
-      if (ov.source.length >= 2 && text.includes(ov.source)) {
-        const shippedRec = index.namesByExact.get(ov.source);
-        const notes = ['reviewed zh-Hant override'];
-        if (shippedRec) notes.push(formatGenderNote(shippedRec.gender));
-        addUnique(list, seen, {
-          source: ov.source,
-          target: ov.traditional,
-          category: shippedRec ? 'character' : 'game_term',
-          note: notes.join('; '),
-        });
+      })) {
+        recordSpans(maskedSpans, spans);
       }
     }
   }
 
-  // 6. Shipped character names & terms (longest-match-first, capped independently
-  // so they can never evict guaranteed entries above).
+  // 5. Guaranteed for TW: direct matches from traditional_glossary_overrides.tsv
+  // (longest first, span-masked & katakana-boundary safe), so names like
+  // `アルトリア` match `アルトリア・キャスター` when the full compound isn't listed.
+  if (locale === 'tw') {
+    for (const ov of index.overridesList) {
+      if (ov.source.length < 2) continue;
+      const spans = findValidSpans(text, ov.source, maskedSpans);
+      if (spans.length) {
+        const shippedRec = index.namesByExact.get(ov.source);
+        const notes = ['reviewed zh-Hant override'];
+        if (shippedRec) notes.push(formatGenderNote(shippedRec.gender));
+        if (addUnique(list, seen, {
+          source: ov.source,
+          target: ov.traditional,
+          category: shippedRec ? 'character' : 'game_term',
+          note: notes.join('; '),
+        })) {
+          recordSpans(maskedSpans, spans);
+        }
+      }
+    }
+  }
+
+  // 6. Shipped character names & terms (longest-match-first, span-masked &
+  // katakana-boundary safe, capped independently so they never evict guaranteed entries).
   let shippedAdded = 0;
-  const matchedShipped = [];
+  const candidates = [];
   for (const rec of index.nameCandidates) {
     if (seen.has(rec.jp)) continue;
-    const hit = rec.needles.find((needle) => text.includes(needle));
-    if (hit) {
-      matchedShipped.push({
-        len: hit.length,
-        kind: 'name',
-        rec,
-      });
+    for (const needle of rec.needles) {
+      if (text.includes(needle)) {
+        candidates.push({ len: needle.length, needle, kind: 'name', rec });
+        break;
+      }
     }
   }
   for (const rec of index.termCandidates) {
     if (seen.has(rec.jp)) continue;
-    const hit = rec.needles.find((needle) => text.includes(needle));
-    if (hit) {
-      matchedShipped.push({
-        len: hit.length,
-        kind: 'term',
-        rec,
-      });
+    for (const needle of rec.needles) {
+      if (text.includes(needle)) {
+        candidates.push({ len: needle.length, needle, kind: 'term', rec });
+        break;
+      }
     }
   }
   // Prefer longer exact matches; on tie, prefer character names over general terms.
-  matchedShipped.sort((a, b) => b.len - a.len || (a.kind === 'name' ? -1 : 1));
-  for (const item of matchedShipped) {
+  candidates.sort((a, b) => b.len - a.len || (a.kind === 'name' ? -1 : 1));
+  for (const item of candidates) {
     if (shippedAdded >= MAX_SHIPPED_GLOSSARY_PER_ROW) break;
+    if (seen.has(item.rec.jp)) continue;
+    const spans = findValidSpans(text, item.needle, maskedSpans);
+    if (!spans.length) continue;
     const entry = item.kind === 'name'
       ? formatShipped(item.rec.jp, item.rec.cn, item.rec.en, 'character', item.rec.gender, true)
       : formatShipped(item.rec.jp, item.rec.cn, item.rec.en, item.rec.category, '', false);
-    if (addUnique(list, seen, entry)) shippedAdded++;
+    if (addUnique(list, seen, entry)) {
+      recordSpans(maskedSpans, spans);
+      shippedAdded++;
+    }
   }
 
   return list;

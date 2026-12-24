@@ -62,7 +62,8 @@ export function scaffoldChapterSheet({
   const katakanaCounts = new Map();
   const honorificRefs = new Map();
   const speakerAddressesMaster = new Map();
-  const MASTER_ADDRESS_RE = /(?:あなた|アナタ|貴方|貴女|マスター|\[%1\]|先輩|キミ|君|お前|おまえ)/;
+  const MASTER_ADDRESS_RE = /(?:あなた|アナタ|貴方|貴女|マスター|\[%1\]|先輩|キミ|君|お前|おまえ|お主|汝)/;
+  const MASTER_ADDRESSEE_LABELS = new Set(['マスター', '[%1]', 'Master']);
 
   // Track exact repeated scripts and repeated long lines (>= 8 chars).
   const scriptRunCounts = new Map();
@@ -157,6 +158,7 @@ export function scaffoldChapterSheet({
         count,
         ...(noGenderedHonorific ? { no_gendered_honorific: true } : {}),
         ...(isMystery ? { mystery: true } : {}),
+        ...(!isMystery && (count >= 5 || speakerCounts.size <= 5) ? { voice: '' } : {}),
         source: ov ? 'official_override' : rec ? 'glossary' : isMystery ? 'mystery_label' : 'TODO_DECIDE',
       };
     });
@@ -191,11 +193,20 @@ export function scaffoldChapterSheet({
     });
   }
 
-  // Auto-scaffold Master second-person register locks for main speakers so
-  // CN/TW never drift between 你 and 您 mid-chapter.
-  for (const [speaker, count] of [...speakerAddressesMaster.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, 6)) {
+  // Auto-scaffold Master second-person register locks for all speakers addressing
+  // Master so CN/TW never drift between 你 and 您 mid-chapter. If a short chapter
+  // (e.g. chocolate / solo interlude) has no explicit keyword hit, still scaffold
+  // the top non-mystery speaker(s) so single-character chapters never lack a lock.
+  const masterSpeakers = [...speakerAddressesMaster.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  if (!masterSpeakers.length) {
+    for (const ch of characters) {
+      if (ch.mystery) continue;
+      masterSpeakers.push([ch.jp, ch.count]);
+      if (masterSpeakers.length >= 3) break;
+    }
+  }
+  for (const [speaker, count] of masterSpeakers) {
     const addrKey = `${speaker}->マスター`;
     if (seenAddress.has(addrKey)) continue;
     seenAddress.add(addrKey);
@@ -282,23 +293,53 @@ export function scaffoldChapterSheet({
   };
 }
 
+const MASTER_ADDRESSEES = new Set(['マスター', '[%1]', 'Master']);
+
+function resolveVoiceForLocale(voice, locale) {
+  if (!voice) return '';
+  if (typeof voice === 'string') return voice.trim();
+  if (typeof voice === 'object') {
+    const val = voice[locale] ?? voice.all ?? '';
+    return typeof val === 'string' ? val.trim() : '';
+  }
+  return '';
+}
+
 /**
  * Produce a compact, token-efficient slice of `chapter-sheet.json` containing
- * ONLY the locked rules relevant to one batch (addresses, gender controls,
- * wordplay, punctuation exceptions, and non-spoiler cast hints for `？？？`).
+ * ONLY the locked rules relevant to one batch (character voices, addresses,
+ * gender controls, wordplay, punctuation exceptions, and non-spoiler cast hints).
  */
 export function sheetSliceForBatch(sheet, { speakers, text, scriptId, locale }) {
   if (!sheet || typeof sheet !== 'object') return null;
   const speakerSet = new Set(speakers);
   const hasMystery = [...speakerSet].some((s) => /[？?]/.test(s));
 
+  const voices = (sheet.characters ?? [])
+    .filter((ch) => ch?.jp && speakerSet.has(ch.jp))
+    .map((ch) => {
+      const v = resolveVoiceForLocale(ch.voice, locale);
+      if (!v) return null;
+      return {
+        speaker: ch.jp,
+        ...(ch[locale] ? { target: ch[locale] } : {}),
+        voice: v,
+      };
+    })
+    .filter(Boolean);
+
   const addresses = (sheet.addresses ?? [])
     .filter((a) => {
       if (!a) return false;
       const spMatch = a.speaker === '*' || !a.speaker || speakerSet.has(a.speaker);
-      const adMatch = !a.addressee || a.addressee === '[%1]' ||
-        speakerSet.has(a.addressee) || text.includes(a.addressee);
-      return spMatch && adMatch;
+      if (!spMatch) return false;
+      // Master address locks must ALWAYS accompany a speaking character (even
+      // when the batch addresses Master via あなた/先輩/[%1]/omitted pronoun
+      // without the literal word マスター).
+      if (MASTER_ADDRESSEES.has(a.addressee)) {
+        return a.speaker !== '*' || text.includes(a.addressee) || text.includes('[%1]');
+      }
+      return !a.addressee || speakerSet.has(a.addressee) || text.includes(a.addressee);
     })
     .map((a) => ({
       speaker: a.speaker,
@@ -330,6 +371,7 @@ export function sheetSliceForBatch(sheet, { speakers, text, scriptId, locale }) 
     : null;
 
   const slice = {
+    ...(voices.length ? { voices } : {}),
     ...(addresses.length ? { addresses } : {}),
     ...(gender_controls.length ? { gender_controls } : {}),
     ...(wordplay.length ? { wordplay } : {}),
@@ -356,4 +398,44 @@ export function validateRowAgainstSheet(sheet, jpName, targetName, locale) {
     }
   }
   return errors;
+}
+
+/**
+ * Advisory compliance check against locked `chapter-sheet.json` terms and
+ * gender controls (emits warnings for QA review without false-blocking edge phrasing).
+ */
+export function validateSheetAdvisory(sheet, sourceText, targetText, locale) {
+  const warnings = [];
+  if (!sheet || typeof sheet !== 'object') return warnings;
+  const targetLower = String(targetText ?? '').toLowerCase();
+
+  for (const term of sheet.terms ?? []) {
+    const jp = String(term?.jp ?? '').trim();
+    const rawTarget = String(term?.[locale] ?? '').trim();
+    if (jp.length < 2 || !rawTarget) continue;
+    if (!sourceText.includes(jp)) continue;
+    // Allow slash-separated alternatives (e.g. `御主酱／你` or `A / B`) and strip parenthetical notes.
+    const alts = rawTarget
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .split(/[/／|]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (alts.length && !alts.some((alt) => targetLower.includes(alt.toLowerCase()))) {
+      warnings.push(`sheet-term-missed: ${jp} -> ${rawTarget}`);
+    }
+  }
+
+  for (const gc of sheet.gender_controls ?? []) {
+    const token = String(gc?.token ?? '').trim();
+    const rawTarget = String(gc?.[locale] ?? '').trim();
+    if (!token || !rawTarget || !sourceText.includes(token)) continue;
+    // Extract exact `[&...]` lock token(s) from the sheet value (supports e.g. `[&he:she] (or [&He:She])`).
+    const lockedTokens = rawTarget.match(/\[&[^:\]]*:[^\]]*\]/g);
+    if (!lockedTokens?.length) continue;
+    if (!lockedTokens.some((tok) => targetLower.includes(tok.toLowerCase()))) {
+      warnings.push(`sheet-gender-control-drift: ${token} -> ${lockedTokens.join(' / ')}`);
+    }
+  }
+
+  return warnings;
 }

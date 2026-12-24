@@ -62,27 +62,54 @@ export function buildCharacterContextIndex(rows) {
   return { profiles, profilesByAlias };
 }
 
+function matchesSourcePattern(pattern, text) {
+  if (!pattern || !text) return true;
+  try {
+    return new RegExp(pattern).test(text);
+  } catch {
+    return text.includes(pattern);
+  }
+}
+
 /**
  * Keep only the speaker profiles that actually occur in this batch.
+ * When `locale` is provided, emit only that locale's guidance and omit
+ * conditional guidance whose `source_pattern` does not occur in `batchText`.
  * @param {{profilesByAlias: Map<string, object>}} index
  * @param {Iterable<string>} speakers
+ * @param {{locale?: string|null, batchText?: string|null}} [options]
  */
-export function characterContextsForSpeakers(index, speakers) {
+export function characterContextsForSpeakers(index, speakers, options = {}) {
+  const { locale = null, batchText = null } = options;
   const selected = new Map();
   for (const rawSpeaker of speakers) {
     const speaker = normalizeCharacterName(rawSpeaker);
     if (!speaker) continue;
     const profile = index.profilesByAlias.get(speaker);
     if (!profile) continue;
-    selected.set(profile.speaker, {
-      speaker: profile.speaker,
-      aliases: profile.aliases,
-      base_general: profile.base_general,
-      base_english: profile.base_english,
-      source_pattern: profile.source_pattern,
-      conditional_general: profile.conditional_general,
-      conditional_english: profile.conditional_english,
-    });
+    if (locale) {
+      const base = locale === 'en' ? profile.base_english : profile.base_general;
+      const cond = locale === 'en' ? profile.conditional_english : profile.conditional_general;
+      const includeCond = Boolean(cond) && matchesSourcePattern(profile.source_pattern, batchText);
+      selected.set(profile.speaker, {
+        speaker: profile.speaker,
+        ...(base ? { base } : {}),
+        ...(includeCond ? {
+          ...(profile.source_pattern ? { source_pattern: profile.source_pattern } : {}),
+          conditional: cond,
+        } : {}),
+      });
+    } else {
+      selected.set(profile.speaker, {
+        speaker: profile.speaker,
+        aliases: profile.aliases,
+        base_general: profile.base_general,
+        base_english: profile.base_english,
+        source_pattern: profile.source_pattern,
+        conditional_general: profile.conditional_general,
+        conditional_english: profile.conditional_english,
+      });
+    }
   }
   return [...selected.values()];
 }

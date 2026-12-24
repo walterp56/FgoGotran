@@ -130,43 +130,55 @@ On `approve translation`, assistant:
 2. **Stage 1 (Mandatory chapter sheet — lock BEFORE Wave 1)**: runs
    `story-translation.mjs sheet-init <chapter-id>`, reviews and locks all
    speakers, genders (marking `unknown` / `性別不明` as `no_gendered_honorific`),
-   speaker→addressee pairs, `[&male:female]` pairs, semantic rubies, wordplay,
+   concise per-character **`voice`** cards for major speakers,
+   speaker→addressee pairs (especially every speaker's Master second-person
+   register `你` vs `您`), `[&male:female]` pairs, semantic rubies, wordplay,
    and new terms in `chapter-sheet.json`, and sets `"status": "locked"`
    **before** calling `next-wave` / `export` so every exported batch embeds the
    locked sheet from the start.
-3. **Stage 2 (Sequential wave-relay — isolated per locale, no `/swarm`, no 1-batch babysitting)**:
+3. **Stage 2 (Quality-first sequential wave-relay — isolated per locale, sharp 2–4 batch workers)**:
    - **Always isolate each locale (`cn`, `tw`, `en`) in its own clean worker
      subagent (in Antigravity, use `invoke_subagent` with 1 subagent per locale;
      never `/swarm`) or fresh window — even for short chapters (≤120 rows).** Never
      translate `tw` in the same conversation right after `cn` (otherwise TW
      drifts toward S2T copies of CN and coordinator context balloons past 250k
      before `approve db`).
-   - Runs `story-translation.mjs next-wave <chapter-id> <locale> --size 8` to
-     export readable `readable-v2` batches (max 85 rows/scene) with injected
-     `chapter_sheet`, rolling `terms.json`, exact-repeat propagation, and
-     translated `previous_context`.
+   - Runs `story-translation.mjs next-wave <chapter-id> <locale> --size 4`
+     (default `4` batches / ~120–240 rows per clean worker — keeping attention
+     razor-sharp and avoiding 7-batch context degradation) to export
+     `readable-v2` pending batches with injected `chapter_sheet` (including
+     `voices` and always-present Master `addresses`), span-masked `glossary`,
+     rolling `terms.json`, exact-repeat propagation, `previous_scene_recap`,
+     and 12-row + cross-script `previous_context`.
    - **Short chapters (≤2 batches / ≤170 rows)**: skip the 2-turn pilot split
      and dispatch all 1–2 batches to each locale's isolated worker in **one**
      turn. **Medium/large chapters (≥3 batches)**: translate Pilot Batch 1 first
-     and run `check`; once clean, dispatch the **entire remaining wave**
-     (`batch-002`..`batch-008`) in **one** worker assignment and run `check`
-     **once** after the whole wave completes (never babysit 1 batch per
-     `send_message` / `check` round-trip, and never write ad-hoc `Import-Csv` or
-     `node -e` inspection scripts).
+     and run `check`; once clean, dispatch **2–4 batches per fresh worker wave**
+     in **one** worker assignment and run `check` **once** after the wave
+     completes (never babysit 1 batch per `send_message` / `check` round-trip,
+     and never write ad-hoc `Import-Csv` or `node -e` inspection scripts).
    - Continues wave by wave with `next-wave` until `done: true`, patching only
      failed `entry_id`s.
-4. **Stage 3 (Focused High-Risk QA Pass)**: runs
-   `story-translation.mjs qa-extract <chapter-id> <locale>` (~5%–15% high-risk
-   rows: warnings, `[&male:female]`, semantic ruby, `chapter-sheet` wordplay,
-   `tone_size` shouts/whispers, `long_em_dash`, person mappings, TW mainland
-   watchlist including `的哦`, spot checks), reads `qa-candidates.json` directly
-   (no ad-hoc `node -e` scans) for **every AI-translated locale** (`cn`, `tw`,
-   `en` — do not stop after CN), applies fixes via `qa-apply`, and verifies all
-   three locales in one shot with `story-translation.mjs check <chapter-id> all`.
+4. **Stage 3 (100% Full-Scene Pass-2 Independent Editor — quality-first DSH default)**:
+   - Runs `story-translation.mjs review-export <chapter-id> <locale>` (pass
+     `--new-only` on day-by-day updates so only newly added/unapplied scenes are
+     exported) for **every AI-translated locale** (`cn`, `tw`, `en` — never stop
+     after CN). This builds 100% side-by-side JP + draft scene packets under
+     `review/review-*.json` with deterministic high-risk `flags` pre-attached.
+   - Dispatches a **brand-new, clean Pass-2 Editor subagent** per locale (reading
+     only `story_builder/translation-editor-brief.md`, `translation-agent-<locale>.md`,
+     and 2–4 `review-*.json` packets per wave — zero Pass-1 chat history) to
+     perform a surgical edit pass and emit `qa-patch.json` (empty `fixes: []`
+     allowed when clean).
+   - Applies fixes via `qa-apply <chapter-id> <locale> <qa-patch.json> --qa-model "<label>" --qa-harness "<label>"`
+     (records `qa-review.json`), and verifies all three locales in one shot with
+     `story-translation.mjs check <chapter-id> all`.
+   - *(Optional quota-saving fallback on 5h-capped plans only: use
+     `qa-extract <chapter-id> <locale> --new-only` for high-risk-only review.)*
 5. Runs `apply` for each complete locale (**always** passing `--model "<label>"`
-   and `--harness "<label>"`; pass `--qa-model` / `--qa-harness` on `qa-apply`
-   when cross-model QA was run), generates a standardized JSON summary via
-   `story-translation.mjs report <chapter-id>`, and reports `status`.
+   and `--harness "<label>"`), generates a standardized JSON summary via
+   `story-translation.mjs report <chapter-id>` (which also verifies all three
+   locales recorded `qa-review.json`), and reports `status`.
 
 For each locale, report the last continuous section verified in the approved
 scope, including choices and required speaker names. Use the earliest cutoff
@@ -322,7 +334,7 @@ its own context lean (no manual `Import-Csv`/TSV dumps, no 1-batch-at-a-time
 | **Gemini 4 Neon (High)** | Coordinator (`lookup`, `prepare`, `official-prefill`, `check`, `apply`, DB build/package), CN/TW waves, fast QA | Can handle coordinator + prep/build across all locales |
 | **Claude Opus 5.5 (High)** | Stage-1 `chapter-sheet.json` lock, short chapters (≤120 rows), Stage-3 cross-model QA | **1 locale per fresh window** (tight 5h/weekly pool) |
 | **GPT-6.3** (GPT Plus) | EN waves, Stage-3 cross-model QA | **1 locale per fresh window** |
-| **DeepSeek Flash (Max / High)** | Large-chapter Stage-2 sequential waves (`cn`/`tw`/`en`, no 5h cap) | Spawn 1 clean worker subagent per locale (`cn`, `tw`, `en`) — even for short chapters — and dispatch whole waves (6–8 batches) per turn so TW stays independent and coordinator context stays small |
+| **DeepSeek Flash (DSH — Primary All-in-One)** | Full pipeline: Stage-1 `chapter-sheet` lock, Stage-2 sequential waves (`cn`/`tw`/`en` in parallel, no 5h cap), Stage-3 100% Pass-2 Editor (`review-export`) | Spawn 1 clean worker per locale (`cn`, `tw`, `en`) — **2–4 batches per wave** for peak attention — then spawn a **fresh clean Pass-2 Editor subagent** per locale on `review/review-*.json` |
 
 ## Day-by-day chapter update
 

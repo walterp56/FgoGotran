@@ -28,20 +28,26 @@ the assigned batch JSON file(s). The coordinator owns the full spec
 `entries` rows are tuples in `fields` order:
 `[entry_id, type, jp_name, jp_dialog, glossary_indexes, meta?]`
 
-- `glossary`: request-local binding entries. `chapter sheet`, `chapter glossary`,
-  `reviewed zh-Hant override`, and `first_person` / `second_person` entries are
-  mandatory when that source meaning occurs. Notice `gender:` notes —
-  `gender: unknown` or `性別不明` means **no gendered honorific**.
-- `chapter_sheet`: locked addresses, `[&male:female]` pairs, wordplay, and
-  punctuation rules for this batch (binding). If `cast_hint_do_not_reveal_name`
-  appears for a `？？？` speaker, use it **only** for voice/register/gender —
-  **never** replace `？？？` with the real name.
-- `character_context`: speaker-specific voice/tic profiles. Apply **only** to
-  the matching `speaker`, and apply `conditional_*` only when the JP matches
-  `source_pattern`.
-- `previous_context`: last 6 rows of the **same scene**, including already
-  translated `[entry_id, jp_name, jp_dialog, target_name, target_dialog]` when
-  available. Match its phrasing, tone, and address seamlessly.
+- `glossary`: request-local binding entries (span-masked with katakana boundary
+  protection). `chapter sheet`, `chapter glossary`, `reviewed zh-Hant override`,
+  and `first_person` / `second_person` entries are mandatory when that source
+  meaning occurs. For `tw`, entries tagged `s2t ref` are pre-converted
+  Traditional references — still verify natural Taiwan phrasing. Notice
+  `gender:` notes — `gender: unknown` or `性別不明` means **no gendered honorific**.
+- `chapter_sheet`: locked `voices` (speaker voice/tone cards), `addresses`,
+  `[&male:female]` pairs, wordplay, and punctuation rules for this batch
+  (binding). If `cast_hint_do_not_reveal_name` appears for a `？？？` speaker,
+  use it **only** for voice/register/gender — **never** replace `？？？` with
+  the real name.
+- `character_context`: speaker-specific locale voice/tic profiles. Apply
+  **only** to the matching `speaker`, and apply `conditional` only when the JP
+  matches `source_pattern`.
+- `previous_scene_recap` (optional): 2–3 sentence recap from the immediately
+  preceding batch noting active referents, events, and tone.
+- `previous_context`: up to 12 preceding rows of the **same scene** (or the
+  last 6 rows from the preceding script when `previous_context_from_prev_script:
+  true`), including translated `[entry_id, jp_name, jp_dialog, target_name,
+  target_dialog]`. Match its phrasing, tone, referents, and address seamlessly.
 - `meta` (optional 6th element — read-only FGO cues, **never** copy into text):
   - `branch`: choice-branch path (e.g. `"120.1"` vs `"120.2"`). Sibling branches
     are **alternative** replies to different choices, not continuous dialogue.
@@ -61,6 +67,7 @@ the assigned batch JSON file(s). The coordinator owns the full spec
 {
   "event_id": null,
   "locale": "cn",
+  "scene_recap": "<optional 2-3 sentence summary of who is present, what happened, and key referents for the next batch>",
   "translations": [
     { "entry_id": "<exact id>", "name": "<target name or empty>", "dialog": "<target text>" }
   ],
@@ -71,6 +78,9 @@ the assigned batch JSON file(s). The coordinator owns the full spec
 ```
 
 - Copy `event_id` directly from the batch (`null` on main/interlude/chocolate).
+- Include a concise `scene_recap` (2–3 sentences naming active referents like
+  specific traps, objects, or relationships) so the next batch preserves exact
+  subject/object continuity across batch and script boundaries.
 - Translate every `pending` row (keep existing filled rows untouched). No
   duplicate or invented IDs, no trailing/leading whitespace, no notes inside
   `name`/`dialog`.
@@ -86,12 +96,23 @@ the assigned batch JSON file(s). The coordinator owns the full spec
   box alignment — never merge, split, or complete unfinished fragments.
 - **`[%N]`** (Master name placeholder): keep byte-identical and exact count.
   Never replace with Master / 御主 / 藤丸立香 / Fujimaru.
+- **Omitted subjects, referents, and action direction**: before rendering any
+  Japanese line with an omitted subject/object, demonstrative (`それ / あれ`),
+  or giving/receiving/directional verb (`相談した`, `敵になる`, passive),
+  verify who is acting on what against the preceding 2–6 boxes and
+  `previous_scene_recap`. Never reverse subject/object or invent an unsupported
+  person/gender.
 - **`[&male:female]`** (player-gender control): first side masculine, second
   feminine. Keep wrapper and single colon; translate every non-empty side.
-  Empty-side Atlas forms (`[&:よ]`, `[&:さん]`, `[&だ:]`) keep the valid wrapper
-  with the non-empty side translated (never `[&:]`). Keep particles/plurals
-  outside the wrapper (`[&…]たち` → `[&…]他们` / `[&…] and the others`). Follow
-  `chapter_sheet.gender_controls` locks whenever present.
+  Distinguish **addressee gender** (`[&彼:彼女]` → `[&他:她]`, `[&貴方:貴女]` →
+  `[&你:妳]`) from **Master's own speech-style difference** (`[&オレ:わたし]`,
+  `[&キミ:あなた]` spoken to a fixed-gender Servant — both sides may validly
+  keep the same pronoun such as `[&你:你]` / `[&我:我]` / `[&I:I]` rather than
+  misgendering the Servant). Empty-side Atlas forms (`[&:よ]`, `[&:さん]`,
+  `[&だ:]`) keep the valid wrapper with the non-empty side translated (never
+  `[&:]`). Keep particles/plurals outside the wrapper (`[&…]たち` → `[&…]他们` /
+  `[&…] and the others`). Follow `chapter_sheet.gender_controls` locks whenever
+  present.
 - **Ruby `base〈reading〉`**:
   - Ordinary unspaced hiragana furigana (`諫〈いさ〉`, `佇〈たたず〉む`):
     translate normally and drop `〈〉`.

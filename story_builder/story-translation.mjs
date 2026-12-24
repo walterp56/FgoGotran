@@ -27,6 +27,7 @@ import {
   scaffoldChapterSheet,
   sheetSliceForBatch,
   validateRowAgainstSheet,
+  validateSheetAdvisory,
 } from './lib/chapter-sheet.mjs';
 import { prefillOfficialLocale } from './lib/official-prefill.mjs';
 
@@ -37,14 +38,19 @@ import { prefillOfficialLocale } from './lib/official-prefill.mjs';
 // official-prefill:  checks Atlas CN/TW/NA scripts per locale (Option A), aligns
 //                    complete official locales, normalizes quotes, writes responses.
 // export:            writes readable FGO-enriched locale batches (with live
-//                    chapter-sheet, rolling terms, and translated previous_context).
+//                    chapter-sheet, rolling terms, 12-row + cross-script context,
+//                    and rolling scene_recap).
 // next-wave:         syncs rolling terms from completed responses, propagates exact
-//                    repeats, re-exports pending batches, and returns the next wave.
+//                    repeats, incrementally re-exports pending batches, and returns
+//                    the next wave (default 4 batches for sharp worker focus).
 // propagate-repeats: copies verified translations to exact repeated scripts/lines.
 // check:             validates responses (read-only) with zero false-positive floods.
-// qa-extract:        extracts the ~5-15% high-risk rows for a focused QA pass.
+// qa-extract:        extracts high-risk rows (supports --new-only for daily runs).
+// review-export:     exports 100% full-scene side-by-side JP + draft review packets
+//                    for Pass-2 independent editor subagents (supports --new-only).
 // qa-apply:          patches reviewed QA fixes back into responses/*.json.
 // apply:             validates and merges complete responses into the chapter TSV.
+// report:            outputs a standardized JSON chapter summary + provenance checks.
 // status:            reports per-locale coverage and applied state.
 //
 // The canonical Japanese rows, row order, entry IDs, and `type` never change here.
@@ -71,16 +77,20 @@ const LOCALES = {
 // cap from 60 -> 85 keeps most FGO subchapters intact as one batch (~30% fewer
 // turns/quota on 5h-limited plans) while staying well inside attention limits.
 const DEFAULT_MAX_BATCH_SIZE = 85;
-const PREVIOUS_CONTEXT_ROWS = 6;
+const PREVIOUS_CONTEXT_ROWS = 12;
+const PREV_SCRIPT_TAIL_ROWS = 6;
+const DEFAULT_WAVE_SIZE = 4;
 const BATCH_FORMAT = 'readable-v2';
 const MIN_REPEAT_DIALOG_LEN = 8;
 
-// Mainland-Chinese lexical terms that frequently slip into TW translations even
-// when rendered in Traditional characters. Used by `qa-extract` (advisory QA).
+// Mainland-Chinese lexical terms and erhua/colloquialisms that frequently slip
+// into TW translations even when rendered in Traditional characters. Used by
+// `qa-extract` and `review-export` flags (advisory QA).
 const TW_MAINLAND_LEXICON_WATCH = [
   '信息', '視頻', '質量', '軟件', '默認', '聯繫', '網絡', '數據', '程序',
   '反饋', '激光', '水平', '土豆', '出租車', '公交', '地鐵', '手機', '電腦',
-  '的哦',
+  '的哦', '搞定', '玩意兒', '一會兒', '這會兒', '行吧', '啥', '咋', '咱',
+  '咱們', '靠譜', '壓根', '立馬', '作案', '大夥', '哪兒', '這兒', '那兒', '事兒',
   '達·芬奇', '阿爾托莉雅', '瑪修·基列萊特', '奧伯龍', '庫·丘林', '梵高',
 ];
 
@@ -93,7 +103,8 @@ const usage =
   '       node story-translation.mjs next-wave <chapter-id> <cn|tw|en> [work-dir] [--size N] [--max-rows N]\n' +
   '       node story-translation.mjs propagate-repeats <chapter-id> <cn|tw|en> [work-dir]\n' +
   '       node story-translation.mjs check <chapter-id> <cn|tw|en|all> [response-file-or-dir] [work-dir]\n' +
-  '       node story-translation.mjs qa-extract <chapter-id> <cn|tw|en> [work-dir] [--spot-rate 0.03]\n' +
+  '       node story-translation.mjs qa-extract <chapter-id> <cn|tw|en> [work-dir] [--spot-rate 0.03] [--new-only]\n' +
+  '       node story-translation.mjs review-export <chapter-id> <cn|tw|en> [work-dir] [--max-rows N] [--new-only]\n' +
   '       node story-translation.mjs qa-apply <chapter-id> <cn|tw|en> <qa-patch.json> [work-dir] [--qa-model <label>] [--qa-harness <label>]\n' +
   '       node story-translation.mjs apply <chapter-id> <cn|tw|en> <response-file-or-dir> [work-dir] [--allow-partial] [--replace] [--model <label>] [--harness <label>] [--strict-provenance]\n' +
   '       node story-translation.mjs report <chapter-id> [work-dir] [--out <file>]\n' +
@@ -284,6 +295,7 @@ async function loadRawScriptMetaMap(paths, inventory) {
 async function loadExistingResponses(responsesDir) {
   const byEntry = new Map();
   const proposals = [];
+  const recapsByBatch = new Map();
   let files = [];
   try {
     files = (await readdir(responsesDir))
@@ -291,7 +303,7 @@ async function loadExistingResponses(responsesDir) {
       .sort()
       .map((name) => join(responsesDir, name));
   } catch (error) {
-    if (error.code === 'ENOENT') return { byEntry, proposals, files: [] };
+    if (error.code === 'ENOENT') return { byEntry, proposals, recapsByBatch, files: [] };
     throw error;
   }
   for (const file of files) {
@@ -318,11 +330,14 @@ async function loadExistingResponses(responsesDir) {
           }
         }
       }
+      if (typeof payload?.scene_recap === 'string' && payload.scene_recap.trim()) {
+        recapsByBatch.set(batchLabel(file), payload.scene_recap.trim());
+      }
     } catch {
       // Ignore corrupt/in-progress file here; `check` reports it loudly.
     }
   }
-  return { byEntry, proposals, files };
+  return { byEntry, proposals, recapsByBatch, files };
 }
 
 /**
@@ -537,7 +552,11 @@ async function exportBatches(eventId, locale, work, flags) {
 
   for (const range of scriptBatchRanges(book.entries, maxRows)) {
     const { start, end, script, scriptStart, part, parts } = range;
-    const previousStart = Math.max(scriptStart, start - PREVIOUS_CONTEXT_ROWS);
+    const isScriptOpening = start === scriptStart;
+    const fromPrevScript = isScriptOpening && start > 0;
+    const previousStart = fromPrevScript
+      ? Math.max(0, start - PREV_SCRIPT_TAIL_ROWS)
+      : Math.max(scriptStart, start - PREVIOUS_CONTEXT_ROWS);
     const glossaryEntries = [];
     const glossaryIndex = new Map();
     const entries = [];
@@ -621,11 +640,13 @@ async function exportBatches(eventId, locale, work, flags) {
     batches.push({
       previous_context: start > previousStart ? rows.slice(previousStart, start)
         .map((row, offset) => contextItem(previousStart + offset)) : [],
-      character_context: characterContextsForSpeakers(characterContexts, speakers),
+      previous_context_from_prev_script: fromPrevScript,
+      character_context: characterContextsForSpeakers(characterContexts, speakers, { locale, batchText }),
       chapter_sheet: sheetSlice,
       glossary: glossaryEntries,
       entries,
       pending: pendingIds.length === entries.length ? 'all' : pendingIds,
+      has_pending: pendingIds.length > 0,
       existing,
       scenes,
       scripts: [script],
@@ -668,9 +689,21 @@ async function exportBatches(eventId, locale, work, flags) {
   };
 
   const names = [];
+  const onlyPending = Boolean(flags.onlyPending);
   for (let index = 0; index < batches.length; index++) {
     const name = 'batch-' + String(index + 1).padStart(3, '0') + '.json';
+    const prevBatchName = index > 0 ? 'batch-' + String(index).padStart(3, '0') + '.json' : null;
+    const prevRecap = prevBatchName ? existingResp.recapsByBatch.get(prevBatchName) : null;
     const batch = batches[index];
+    names.push(name);
+    if (onlyPending && !batch.has_pending) {
+      try {
+        await stat(join(dir, name));
+        continue;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
     const body = {
       event_id: numericEventId(eventId),
       chapter_id: book.paths.id,
@@ -689,6 +722,10 @@ async function exportBatches(eventId, locale, work, flags) {
       ...(batch.chapter_sheet ? { chapter_sheet: batch.chapter_sheet } : {}),
       glossary: batch.glossary,
       ...(batch.character_context.length ? { character_context: batch.character_context } : {}),
+      ...(prevRecap ? { previous_scene_recap: prevRecap } : {}),
+      ...(batch.previous_context_from_prev_script && batch.previous_context.length
+        ? { previous_context_from_prev_script: true }
+        : {}),
       previous_context: batch.previous_context,
       ...(Object.keys(batch.existing).length ? { existing: batch.existing } : {}),
       entries: batch.entries,
@@ -699,7 +736,6 @@ async function exportBatches(eventId, locale, work, flags) {
         ? json(body)
         : formatReadableBatch(body);
     await writeFile(join(dir, name), serialized, 'utf8');
-    names.push(name);
   }
   manifest.batches = names;
   await writeFile(join(dir, 'manifest.json'), json(manifest), 'utf8');
@@ -812,8 +848,9 @@ async function nextWave(eventId, locale, work, flags) {
   const ledgerUpdate = await updateLedger(dir, existingResp.proposals);
   // Propagate exact repeats from already-translated rows.
   const repeats = await propagateRepeats(eventId, locale, work);
-  // Re-export batches so the next wave gets fresh translated previous_context + terms.json.
-  const exported = await exportBatches(eventId, locale, work, flags);
+  // Re-export only unfinished batches so the next wave gets fresh translated
+  // previous_context + terms.json + scene_recap without rewriting completed files.
+  const exported = await exportBatches(eventId, locale, work, { ...flags, onlyPending: true });
 
   // Re-read responses (including any newly propagated repeats).
   const latestResp = await loadExistingResponses(responsesDir);
@@ -845,7 +882,7 @@ async function nextWave(eventId, locale, work, flags) {
     }
   }
 
-  const waveSize = flags.size > 0 ? flags.size : 8;
+  const waveSize = flags.size > 0 ? flags.size : DEFAULT_WAVE_SIZE;
   const wave = pendingBatches.slice(0, waveSize);
   return {
     chapter_id: book.paths.id,
@@ -873,9 +910,9 @@ const han = /[\u3400-\u9FFF\uF900-\uFAFF]/;
 // script of the official server a locale belongs to (CN Simplified, TW
 // Traditional); using the other server's forms is a localization fit defect.
 const twOnlyChars =
-  /[們這嗎說時會對為與從國學靈寶術無劍戰龍聖轉還麼啟動變擊強選擇顯現實間關係條約證驗經歷處樣數電車東兒妳臺灣瑪爾亞奧羅達貝賽澤貢剛絲維測試譯語話請謝讓錯誤讀寫聽響開閉問題題機關門長隊軍給統壞載運過遠進遲適邊遞確認識議護費貨賣買資質財貴賓賢賜贈贏購贊麗樂愛願覺張鐘錢鐵銀鋼錄鍵藥藝節簡續織繪終組細紛紅紀級糧腦臉臨舉舊範築簽籌幫帶幣廣廠廢庫應憶態慣慮慶憂憐憑戲擔據擠擺擬擴攜敗敵斷曉暫書極標樹橋權歡殺氣決沒淚淺湯準滅滿漢潔濃濟牆獨獲環產畫異當療發盤眾間禮禍種稱穩窮競筆類紙結絕綠綱網緊線練縮績罷聲職聯聰脅脫艙]/;
+  /[們這嗎說時會對為與從國學靈寶術無劍戰龍聖轉還麼啟動變擊強選擇顯現實間關係條約證驗經歷處樣數電車東兒妳臺灣瑪爾亞奧羅達貝賽澤貢剛絲維測試譯語話請謝讓錯誤讀寫聽響開閉問題題機關門長隊軍給統壞載運過遠進遲適邊遞確認識議護費貨賣買資質財貴賓賢賜贈贏購贊麗樂愛願覺張鐘錢鐵銀鋼錄鍵藥藝節簡續織繪終組細紛紅紀級糧腦臉臨舉舊範築簽籌幫帶幣廣廠廢庫應憶態慣慮慶憂憐憑戲擔據擠擺擬擴攜敗敵斷曉暫書極標樹橋權歡殺氣決沒淚淺湯準滅滿漢潔濃濟牆獨獲環產畫異當療發盤眾間禮禍種稱穩窮競筆類紙結絕綠綱網緊線練縮績罷聲職聯聰脅脫艙個來見體萬習親僅傳黨興養獸農淨劉創刪劑劇勸辦務勵勢單衛壓厭縣參雙葉嘆員團園圍圖圓場堅壯備奪奮獎婦媽娛嬰孫寧審寬尋導壽將塵盡層屆屬屢歲島嶺峽帥師帳簾廟龐歸徹懷總懇惡惱懸慘懲慚憤懶執掃揚擾擁攔撥擇擋掙揮損撿換搗擲攪搖攤撐斂齋曠晉構槍楓櫃棧棟欄棲檢樓檻橫櫻歐殘毀畢匯溝滄溫濕滾濫濱灘潛燈爐煉燒熱爺牽猶狹獅獄獵豬獻現瓊暢瘋癢監碼礙礎礦竊竅籠繼羅罰艦蘇藍虛號蟲雖補複襲觀規覽觸訊記講許論設訪評訴詞詩誠詳諸諾課誰調談謀謹貝貞負責貪貧賀賞賠賴賺趙趕躍跡軌輪軟輕較輔輛輩輝輯輸辭辯遷邁違連遺遙鄭鄰醫釋針鎖錦鎮鏡閃閒聞陽陰陣階際陸陳險隨隱難雜離霧靜頁頂項順須顧領頭頻顆額顏風飄飛飯飲飾馬驅駐駕騎騙魚魯鮮鳥鳴鳳鴻鶴鷹黃齊齒齡龜]/;
 const cnOnlyChars =
-  /[们这吗说时会对为与从国学灵宝术无剑战龙圣转还么启动变击强选择显现实间关系条约证验经历处样数电车东儿湾玛尔亚奥罗达贝赛泽贡刚丝维测试译语话请谢让错误读写听响开闭问题题机关门长队军给统坏载运过远进迟适边递确认识议护费货卖买资质财贵宾贤赐赠赢购赞丽乐爱愿觉张钟钱铁银钢录键药艺节简续织绘终组细纷红纪级粮脑脸临举旧范筑签筹帮带币广厂废库应忆态惯虑庆忧怜凭戏担据挤摆拟扩携败敌断晓暂书极标树桥权欢杀气决没泪浅汤准灭满汉洁浓济墙独获环产画异当疗发盘众间礼祸种称稳穷竞笔类纸结绝绿纲网紧线练缩绩罢声职联聪胁脱舱]/;
+  /[们这吗说时会对为与从国学灵宝术无剑战龙圣转还么启动变击强选择显现实间关系条约证验经历处样数电车东儿湾玛尔亚奥罗达贝赛泽贡刚丝维测试译语话请谢让错误读写听响开闭问题题机关门长队军给统坏载运过远进迟适边递确认识议护费货卖买资质财贵宾贤赐赠赢购赞丽乐爱愿觉张钟钱铁银钢录键药艺节简续织绘终组细纷红纪级粮脑脸临举旧范筑签筹帮带币广厂废库应忆态惯虑庆忧怜凭戏担据挤摆拟扩携败敌断晓暂书极标树桥权欢杀气决没泪浅汤准灭满汉洁浓济墙独获环产画异当疗发盘众间礼祸种称稳穷竞笔类纸结绝绿纲网紧线练缩绩罢声职联聪胁脱舱个来见体万习亲仅传党兴养兽农净刘创删剂剧劝办务励势单卫压厌县参双叶叹员团园围图圆场坚壮备夺奋奖妇妈娱婴孙宁审宽寻导寿将尘尽层届属屡岁岛岭峡帅师帐帘庙庞归彻怀总恳恶恼悬惨惩惭愤懒执扫扬扰拥拦拨择挡挣挥损捡换捣掷搅摇摊撑敛斋旷晋构枪枫柜栈栋栏栖检楼槛横樱欧残毁毕汇沟沧温湿滚滥滨滩潜灯炉炼烧热爷牵犹狭狮狱猎猪献现琼畅疯痒监码碍础矿窃窍笼继罗罚舰苏蓝虚号虫虽补复袭观规览触讯记讲许论设访评诉词诗诚详诸诺课谁调谈谋谨贝贞负责贪贫贺赏赔赖赚赵赶跃迹轨轮软轻较辅辆辈辉辑输辞辩迁迈违连遗遥郑邻医释针锁锦镇镜闪闲闻阳阴阵阶际陆陈险随隐难杂离雾静页顶项顺须顾领头频颗额颜风飘飞饭饮饰马驱驻驾骑骗鱼鲁鲜鸟鸣凤鸿鹤鹰黄齐齿龄龟]/;
 
 function countMatches(value, pattern) {
   return (value.match(pattern) ?? []).length;
@@ -1129,13 +1166,15 @@ export function validateTranslation(row, config, translation, glossaryIndex, she
   const badHonorific = findUngenderedHonorific(targetVisibleAll, locale, ungenderedSet);
   if (badHonorific) warnings.push('ungendered-honorific: ' + badHonorific);
 
-  // Chapter-sheet locked speaker-name verification.
+  // Chapter-sheet locked speaker-name verification & advisory term/gender-control check.
   if (sheet) {
     const sheetMismatches = validateRowAgainstSheet(sheet, source.name, target.name, locale);
     if (sheetMismatches.length) {
       if (sheet.status === 'locked') errors.push(...sheetMismatches);
       else warnings.push(...sheetMismatches);
     }
+    const advisory = validateSheetAdvisory(sheet, sourceText, targetText, locale);
+    if (advisory.length) warnings.push(...advisory);
   }
 
   if (target.name === source.name && kana.test(source.name)) errors.push('name-not-translated');
@@ -1486,8 +1525,10 @@ export async function qaExtract(eventId, locale, work, flags = {}) {
 
   const spotRate = flags.spotRate > 0 ? flags.spotRate : 0.03;
   const spotStride = Math.max(10, Math.round(1 / spotRate));
+  const newOnly = Boolean(flags.newOnly);
   const candidates = [];
   const reasonCounts = {};
+  let skippedApplied = 0;
   const addReason = (reasons, tag) => {
     reasons.push(tag);
     reasonCounts[tag] = (reasonCounts[tag] ?? 0) + 1;
@@ -1495,11 +1536,17 @@ export async function qaExtract(eventId, locale, work, flags = {}) {
 
   for (const [entryId, { translation, index }] of collected.chosen.entries()) {
     const row = rows[index];
+    const targetName = translation.name ?? '';
+    const targetDialog = translation.dialog ?? '';
+    if (newOnly && (row[config.dialog] ?? '').trim() === targetDialog.trim() &&
+        (row[config.name] ?? '').trim() === targetName.trim() &&
+        (row[config.dialog] ?? '').trim() !== '') {
+      skippedApplied++;
+      continue;
+    }
     const jpName = row[JP_NAME] ?? '';
     const jpDialog = stripDialogueMarker(row[JP_DIALOG] ?? '');
     const sourceText = jpName + '\n' + jpDialog;
-    const targetName = translation.name ?? '';
-    const targetDialog = translation.dialog ?? '';
     const targetText = targetName + '\n' + targetDialog;
     const reasons = [];
 
@@ -1522,6 +1569,9 @@ export async function qaExtract(eventId, locale, work, flags = {}) {
     if (locale === 'tw') {
       const hit = TW_MAINLAND_LEXICON_WATCH.find((word) => targetText.includes(word));
       if (hit) addReason(reasons, 'tw_mainland_watchlist:' + hit);
+    }
+    if (locale === 'en' && /[A-Za-z]-(?:san|kun|chan|sama|dono)\b/.test(targetText)) {
+      addReason(reasons, 'en_jp_honorific');
     }
     if (!reasons.length && index % spotStride === 0) {
       addReason(reasons, 'spot_check');
@@ -1548,12 +1598,15 @@ export async function qaExtract(eventId, locale, work, flags = {}) {
   }
 
   const outPath = join(dir, 'qa-candidates.json');
+  const reviewedTotal = collected.chosen.size - skippedApplied;
   const payload = {
     chapter_id: book.paths.id,
     locale,
-    total_rows: collected.chosen.size,
+    new_only: newOnly,
+    total_rows: reviewedTotal,
+    skipped_already_applied: skippedApplied,
     candidate_count: candidates.length,
-    candidate_ratio: collected.chosen.size ? +(candidates.length / collected.chosen.size).toFixed(4) : 0,
+    candidate_ratio: reviewedTotal ? +(candidates.length / reviewedTotal).toFixed(4) : 0,
     reason_counts: reasonCounts,
     instructions: 'Review each candidate for FGO voice, honorifics, semantic ruby, [&male:female], and locale fit. Write ONLY changed rows to qa-patch.json as {"locale":"' + locale + '","fixes":[{"entry_id":"...","name":"...","dialog":"...","reason":"..."}]}.',
     candidates,
@@ -1562,11 +1615,158 @@ export async function qaExtract(eventId, locale, work, flags = {}) {
   return {
     chapter_id: book.paths.id,
     locale,
+    new_only: newOnly,
     total_rows: payload.total_rows,
+    skipped_already_applied: skippedApplied,
     candidate_count: payload.candidate_count,
     candidate_ratio: payload.candidate_ratio,
     reason_counts: reasonCounts,
     qa_candidates_path: outPath,
+  };
+}
+
+/**
+ * Export 100% full-scene side-by-side JP + draft review packets for Pass-2
+ * independent editor subagents. Preserves scene reading order and embeds the
+ * relevant `chapter_sheet` slice plus any deterministic QA risk flags per row.
+ */
+export async function reviewExport(eventId, locale, work, flags = {}) {
+  const config = LOCALES[locale];
+  const book = await readChapter(work, eventId);
+  const rows = book.chapter.rows;
+  const dir = join(book.paths.translation, locale);
+  const responsesDir = join(dir, 'responses');
+  const reviewDir = join(dir, 'review');
+  const sheet = await loadChapterSheet(book.paths.sheet);
+  const existingResp = await loadExistingResponses(responsesDir);
+  const qaSummary = await qaExtract(eventId, locale, work, { ...flags, spotRate: 0.0001 });
+  const qaDoc = JSON.parse(await readFile(qaSummary.qa_candidates_path, 'utf8'));
+  const flagsByEntryId = new Map();
+  for (const cand of qaDoc.candidates ?? []) {
+    const realFlags = (cand.reasons ?? []).filter((r) => r !== 'spot_check');
+    if (realFlags.length) flagsByEntryId.set(cand.entry_id, realFlags);
+  }
+
+  const resolvedPair = (idx) => {
+    const entryId = book.entries[idx].entry_id;
+    const resp = existingResp.byEntry.get(entryId);
+    if (resp && resp.dialog?.trim()) {
+      return { name: (resp.name ?? '').trim(), dialog: resp.dialog.trim() };
+    }
+    const row = rows[idx];
+    if ((row[config.dialog] ?? '').trim()) {
+      return { name: (row[config.name] ?? '').trim(), dialog: (row[config.dialog] ?? '').trim() };
+    }
+    return null;
+  };
+
+  const isAlreadyApplied = (idx, pair) => {
+    if (!pair) return false;
+    const row = rows[idx];
+    const tsvDialog = (row[config.dialog] ?? '').trim();
+    const tsvName = (row[config.name] ?? '').trim();
+    return Boolean(tsvDialog) && tsvDialog === pair.dialog && tsvName === pair.name;
+  };
+
+  const maxRows = flags.maxRows > 0 ? flags.maxRows : DEFAULT_MAX_BATCH_SIZE;
+  const newOnly = Boolean(flags.newOnly);
+  const ranges = scriptBatchRanges(book.entries, maxRows);
+  await mkdir(reviewDir, { recursive: true });
+
+  const packets = [];
+  let totalExportedRows = 0;
+  let totalFlaggedRows = 0;
+  let skippedPackets = 0;
+
+  for (let idx = 0; idx < ranges.length; idx++) {
+    const { start, end, script, part, parts } = ranges[idx];
+    const packetRows = [];
+    const speakers = new Set();
+    const textParts = [];
+    let hasUnapplied = false;
+    let flaggedInPacket = 0;
+
+    for (let i = start; i < end; i++) {
+      const row = rows[i];
+      const entry = book.entries[i];
+      const jpName = row[JP_NAME] ?? '';
+      const jpDialog = stripDialogueMarker(row[JP_DIALOG] ?? '');
+      const pair = resolvedPair(i);
+      if (!pair) continue;
+      if (!isAlreadyApplied(i, pair)) hasUnapplied = true;
+      if (jpName.trim()) speakers.add(jpName.trim());
+      textParts.push(jpName, jpDialog);
+      const rowFlags = flagsByEntryId.get(entry.entry_id);
+      if (rowFlags?.length) flaggedInPacket++;
+      const tuple = [entry.entry_id, row[TYPE], jpName, jpDialog, pair.name, pair.dialog];
+      if (rowFlags?.length) tuple.push(rowFlags);
+      packetRows.push(tuple);
+    }
+
+    if (!packetRows.length) continue;
+    if (newOnly && !hasUnapplied) {
+      skippedPackets++;
+      continue;
+    }
+
+    const prevStart = Math.max(0, start - PREV_SCRIPT_TAIL_ROWS);
+    const prevContext = [];
+    for (let i = prevStart; i < start; i++) {
+      const pair = resolvedPair(i);
+      if (!pair) continue;
+      prevContext.push([
+        book.entries[i].entry_id,
+        rows[i][JP_NAME] ?? '',
+        stripDialogueMarker(rows[i][JP_DIALOG] ?? ''),
+        pair.name,
+        pair.dialog,
+      ]);
+    }
+
+    const sheetSlice = sheetSliceForBatch(sheet, {
+      speakers,
+      text: textParts.join('\n'),
+      scriptId: script,
+      locale,
+    });
+    const packetNum = packets.length + 1;
+    const fileName = 'review-' + String(packetNum).padStart(3, '0') + '.json';
+    const filePath = join(reviewDir, fileName);
+    const body = {
+      chapter_id: book.paths.id,
+      locale,
+      packet: packetNum,
+      scripts: [script],
+      ...(parts > 1 ? { script_part: [part, parts] } : {}),
+      format: 'review-v1',
+      fields: ['entry_id', 'type', 'jp_name', 'jp_dialog', 'draft_name', 'draft_dialog', 'flags?'],
+      instructions: 'Surgical Pass-2 scene editor: read the full scene against JP and chapter_sheet. Fix ONLY concrete defects (omitted-subject/referent/direction error, terminology/voice/register drift, unnatural translationese, locale leak, broken markup). Never rewrite already accurate, natural lines. Emit ONLY changed rows to qa-patch.json as {"locale":"' + locale + '","fixes":[{"entry_id":"...","name":"...","dialog":"...","reason":"..."}]}.',
+      ...(sheetSlice ? { chapter_sheet: sheetSlice } : {}),
+      ...(prevContext.length ? { previous_context: prevContext } : {}),
+      entries: packetRows,
+    };
+    await writeFile(filePath, formatReadableBatch(body), 'utf8');
+    packets.push({
+      review_file: filePath,
+      script,
+      script_part: [part, parts],
+      rows: packetRows.length,
+      flagged_rows: flaggedInPacket,
+    });
+    totalExportedRows += packetRows.length;
+    totalFlaggedRows += flaggedInPacket;
+  }
+
+  return {
+    chapter_id: book.paths.id,
+    locale,
+    new_only: newOnly,
+    review_dir: reviewDir,
+    packet_count: packets.length,
+    skipped_already_applied_packets: skippedPackets,
+    total_rows: totalExportedRows,
+    flagged_rows: totalFlaggedRows,
+    packets,
   };
 }
 
@@ -1994,9 +2194,11 @@ async function buildStandardReport(eventId, work, flags = {}) {
       if (missing.length) {
         provenanceWarnings.push(`${loc}: missing applied ${missing.join(', ')}`);
       }
-      if (locStatus.qa?.qa_model && locStatus.applied.model &&
+      if (!locStatus.qa) {
+        provenanceWarnings.push(`${loc}: no qa-review.json recorded (run Pass-2 review / qa-apply)`);
+      } else if (locStatus.qa.qa_model && locStatus.applied.model &&
         locStatus.qa.qa_model.toLowerCase() === locStatus.applied.model.toLowerCase()) {
-        provenanceWarnings.push(`${loc}: qa_model matches applied model (${locStatus.applied.model}); consider cross-model QA`);
+        provenanceWarnings.push(`${loc}: qa_model matches applied model (${locStatus.applied.model}); ensure Pass-2 ran in a clean independent window`);
       }
     }
     locales[loc] = { ...locStatus, check: checkSummary };
@@ -2048,6 +2250,7 @@ function parseArgs(argv) {
     refresh: false,
     dryRun: false,
     strictProvenance: false,
+    newOnly: false,
     model: '',
     harness: '',
     qaModel: '',
@@ -2067,6 +2270,7 @@ function parseArgs(argv) {
     else if (value === '--refresh') flags.refresh = true;
     else if (value === '--dry-run') flags.dryRun = true;
     else if (value === '--strict-provenance') flags.strictProvenance = true;
+    else if (value === '--new-only') flags.newOnly = true;
     else if (value === '--model') flags.model = argv[++index] ?? '';
     else if (value === '--harness') flags.harness = argv[++index] ?? '';
     else if (value === '--qa-model') flags.qaModel = argv[++index] ?? '';
@@ -2181,6 +2385,12 @@ async function main(argv) {
     if (positional.length > 3) throw new Error(usage);
     const work = resolve(positional[2] ?? defaultWork);
     console.log(JSON.stringify(await qaExtract(positional[0], locale, work, flags), null, 2));
+    return;
+  }
+  if (action === 'review-export') {
+    if (positional.length > 3) throw new Error(usage);
+    const work = resolve(positional[2] ?? defaultWork);
+    console.log(JSON.stringify(await reviewExport(positional[0], locale, work, flags), null, 2));
     return;
   }
   if (action === 'qa-apply') {
