@@ -1,42 +1,42 @@
-# FgoGotran Android 全量 QA
+# FgoGotran Android Full QA
 
-說「跑 QA」或 `run app qa`，執行一次下列指令。省略 `-Run` 只預覽計畫。
+When requested with `run app qa`, `run app qa full`, or 「跑 QA」, run the following command once. Omit `-Run` to preview the plan only.
 
 ```powershell
 .\scripts\run-app-qa.ps1 -Run
 ```
 
-每輪只跑一套 Full。PC 負責離線建置、JVM 補充測試、Lint、資料核對與產生報告。Android Studio Emulator 執行 Android 測試及真實遊戲圖庫。沒有 quick 或 release 模式。正式 App 修正、核准基準、線上翻譯測試與發布各自需要授權。
+Every run executes one Full suite. The PC handles offline builds, supplemental JVM unit tests, Lint, data verification, and report generation. The Android Studio Emulator runs Android instrumentation tests and the real game screenshot library. There is no `quick` or `release` mode. Production app fixes, baseline approvals, online translation tests, and releases each require separate authorization.
 
-## 環境與隔離
+## Environment and Isolation
 
-- Windows、Android Studio JBR、Android SDK platform 34、platform-tools、emulator、cmdline-tools/latest、`system-images;android-35;google_apis_playstore_tablet;x86_64` 和硬體加速。SDK 依序讀取 ANDROID_HOME、ANDROID_SDK_ROOT、%LOCALAPPDATA%\Android\Sdk。事先備妥 Gradle、Robolectric 本機快取、Python、Pillow 和 NumPy。QA 不下載依賴。
-- 使用 `build/qa-avd/FgoGotran_QA_35.avd`，連線埠 5584，4 核、4096 MB、420 dpi。首次會建立。每項 adb 操作鎖定該模擬器並核對名稱及完整路徑。若其他裝置佔用、映像不符或仍有網路，停止裝置操作。已啟動的專用 AVD 保持開機，本輪自行啟動的會關閉。請勿在此 AVD 存放私人資料或安裝正式 App。一次只執行一輪。
-- `-PfgoAndroidQa=true` 啟用獨立 Debug 產物、`com.fgogotran.qa`、測試 APK 和 `com.fgogotran.replay`。只在專用 AVD 設定飛航模式、旋轉、動畫、懸浮與無障礙權限，每階段清除 QA App 資料並安裝本機詞庫及翻譯資源。測試 APK 不得具有 INTERNET 權限。不讀金鑰、不啟動 FGO、不連線至模型或 CDN。
-- 原圖、含原圖的重播 APK、測試資料與報告均只留在本機。請勿上傳。一般建置不納入 QA 來源或圖庫。
+- **Windows-host only**: Full QA cannot invoke `powershell.exe` or `adb.exe` via WSL2 interop (WSL2/Linux agents may only inspect completed local reports or run `scripts/qa` Python unit tests). Prerequisites: Android Studio JBR, Android SDK platform 34, `platform-tools`, `emulator`, `cmdline-tools/latest`, `system-images;android-35;google_apis_playstore_tablet;x86_64`, and hardware acceleration. SDK discovery checks `ANDROID_HOME`, `ANDROID_SDK_ROOT`, and `%LOCALAPPDATA%\Android\Sdk` in order. Pre-populate Gradle, Robolectric local caches, Python, Pillow, and NumPy. QA does not download dependencies.
+- Uses `build/qa-avd/FgoGotran_QA_35.avd` on port `5584`, 4 cores, 4096 MB RAM, 420 dpi (created on first run). Every `adb` call pins this emulator and verifies its name and full path. Stop device steps if another device occupies the port, the system image mismatches, or network access remains enabled. An already-running dedicated AVD stays running; one booted by this run is shut down afterward. Never store private data or install the production app on this AVD. Run only one QA session at a time.
+- `-PfgoAndroidQa=true` enables isolated Debug outputs, `com.fgogotran.qa`, the test APK, and `com.fgogotran.replay`. On the dedicated AVD only, the runner configures airplane mode, rotation, animations, overlay, and accessibility permissions, clears QA app data per phase, and installs local glossary and translation assets. The test APK must not hold `INTERNET` permission. Never read API keys, launch FGO, or connect to models or CDNs.
+- Original screenshots, replay APKs containing original screenshots, test fixtures, and reports stay local only. Never upload them. Normal builds never bundle QA sources or screenshot libraries.
 
-## 新增回歸畫面
+## Adding Regression Screens
 
-圖庫位於專案根目錄 `real_fgo_screens/`，已受 Git 忽略。新 checkout 須另行還原。要新增失敗案例，將原圖放入 `inbox/`，要求 Agent 整理標註，核對後再收錄。
+The screenshot library lives at repository root `real_fgo_screens/` (Git-ignored; restore separately on a fresh checkout). To add a failure case, place the original screenshot in `inbox/`, ask the agent to organize and annotate it, and review before adding it to the suite.
 
-1. 只將無翻譯覆蓋的遊戲原圖放到 `inbox/`。每輪只掃 inbox 和既有清單。`scripts/qa/screen_library.py --discover` 是另行要求的素材盤點，會搜尋 Downloads 內符合 FateGO 命名的截圖及錄影，以及專案 video/ 內的 MP4。影片只記錄參照。相簿截圖及其他檔名的原圖請放入 inbox/。
-2. 以 SHA-256 完整去重，相似群組只協助目視檢查。新素材只有 review 狀態，絕不能自行推斷正確答案。已被 FgoGotran 改寫的對話、姓名、選項、LOG、局部翻譯、標線或來源不明者一律不入測。未遮文字的懸浮鍵可以保留。
-3. 人工核對 `cases/index.json`，以穩定 ID、原圖 SHA、`source=native-game`、預期按鈕數及可選的姓名框與菱形標籤建案。在 `cases/required.json` 登記 ID 和 SHA。範圍 `choice-count` 只能用於無選項的對照畫面。對話與選項一律使用 `annotated`。範圍 `annotated` 另需 regions 陣列，每區含 id、box、逐字 text、lines 的文字及位置、三語 translations。box 使用原圖像素的左上右下、右下不含。固定譯文是排版素材，不代表正式譯名或線上品質。
-4. `sequences/index.json` 按時間列出 ID、SHA 和每格位置。各組使用相同解析度、互不重複的圖片。播放器收到整串索引後由模擬器點按換圖，每格重新核對擷取像素及選項框。
-5. `REG-023` 和 `REG-023-GALLERY` 要找出同一長句的兩個選項。`REG-024` 和 `REG-024-B` 的首句兩側有長橫線，同樣必須偵測兩個按鈕。不能把模型讀出兩行當成按鈕偵測成功。對話完成判定同時記錄嚴格菱形及 `diamondEvidence`。僅有備援證據時，以同張圖重播三次，須經 App 穩定性及 OCR 檢查得出 `Waiting → Waiting → Ready` 才通過。
+1. Place only clean, untranslated native game screenshots in `inbox/`. Each run scans only `inbox/` and existing manifests. `scripts/qa/screen_library.py --discover` is an explicitly requested asset inventory command that searches `Downloads` for FateGO-named screenshots/recordings and project `video/` MP4s. Videos are logged as references only. Place gallery screenshots and other filenames in `inbox/`.
+2. Full deduplication uses SHA-256; similarity groups assist visual inspection only. New assets enter `review` state only — never infer ground truth automatically. Reject any screen with FgoGotran-rendered dialogue, names, choices, LOG, partial translations, debug markers, or unknown provenance. Non-occluding floating buttons are allowed.
+3. Manually review `cases/index.json` with a stable ID, original SHA-256, `source=native-game`, expected choice button count, and optional name-plate/diamond labels. Register the ID and SHA in `cases/required.json`. Use scope `choice-count` only for choice-less control screens. Use `annotated` for dialogue and choice screens; `annotated` requires a `regions` array where each region has `id`, `box` (`[left, top, right, bottom]` in original pixels, right/bottom exclusive), verbatim `text`, per-line text/bounds, and trilingual `translations`. Fixed translations are layout fixtures only and do not represent official naming or online quality.
+4. `sequences/index.json` lists ordered IDs, SHAs, and per-frame positions. Each sequence uses identical resolution and distinct images. The replay app receives the index, advances frames via emulator taps, and re-verifies captured pixels and choice bounds on every frame.
+5. `REG-023` and `REG-023-GALLERY` must detect both choices for the same long line. `REG-024` and `REG-024-B` have long horizontal bars flanking the first line and must likewise detect two buttons; OCR reading two lines does not count as choice-button detection. Dialogue-ready detection records both strict diamond and `diamondEvidence`. When only fallback evidence exists, replay the same screen three times and require `Waiting -> Waiting -> Ready` through app stability and OCR checks.
 
-## 判讀結果
+## Reading Results
 
-先開 `build/qa/<版本>-<短SHA>-full-<UTC>/index.html` 看原圖、Android 實際合成畫面、各語言與字級變體、辨識差異及失敗 ID。`REPORT.md` 有各階段與 Lint 明細，`checks.tsv` 對應 JVM 案例，`results.json` 保存完整判定。缺資料、漏測或環境失敗不可判定通過。
+Open `build/qa/<version>-<short-sha>-full-<UTC>/index.html` first to inspect original images, Android-rendered composites, language/font-size variants, OCR diffs, and failing IDs. `REPORT.md` details each phase and Lint findings, `checks.tsv` maps JVM cases, and `results.json` stores full verdicts. Missing data, skipped required checks, or environment failures cannot pass.
 
-- **Functional** 檢查選項數量、順序與座標、對話、姓名框、菱形、必要文字、Android UI 與 JVM 測試、實際合成顯示、渲染文字完整性、字體、顏色、字級及範圍。日文修正、標點等價與輕微假名差異另列。結束碼 0 為功能通過，1 為 NO-GO，2 為 HOLD 或執行未完成。
-- 局部假名誤讀只列 WARN 的條件為字數相同、同一類假名替換、所在行至少四字、每八個日文字容許一處且每區最多兩處。姓名不套用。選項若辨識成另一條已標註答案仍失敗。這是完整性檢查，無法判斷語意。
-- 僅限已核對 SHA-256 的 NEG-209 跳過確認視窗。AUTO 或半自動在嚴格菱形可見時只讀出背景對話與可選姓名，記為場景 WARN，Functional 可通過，Strict 仍失敗。必須維持零個劇情選項。誤報選項、菱形證據不一致或其他對照圖誤判仍為 FAIL。
-- JVM 必測清單同時盤點 `app/src/test/java` 和 `app/src/testDebug/java`，逐項對照 `:app:testDebugUnitTest` 的結果。缺漏或額外項目都會阻止通過。
-- **Strict** 另要求各模式 OCR 原始與修正後的正文逐字一致、無警告，及核准的全部原生 PNG 像素吻合。缺少 Android 基準時標示待審。舊 PC 圖不會成為 Android 基準。新候選圖在本輪 `screens/renders/`，每張對應 `screens/results.json` 的 ID 和 variant。只有收到批准才可另行存入 `real_fgo_screens/baselines/android/<ID>/<variant>.png` 並用 `screen_typography.py <本輪screens路徑> --native` 核對索引。該工具只在已批准的圖逐張匹配且索引尚不存在時建立 `cases/typography-android.json`。
-- **Build / Lint** 獨立列示。建置失敗或 Lint 未正常執行會阻止功能通過。Lint 成功執行時依當輪 XML 另判，零例外，任何 Error 或 Fatal 都會攔截並列出明細。
-- **涵蓋邊界** 包括設定、LOG、章節目錄、詞庫、快取、字幕與語音的離線流程。目錄使用本機回覆。測試以實際 Accessibility 擷取 JP 畫面，暫停自動輪詢，逐次呼叫正式 App 三種模式的掃描方法。手動模式以辨識所得區域和固定繁中譯文實際上屏，另用標註獨立驗證多語渲染。靜態圖重試與播放器換圖無法驗證真實遊戲動畫、轉場延遲、懸浮觸控轉送、真機相容性、即時收音、雲端語音或翻譯品質。
+- **Functional** checks choice count, order, and coordinates; dialogue, name plate, diamond, required text; Android UI and JVM tests; live composite display; rendered text completeness, font, color, size, and bounds. Japanese post-fixes, punctuation equivalence, and minor kana diffs are reported separately. Exit code `0` = Functional PASS, `1` = NO-GO, `2` = HOLD or incomplete run.
+- Minor kana misreads qualify for `WARN` only when character count matches, substitution stays within the same kana class, the line has at least 4 characters, at most 1 mismatch per 8 Japanese characters, and at most 2 per region. Does not apply to speaker names. A choice misread as another annotated choice still fails. This is an integrity check, not semantic judgment.
+- `NEG-209` (verified by SHA-256) is the skip-confirmation dialog control. When a strict diamond is visible in AUTO or Semi-Auto, reading only background dialogue and optional speaker name is recorded as a scene `WARN` (Functional may pass, Strict still fails). Choice count must remain zero. Any false choice, diamond-evidence mismatch, or misread control screen fails.
+- The required JVM inventory scans both `app/src/test/java` and `app/src/testDebug/java` against `:app:testDebugUnitTest` results. Missing or extra items block passing.
+- **Strict** additionally requires verbatim raw and corrected OCR matches across all modes with zero warnings, plus exact pixel matches against all approved native PNG baselines. Missing Android baselines are marked pending review; legacy PC images never become Android baselines. Candidate renders live in `<run>/screens/renders/` matching IDs and variants in `screens/results.json`. Only after explicit approval may candidates be saved under `real_fgo_screens/baselines/android/<ID>/<variant>.png` and indexed with `screen_typography.py <run-screens-dir> --native` (which creates `cases/typography-android.json` only when every approved image matches and no index exists yet).
+- **Build / Lint** is reported separately. Build failure or missing Lint output blocks Functional PASS. When Lint succeeds, the current XML is judged with zero exceptions: any `Error` or `Fatal` blocks and lists details.
+- **Coverage boundary** includes offline flows for settings, LOG, chapter catalog, glossary, cache, subtitles, and voice. Catalog uses local mock responses. Instrumentation captures JP frames via real Accessibility service with auto-polling paused, invoking production scan methods for all three modes. Manual mode renders detected regions with fixed Traditional Chinese text; multilingual rendering is verified independently using annotations. Static replay and frame stepping do not verify live game animations, transition latency, touch passthrough, physical device compatibility, live audio capture, cloud speech, or translation quality.
 
-## 維護
+## Maintenance
 
-修改測試後可用 `python -B -X utf8 -m unittest discover -s scripts/qa -p "test_*.py"` 驗證工具。Android 測試方法會自動盤點，新增 JVM 場景時同步更新 HOST_CASES.tsv。只讀舊結果直接開啟報告。需要從既有快照重建報告時執行 `.\scripts\run-app-qa.ps1 -Mode report -RunDir $existingRunDirectory -Run`，不連線裝置。舊版報告保留原判定規則。
+After editing QA tools, run `python -B -X utf8 -m unittest discover -s scripts/qa -p "test_*.py"`. Android test methods are discovered automatically; update `HOST_CASES.tsv` when adding JVM scenarios. Open existing reports directly for read-only reviews. To regenerate reports from an existing snapshot without connecting a device, run `.\scripts\run-app-qa.ps1 -Mode report -RunDir $existingRunDirectory -Run`. Legacy reports retain their original verdict rules.

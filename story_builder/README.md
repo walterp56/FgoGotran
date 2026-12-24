@@ -144,19 +144,27 @@ This prints an `atlas_quest_id` and a `chapter_id` such as
 
 The servant-oriented catalog uses `chocolate-<servantId>` chapters. Each
 chocolate CE is resolved through `valentineEquipOwner`, and the canonical latest
-script for that servant is used. The metadata workflow is in
-[chocolate-workflow.md](chocolate-workflow.md); per-servant prepare/build
-automation is still pending, while `chocolate-705100` is a built pilot.
+script for that servant is used. Discover and audit the Valentine manifest
+before lookup/prepare:
+
+```sh
+node story_builder/chocolate-library.mjs discover --event 80043 --event 80089 --event 80276 --event 80313 --event 80460 --event 80603
+node story_builder/chocolate-library.mjs audit
+```
+
+This writes `story_builder/work/chocolate-manifest.json` (`canonical` latest
+script plus `variants` provenance).
 
 **Phase 2 — approve and build the TSV.** After approval:
 
-```powershell
+```sh
 node story_builder/story-library.mjs prepare 80639
 # or, for a main-story war:
 node story_builder/story-library.mjs prepare --war 501
 # or, for one interlude:
 node story_builder/story-library.mjs prepare --interlude 91100102
-# chocolate servant chapters use chocolate-<svtId>; see chocolate-workflow.md
+# or, for one chocolate servant chapter:
+node story_builder/story-library.mjs prepare --chocolate 705100
 ```
 
 `prepare` saves the Atlas event/war inventory in
@@ -287,7 +295,7 @@ server's reviewed name forms warn (`tw-name-form-in-cn`,
 
 | Count | Role | Responsibilities |
 | ---: | --- | --- |
-| 1 | [Japanese script preparation agent](japanese-script-preparation-agent.md) | Run the two-phase flow: identify the Atlas event ID read-only, then after approval stage the Atlas JP scripts and hand off the validated TSV and source inventory. |
+| 1 | Coordinator / Japanese script preparation (`story-library.mjs`) | Run the approval-gated flow in [CHAT_OPERATOR_HANDBOOK.md](CHAT_OPERATOR_HANDBOOK.md): lookup/verify Atlas read-only (`verify-atlas` + `gap-fill.mjs plan`), then after approval prepare or `refresh` the validated JP TSV and source inventory. |
 | 3 | [CN](translation-agent-cn.md), [TW](translation-agent-tw.md), and [EN](translation-agent-en.md) language agents | Review official alignments and translate missing rows using the canonical JP TSV and the project glossary. Work by scene and locale with checkpoints keyed by entry ID; responses merge through `story-translation.mjs`. |
 | 1 | Independent reviewer | Check the JP conversion and target meaning, terminology, speaker identity, scene order, choices, and markup. Return issues by entry ID. |
 
@@ -310,9 +318,11 @@ a full-pack replacement is cheaper and much simpler than a delta/part runtime.
 
 For each new subchapter release:
 
-1. Follow the [daily runbook](NEW_CHAPTER_RUNBOOK.md#10-day-by-day-re-release).
-   Keep the prior accepted TSV, inventory and decisions. Stage a fresh
-   inventory separately because `prepare` may return `already_prepared`.
+1. Follow the [daily runbook](NEW_CHAPTER_RUNBOOK.md#10-day-by-day-re-release):
+   run `node story_builder/story-library.mjs verify-atlas <chapter-id>` and
+   `node story_builder/story-library.mjs refresh <chapter-id>` to back up the
+   prior TSV/inventory automatically, diff changes, and preserve accepted
+   translations.
 2. Diff script and entry IDs against the last release. Keep unchanged
    translations and review any removed rows. Translate only added or changed
    rows, then check all three locales.

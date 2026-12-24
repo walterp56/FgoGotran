@@ -93,8 +93,11 @@ On `approve tsv`, assistant:
   are used automatically when Atlas cannot supply a missing body. Report local
   provenance and any Atlas/local conflict. Do not hand-stage files from a
   download directory.
-- for an existing daily pack, preserve the prior work and stage the fresh
-  inventory separately as described in [section 10](NEW_CHAPTER_RUNBOOK.md#10-day-by-day-re-release)
+- for an existing daily pack, run
+  `node story_builder/story-library.mjs refresh <chapter-id>` (automatically
+  snapshots the prior TSV/inventory, diffs added/changed/removed entries, and
+  preserves accepted translations) as described in
+  [section 10](NEW_CHAPTER_RUNBOOK.md#10-day-by-day-re-release)
 - for a new pack, run `story-library.mjs prepare <event-id>` for an event,
   `story-library.mjs prepare --war <war-id>` for Main Story,
   `story-library.mjs prepare --interlude <quest-id>` for an interlude, or
@@ -133,7 +136,8 @@ On `approve translation`, assistant:
    locked sheet from the start.
 3. **Stage 2 (Sequential wave-relay — isolated per locale, no `/swarm`, no 1-batch babysitting)**:
    - **Always isolate each locale (`cn`, `tw`, `en`) in its own clean worker
-     subagent or fresh window — even for short chapters (≤120 rows).** Never
+     subagent (in Antigravity, use `invoke_subagent` with 1 subagent per locale;
+     never `/swarm`) or fresh window — even for short chapters (≤120 rows).** Never
      translate `tw` in the same conversation right after `cn` (otherwise TW
      drifts toward S2T copies of CN and coordinator context balloons past 250k
      before `approve db`).
@@ -159,8 +163,10 @@ On `approve translation`, assistant:
    (no ad-hoc `node -e` scans) for **every AI-translated locale** (`cn`, `tw`,
    `en` — do not stop after CN), applies fixes via `qa-apply`, and verifies all
    three locales in one shot with `story-translation.mjs check <chapter-id> all`.
-5. Runs `apply` for each complete locale (passing `--model` / `--harness` when
-   known) and reports `status`.
+5. Runs `apply` for each complete locale (**always** passing `--model "<label>"`
+   and `--harness "<label>"`; pass `--qa-model` / `--qa-harness` on `qa-apply`
+   when cross-model QA was run), generates a standardized JSON summary via
+   `story-translation.mjs report <chapter-id>`, and reports `status`.
 
 For each locale, report the last continuous section verified in the approved
 scope, including choices and required speaker names. Use the earliest cutoff
@@ -191,7 +197,8 @@ On `approve db`, the coordinator follows
    hash, status and four labels. Compare unrelated chapters with the baseline.
 5. Report the validated result below. Stop on any mismatch and report the
    blocking item. Leave both the announcement source and its release copy
-   untouched. Publication requires separate authorization. If authorized,
+   untouched unless the user explicitly authorizes an announcement update.
+   Publication requires separate authorization. If authorized,
    use [the staged files](README.md#verifying-the-staged-output) and recheck
    the exact chapter, version and hash. Never rebuild the same version.
 
@@ -262,7 +269,8 @@ Next: reply `approve publish` or stop here
 - Never expose story scripts in chat or commit them.
 - One DB per chapter; no part/delta packs and no full-book Series Bible.
 - Do not change the App/API prompt as part of story translation.
-- Never edit `story_builder/announcements.json` — announcements are handled manually by the user.
+- Do not edit `story_builder/announcements.json` without explicit user
+  authorization (leave both the source and release copy untouched by default).
 - Do not publish without a separate `approve publish`.
 
 ## What the assistant must not make the user do
@@ -347,6 +355,7 @@ Stop at these gates and do not continue until I answer with the exact word:
 - `approve translation`
 - `approve db`
 
-Never retranslate event-80639. Never edit `story_builder/announcements.json`.
+Never retranslate event-80639. Do not edit `story_builder/announcements.json`
+unless I explicitly ask for an announcement update.
 Never publish without `approve publish`. Keep story content out of chat and out of Git.
 ```

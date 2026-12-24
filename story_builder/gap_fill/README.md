@@ -7,6 +7,10 @@ emulator, after the user explicitly approves that scope.
 
 ## Preconditions
 
+- **Execution environment**: `plan` and `approve` are cross-platform (Windows and
+  WSL2/Linux). `capture` is **Windows-host only** (requires loopback ADB to the
+  local Windows MuMu emulator and the Windows decoder venv); WSL2 agents should
+  stop after `plan`/`approve` and hand off `capture` to a Windows host.
 - A dedicated MuMu instance with FGO JP running and the relevant story already
   downloaded by the game itself. Do not use a personal phone or main-account
   instance.

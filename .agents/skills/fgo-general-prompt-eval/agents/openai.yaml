@@ -1,0 +1,4 @@
+interface:
+  display_name: "FGO General Prompt Evaluation"
+  short_description: "Tune general FGO prompts against Atlas story references"
+  default_prompt: "Use $fgo-general-prompt-eval to review FgoGotran general prompts and plan an Atlas-referenced DeepSeek A/B evaluation for Chinese and English, keeping Sakura unchanged."

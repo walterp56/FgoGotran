@@ -10,6 +10,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $Python -and $env:FGO_QA_PYTHON) {
+    $Python = $env:FGO_QA_PYTHON
+}
 if (-not $Python) {
     $bundled = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe'
     if (Test-Path -LiteralPath $bundled) {

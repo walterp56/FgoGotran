@@ -426,10 +426,10 @@ term_builder/voice_build_batch/
 
 The helper splits multi-speaker labels such as `マシュ＆ダ・ヴィンチ`, generates pack prompts with multiple mini-batches, validates checkpoint TSVs, and only builds the final TSV after the checkpoints are safe.
 
-On this machine, use the bundled Python runtime if `python` is not on `PATH`:
+If `python` is not on `PATH`, invoke your Python executable directly:
 
 ```powershell
-& "C:\Users\user\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" term_builder\py\voice_batch.py status
+& "<path-to-python.exe>" term_builder\py\voice_batch.py status
 ```
 
 Start or reset the workspace:

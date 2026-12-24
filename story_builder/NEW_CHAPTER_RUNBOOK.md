@@ -123,7 +123,7 @@ node story_builder/story-library.mjs prepare --chocolate <servant-id>
 ```
 
 The chapter ID is `chocolate-<servantId>` (resolved through
-`valentineEquipOwner`; see [chocolate-workflow.md](chocolate-workflow.md)).
+`valentineEquipOwner`; see [README.md](README.md)).
 
 This writes under:
 
@@ -384,8 +384,9 @@ For an interlude, the four title cells must follow
 convention. The title proposal workflow enforces this once the prepared
 inventory contains `servant` metadata.
 
-**Do NOT edit `story_builder/announcements.json`.** Release announcements are
-maintained manually by the user.
+**Do not edit `story_builder/announcements.json` without explicit user
+authorization.** By default, release announcements remain untouched unless the
+user explicitly asks for an announcement update in the current run.
 
 ## 9. App verification
 
@@ -420,26 +421,41 @@ Use one DB per chapter. Follow the existing chat approval gates on every
 run. Neither a new day nor complete coverage of the current DB proves the
 game has released every quest.
 
-1. **Every day.** Check the event's release schedule and
-   [Atlas verification procedure](ATLAS_SCRIPT_UPDATE_VERIFICATION.md).
-   Enumerate every phase script and any war-level script. Check every ID's
-   metadata and raw text, compare the JP `/info` hash with the latest data
-   commit, and recheck the hash at the end. Report missing IDs. Run
-   `gap-fill.mjs plan <chapter-id>`; if it returns `approve mumu gap-fill`,
-   obtain that explicit approval and capture before continuing. On Day 1,
-   follow the new-pack flow and create the daily row as `progressing` at
-   section 7 after `approve db`. The next two steps cover later updates.
-2. **Later days.** On Windows or MacBook, confirm the same chapter ID,
+1. **Every day.** Check the event's release schedule and run the built-in Atlas
+   verification gate (equivalent to
+   [Atlas verification procedure](ATLAS_SCRIPT_UPDATE_VERIFICATION.md)):
+
+   ```sh
+   node story_builder/story-library.mjs verify-atlas <chapter-id>
+   ```
+
+   It enumerates every script from the war manifest, checks metadata and raw
+   text for every ID, compares the JP `/info` hash before/after with the latest
+   Atlas data commit, and reports missing IDs (do not write ad-hoc check scripts).
+   Then run `node story_builder/gap-fill.mjs plan <chapter-id>`; if it returns
+   `approve mumu gap-fill`, obtain that explicit approval and capture on Windows
+   before continuing. On Day 1, follow the new-pack flow and create the daily
+   row as `progressing` at section 7 after `approve db`. The next two steps
+   cover later updates.
+2. **Later days.** On Windows or WSL2/macOS, confirm the same chapter ID,
    prior release version, source inventory, accepted multilingual TSV,
    chapter sheet and ledger. If prior work is missing, stop before
    preparation and recover that baseline. The CDN pack alone cannot
    supply the editable translation history.
-3. After `approve tsv`, preserve the previous inventory and verify the new
-   Atlas revision. Run `node story_builder/story-library.mjs prepare <event-id> <fresh-work-dir>`
-   in a separate private work directory. An existing directory may return
-   `already_prepared` without refreshing the inventory. Diff all script
-   and entry IDs. Review removals, preserve unchanged translations, and
-   reconcile the refreshed inventory with the working TSV before proceeding.
+3. After `approve tsv`, run the built-in delta refresh command:
+
+   ```sh
+   node story_builder/story-library.mjs refresh <chapter-id>
+   ```
+
+   `refresh` fetches the fresh Atlas inventory and sources (using verified
+   gap-fill snapshots for Atlas-missing bodies), saves an automatic backup
+   snapshot of the previous TSV/inventory under `work/<chapter-id>/backups/`,
+   diffs added/changed/removed scripts and `entry_id`s, preserves unchanged
+   translations (keeping existing rows whose `jp_fingerprint` matches), writes
+   the updated TSV/inventory/validation plus `refresh-report.json`, and
+   refreshes locale manifests. Review any removed or changed JP rows before
+   proceeding.
 4. After `approve translation`, translate only added or changed rows. Verify
    the last continuous section shared by CN, TW and EN, starting with the
    prologue. Check choices and required names. A gap in any locale prevents
@@ -484,4 +500,5 @@ replacement is no longer acceptable.
 - Do not publish story content to the repo.
 - Do not add a full-book Series Bible.
 - Do not change the App API prompt or `PromptBuilder.kt` for this workflow.
-- Do not edit `story_builder/announcements.json` (owned and updated manually by the user).
+- Do not edit `story_builder/announcements.json` unless explicitly authorized by
+  the user.

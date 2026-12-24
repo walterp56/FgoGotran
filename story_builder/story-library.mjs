@@ -25,10 +25,12 @@ const usage = 'Usage: node story-library.mjs lookup "<JP chapter name>"\n' +
   '       node story-library.mjs lookup --war "<JP chapter name>"\n' +
   '       node story-library.mjs lookup --interlude "<JP interlude or servant name>"\n' +
   '       node story-library.mjs lookup --chocolate "<servant or CE name>"\n' +
+  '       node story-library.mjs verify-atlas <chapter-id> [work-dir]\n' +
   '       node story-library.mjs prepare <event-id> [work-dir]\n' +
   '       node story-library.mjs prepare --war <war-id> [work-dir]\n' +
   '       node story-library.mjs prepare --interlude <quest-id> [work-dir]\n' +
   '       node story-library.mjs prepare --chocolate <servant-id> [work-dir]\n' +
+  '       node story-library.mjs refresh <chapter-id> [work-dir]\n' +
   '       node story-library.mjs stage <chapter-id> [work-dir]\n' +
   '       node story-library.mjs inventory <chapter-id> [work-dir]\n' +
   '       node story-library.mjs build <chapter-id> <local-source-dir> [work-dir]\n' +
@@ -1114,6 +1116,310 @@ export async function loadAtlasInventory(chapterId, { work = defaultWork } = {})
   throw new Error('Unsupported chapter id: ' + chapterId);
 }
 
+async function fetchJsonNoCache(url, fetchImpl = fetch) {
+  const response = await fetchImpl(url, {
+    cache: 'no-store',
+    headers: { 'Cache-Control': 'no-cache' },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+  return response.json();
+}
+
+/**
+ * Read-only Atlas script-completeness verification for a chapter.
+ * Checks /info before and after, verifies metadata + non-empty raw text for
+ * every distinct script ID, and compares the JP hash against the latest
+ * fgo-game-data commit. Never mutates work files.
+ */
+export async function verifyAtlas(chapterId, {
+  work = defaultWork,
+  fetchImpl = fetch,
+  inventory: providedInventory = null,
+} = {}) {
+  const parsed = parseChapterArg(chapterId);
+  const id = parsed.chapterId;
+  const infoBefore = (await fetchJsonNoCache(`${atlas}/info`, fetchImpl)).JP ?? null;
+  const inventory = providedInventory ?? await loadAtlasInventory(id, { work });
+  const urls = atlasSources(inventory);
+  const ids = [...urls.keys()].sort();
+  const checks = await Promise.all(ids.map(async (scriptId) => {
+    let metaHttp = 0;
+    let sizeBytes = 0;
+    let rawHttp = 0;
+    let textLength = 0;
+    let error = null;
+    try {
+      const metaRes = await fetchImpl(`${atlas}/nice/JP/script/${scriptId}`, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache' },
+        signal: AbortSignal.timeout(30_000),
+      });
+      metaHttp = metaRes.status;
+      if (metaRes.ok) {
+        const meta = await metaRes.json();
+        sizeBytes = Number(meta.scriptSizeBytes ?? 0);
+        const rawUrl = typeof meta.script === 'string' && meta.script ? meta.script : urls.get(scriptId);
+        if (sizeBytes > 0 && rawUrl) {
+          const rawRes = await fetchImpl(rawUrl, {
+            cache: 'no-store',
+            redirect: 'error',
+            headers: { 'Cache-Control': 'no-cache' },
+            signal: AbortSignal.timeout(30_000),
+          });
+          rawHttp = rawRes.status;
+          if (rawRes.ok) textLength = (await rawRes.text()).trim().length;
+        }
+      }
+    } catch (err) {
+      error = err?.message ?? String(err);
+    }
+    return {
+      script_id: scriptId,
+      meta_http: metaHttp,
+      size_bytes: sizeBytes,
+      raw_http: rawHttp,
+      text_non_empty: textLength > 0,
+      ok: sizeBytes > 0 && textLength > 0,
+      ...(error ? { error } : {}),
+    };
+  }));
+  const infoAfter = (await fetchJsonNoCache(`${atlas}/info`, fetchImpl)).JP ?? null;
+  let latestCommit = null;
+  try {
+    const commits = await fetchJsonNoCache(
+      'https://git.atlasacademy.io/api/v1/repos/atlasacademy/fgo-game-data/commits?limit=1',
+      fetchImpl,
+    );
+    if (Array.isArray(commits) && commits[0]) {
+      latestCommit = {
+        sha: commits[0].sha ?? null,
+        created: commits[0].created ?? null,
+        message: commits[0].commit?.message?.trim() ?? null,
+      };
+    }
+  } catch {
+    latestCommit = null;
+  }
+  const missing = checks.filter((item) => !item.ok);
+  const stable = Boolean(infoBefore?.hash) &&
+    infoBefore.hash === infoAfter?.hash &&
+    infoBefore.timestamp === infoAfter?.timestamp;
+  const hashMatches = latestCommit?.sha && infoAfter?.hash
+    ? latestCommit.sha.startsWith(infoAfter.hash)
+    : null;
+  const ok = missing.length === 0 && stable && hashMatches !== false;
+  return {
+    ok,
+    read_only: true,
+    checked_at_utc: new Date().toISOString(),
+    story_library_id: id,
+    story_kind: inventory.story_kind ?? inventoryIdentity(inventory).kind,
+    jp_info_before: infoBefore,
+    jp_info_after: infoAfter,
+    atlas_stable: stable,
+    latest_commit: latestCommit,
+    hash_matches_latest_commit: hashMatches,
+    script_occurrences: inventory.script_occurrences.length,
+    unique_scripts: ids.length,
+    ready_scripts: checks.length - missing.length,
+    missing_script_ids: missing.map((item) => item.script_id),
+    missing_details: missing,
+  };
+}
+
+async function atomicWriteFile(filePath, content) {
+  const temporary = filePath + '.tmp-' + process.pid + '-' + Date.now();
+  await writeFile(temporary, content, 'utf8');
+  await rename(temporary, filePath);
+}
+
+async function refreshLocaleManifestsAfterRefresh(work, chapterId, mergedTsvText, mergedRows) {
+  const refreshed = [];
+  const tsvHash = sha256(mergedTsvText);
+  const localeColumns = { cn: [2, 3], tw: [4, 5], en: [6, 7] };
+  for (const [locale, [nameCol, dialogCol]] of Object.entries(localeColumns)) {
+    const manifestPath = join(work, chapterId, 'translation', locale, 'manifest.json');
+    let manifest;
+    try {
+      manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw error;
+    }
+    manifest.source_tsv_sha256 = tsvHash;
+    manifest.pending_rows = mergedRows.filter((row) => !(row[dialogCol] ?? '').trim() ||
+      (Boolean((row[0] ?? '').trim()) && !(row[nameCol] ?? '').trim())).length;
+    await atomicWriteFile(manifestPath, json(manifest));
+    refreshed.push(locale);
+  }
+  return refreshed;
+}
+
+/**
+ * Day-by-day delta refresh for an already prepared chapter.
+ * Automatically backs up prior TSV/inventory, fetches updated Atlas + verified
+ * gap-fill sources, reconciles entries by entry_id + jp_fingerprint, preserves
+ * existing translations on unchanged JP rows, and updates locale manifests.
+ */
+export async function refreshChapter(chapterId, {
+  work = defaultWork,
+  inventory: providedInventory = null,
+  sources: providedSources = null,
+  gapFill: providedGapFill = null,
+} = {}) {
+  const parsed = parseChapterArg(chapterId);
+  const id = parsed.chapterId;
+  const folder = join(work, id);
+  const tsvPath = join(folder, id + '.tsv');
+  const inventoryPath = join(folder, 'source-inventory.json');
+  const validationPath = join(folder, 'validation.json');
+
+  let prevTsvRaw;
+  let prevInventoryRaw;
+  try {
+    [prevTsvRaw, prevInventoryRaw] = await Promise.all([
+      readFile(tsvPath, 'utf8'),
+      readFile(inventoryPath, 'utf8'),
+    ]);
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new Error(`Chapter ${id} is not prepared at ${folder}; run prepare first.`);
+    }
+    throw error;
+  }
+  const prevInventory = JSON.parse(prevInventoryRaw);
+  const prevParsedTsv = parseTsv(prevTsvRaw);
+  if (JSON.stringify(prevParsedTsv[0]) !== JSON.stringify(TSV_COLUMNS)) {
+    throw new Error('Unexpected TSV header in ' + tsvPath);
+  }
+  const prevRows = prevParsedTsv.slice(1);
+  const prevEntries = prevInventory.entries ?? [];
+  if (prevRows.length !== prevEntries.length) {
+    throw new Error(`Existing TSV row count (${prevRows.length}) != source-inventory entries (${prevEntries.length})`);
+  }
+  const prevByEntryId = new Map();
+  for (let i = 0; i < prevEntries.length; i++) {
+    prevByEntryId.set(prevEntries[i].entry_id, { entry: prevEntries[i], row: prevRows[i] });
+  }
+
+  const nextInventory = providedInventory ?? await loadAtlasInventory(id, { work });
+  let nextSources = providedSources;
+  let nextGapFill = providedGapFill;
+  if (!nextSources) {
+    const gap = await loadGapFillSources(work, id);
+    const downloaded = await downloadSources(nextInventory, gap.sources);
+    nextSources = downloaded.sources;
+    nextGapFill = gapFillInventoryRecord(downloaded.gapUsed);
+  }
+
+  const { files, validation } = chapterFiles(nextInventory, nextSources, nextGapFill);
+  const freshInventoryObj = JSON.parse(files.get('source-inventory.json'));
+  const freshRows = parseTsv(files.get(id + '.tsv')).slice(1);
+  const nextEntries = freshInventoryObj.entries ?? [];
+  if (freshRows.length !== nextEntries.length) {
+    throw new Error('Fresh TSV row count does not match fresh source-inventory entries');
+  }
+
+  const mergedRows = [];
+  const addedEntryIds = [];
+  const changedEntries = [];
+  let preservedEntries = 0;
+  let preservedTranslatedEntries = 0;
+  const nextEntryIdSet = new Set();
+
+  for (let i = 0; i < nextEntries.length; i++) {
+    const entry = nextEntries[i];
+    nextEntryIdSet.add(entry.entry_id);
+    const row = [...freshRows[i]];
+    const prev = prevByEntryId.get(entry.entry_id);
+    if (!prev) {
+      addedEntryIds.push(entry.entry_id);
+    } else if (prev.entry.jp_fingerprint === entry.jp_fingerprint) {
+      let hasTranslation = false;
+      for (const col of [2, 3, 4, 5, 6, 7]) {
+        const value = prev.row[col] ?? '';
+        row[col] = value;
+        if (value.trim()) hasTranslation = true;
+      }
+      preservedEntries++;
+      if (hasTranslation) preservedTranslatedEntries++;
+    } else {
+      changedEntries.push({
+        entry_id: entry.entry_id,
+        script_id: entry.script_id,
+        prev_jp_fingerprint: prev.entry.jp_fingerprint,
+        next_jp_fingerprint: entry.jp_fingerprint,
+      });
+    }
+    mergedRows.push(row);
+  }
+
+  const removedEntryIds = [...prevByEntryId.keys()].filter((entryId) => !nextEntryIdSet.has(entryId));
+  const prevScriptSet = new Set((prevInventory.script_occurrences ?? []).map((o) => o.script_id));
+  const nextScriptSet = new Set((nextInventory.script_occurrences ?? []).map((o) => o.script_id));
+  const addedScripts = [...nextScriptSet].filter((s) => !prevScriptSet.has(s)).sort();
+  const removedScripts = [...prevScriptSet].filter((s) => !nextScriptSet.has(s)).sort();
+
+  // Automatic backup snapshot before mutating the chapter directory.
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  const backupDir = join(folder, 'backups', stamp);
+  await mkdir(backupDir, { recursive: true });
+  await writeFile(join(backupDir, id + '.tsv'), prevTsvRaw, 'utf8');
+  await writeFile(join(backupDir, 'source-inventory.json'), prevInventoryRaw, 'utf8');
+  try {
+    const prevVal = await readFile(validationPath, 'utf8');
+    await writeFile(join(backupDir, 'validation.json'), prevVal, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+
+  // Update top-level atlas manifest & sources directory.
+  await writeInventory(work, 'atlas-' + id + '.json', nextInventory);
+  const sourcesParent = join(work, 'sources');
+  await mkdir(sourcesParent, { recursive: true });
+  const sourceFiles = new Map([...nextSources.values()].map(({ metadata, bytes }) => [metadata.file, bytes]));
+  await publish(sourcesParent, id, sourceFiles);
+
+  // Atomically update chapter files in place (preserving translation/ and backups/).
+  const mergedTsv = tsvText([TSV_COLUMNS, ...mergedRows]);
+  await atomicWriteFile(tsvPath, mergedTsv);
+  await atomicWriteFile(inventoryPath, files.get('source-inventory.json'));
+  await atomicWriteFile(validationPath, files.get('validation.json'));
+  const refreshedManifests = await refreshLocaleManifestsAfterRefresh(work, id, mergedTsv, mergedRows);
+
+  const reportPath = join(folder, 'refresh-report.json');
+  const report = {
+    schema_version: 1,
+    refreshed_at_utc: new Date().toISOString(),
+    story_library_id: id,
+    backup_dir: backupDir,
+    previous_script_count: prevScriptSet.size,
+    new_script_count: nextScriptSet.size,
+    added_scripts: addedScripts,
+    removed_scripts: removedScripts,
+    previous_entry_count: prevEntries.length,
+    new_entry_count: nextEntries.length,
+    preserved_entries: preservedEntries,
+    preserved_translated_entries: preservedTranslatedEntries,
+    added_entries_count: addedEntryIds.length,
+    added_entry_ids: addedEntryIds.slice(0, 50),
+    changed_entries_count: changedEntries.length,
+    changed_entries: changedEntries.slice(0, 50),
+    removed_entries_count: removedEntryIds.length,
+    removed_entry_ids: removedEntryIds.slice(0, 50),
+    dialogue_rows: validation.dialogue_rows,
+    choice_rows: validation.choice_rows,
+    gap_fill_used: Boolean(nextGapFill),
+    refreshed_manifests: refreshedManifests,
+    tsv_sha256: sha256(mergedTsv),
+    tsv_path: tsvPath,
+    report_path: reportPath,
+  };
+  await atomicWriteFile(reportPath, json(report));
+  return report;
+}
+
 async function main(argv) {
   const [action, ...rest] = argv;
   if (action === 'lookup') {
@@ -1132,6 +1438,22 @@ async function main(argv) {
     }
     if (rest.length !== 1) throw new Error(usage);
     console.log(JSON.stringify(await lookupChapter(rest[0]), null, 2));
+    return;
+  }
+
+  if (action === 'verify-atlas') {
+    if (rest.length < 1 || rest.length > 2) throw new Error(usage);
+    const work = resolve(rest[1] ?? defaultWork);
+    const report = await verifyAtlas(rest[0], { work });
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.ok) process.exitCode = 1;
+    return;
+  }
+  if (action === 'refresh') {
+    if (rest.length < 1 || rest.length > 2) throw new Error(usage);
+    const work = resolve(rest[1] ?? defaultWork);
+    const report = await refreshChapter(rest[0], { work });
+    console.log(JSON.stringify(report, null, 2));
     return;
   }
 

@@ -54,7 +54,7 @@ replies by their contextual meaning, preserving source-supported register and
 voice; avoid Japanese syntax."*
 
 **Rule changes need holdout evidence.** The repo's
-[2026-11-01 prompt evaluation](../docs/FGO_GENERAL_PROMPT_EVAL_2026-11-01.md)
+[2026-11-01 prompt evaluation](../doc/archive/FGO_GENERAL_PROMPT_EVAL_2026-11-01.md)
 showed that a candidate can improve the tuning set while regressing the
 held-out set and English. Never add a permanent rule from one bad row; test on
 separate scripts and keep the old rule unless the held-out quality is at least

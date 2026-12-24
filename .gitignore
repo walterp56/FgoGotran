@@ -55,7 +55,6 @@ google-services.json
 # Local tooling and agent caches
 .claude/
 .codex/
-.agents/
 helper/
 atlas_cache/
 local-ai-studio/
@@ -64,7 +63,6 @@ term_builder/voice_tuning/
 # Local docs
 *.docx
 ~$*.docx
-AGENTS.md
 PLAY_PROTECT_READINESS.md
 
 # Local voice tuning review artifacts

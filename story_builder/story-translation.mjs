@@ -94,8 +94,9 @@ const usage =
   '       node story-translation.mjs propagate-repeats <chapter-id> <cn|tw|en> [work-dir]\n' +
   '       node story-translation.mjs check <chapter-id> <cn|tw|en|all> [response-file-or-dir] [work-dir]\n' +
   '       node story-translation.mjs qa-extract <chapter-id> <cn|tw|en> [work-dir] [--spot-rate 0.03]\n' +
-  '       node story-translation.mjs qa-apply <chapter-id> <cn|tw|en> <qa-patch.json> [work-dir]\n' +
-  '       node story-translation.mjs apply <chapter-id> <cn|tw|en> <response-file-or-dir> [work-dir] [--allow-partial] [--replace] [--model <label>] [--harness <label>]\n' +
+  '       node story-translation.mjs qa-apply <chapter-id> <cn|tw|en> <qa-patch.json> [work-dir] [--qa-model <label>] [--qa-harness <label>]\n' +
+  '       node story-translation.mjs apply <chapter-id> <cn|tw|en> <response-file-or-dir> [work-dir] [--allow-partial] [--replace] [--model <label>] [--harness <label>] [--strict-provenance]\n' +
+  '       node story-translation.mjs report <chapter-id> [work-dir] [--out <file>]\n' +
   '       node story-translation.mjs status <chapter-id> [work-dir]';
 
 // ─── TSV ─────────────────────────────────────────────────────────────────────
@@ -1569,7 +1570,7 @@ export async function qaExtract(eventId, locale, work, flags = {}) {
   };
 }
 
-async function qaApply(eventId, locale, patchPath, work) {
+async function qaApply(eventId, locale, patchPath, work, flags = {}) {
   const book = await readChapter(work, eventId);
   const dir = join(book.paths.translation, locale);
   const responsesDir = join(dir, 'responses');
@@ -1617,12 +1618,44 @@ async function qaApply(eventId, locale, patchPath, work) {
     }
   }
   const checkReport = await checkResponses(eventId, locale, responsesDir, work);
+
+  let candidateCount = null;
+  try {
+    const candidatesDoc = JSON.parse(await readFile(join(dir, 'qa-candidates.json'), 'utf8'));
+    if (Number.isInteger(candidatesDoc.candidate_count)) candidateCount = candidatesDoc.candidate_count;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const qaModel = flags.qaModel || patch.qa_model || '';
+  const qaHarness = flags.qaHarness || patch.qa_harness || '';
+  const qaReviewPath = join(dir, 'qa-review.json');
+  const qaReview = {
+    schema_version: 1,
+    chapter_id: book.paths.id,
+    locale,
+    qa_applied_at_utc: new Date().toISOString(),
+    qa_model: qaModel,
+    qa_harness: qaHarness,
+    candidate_count: candidateCount,
+    patched_rows: patched,
+    touched_files: touchedFiles,
+    check_ok: checkReport.ok,
+    error_count: checkReport.error_count,
+    warning_count: checkReport.warning_count,
+  };
+  const qaTmp = qaReviewPath + '.tmp-' + process.pid;
+  await writeFile(qaTmp, json(qaReview), 'utf8');
+  await rename(qaTmp, qaReviewPath);
+
   return {
     chapter_id: book.paths.id,
     locale,
     patched_rows: patched,
     unmatched_fix_ids: [...fixById.keys()],
     touched_files: touchedFiles,
+    qa_model: qaModel,
+    qa_harness: qaHarness,
+    qa_review_path: qaReviewPath,
     check_ok: checkReport.ok,
     error_count: checkReport.error_count,
     warning_count: checkReport.warning_count,
@@ -1774,6 +1807,15 @@ async function applyResponses(eventId, locale, input, work, flags) {
   state.applied_at_utc = new Date().toISOString();
   state.model = flags.model || state.model || '';
   state.harness = flags.harness || state.harness || '';
+  const missingProvenance = [];
+  if (!state.model) missingProvenance.push('model');
+  if (!state.harness) missingProvenance.push('harness');
+  if (missingProvenance.length && flags.strictProvenance) {
+    throw new Error(`Missing required provenance flag(s): ${missingProvenance.map((k) => '--' + k).join(', ')}`);
+  }
+  if (missingProvenance.length) {
+    console.error(`[story-translation] Warning: applying ${book.paths.id}/${locale} without ${missingProvenance.map((k) => '--' + k).join(' and ')}; pass --model and --harness for provenance tracking.`);
+  }
   state.source_tsv_sha256 = sha256(nextTsv);
   for (const [entryId, { translation }] of chosen) {
     state.entries[entryId] = {
@@ -1825,6 +1867,14 @@ async function applyResponses(eventId, locale, input, work, flags) {
     chapter_id: book.paths.id,
     applied_rows: applied.length,
     size_markers_stripped: sizeMarkersStripped,
+    provenance: {
+      model: state.model,
+      harness: state.harness,
+      missing: missingProvenance,
+    },
+    ...(missingProvenance.length
+      ? { provenance_warning: `Missing ${missingProvenance.join(', ')}; pass --model and --harness.` }
+      : {}),
     warnings: warnings.slice(0, 20),
     warning_count: warnings.length,
     pending,
@@ -1837,7 +1887,16 @@ async function applyResponses(eventId, locale, input, work, flags) {
   };
 }
 
-// ─── Status ──────────────────────────────────────────────────────────────────
+// ─── Status & Standard Report ────────────────────────────────────────────────
+
+async function readQaReview(dir) {
+  try {
+    return JSON.parse(await readFile(join(dir, 'qa-review.json'), 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
 
 async function reportStatus(eventId, work) {
   const book = await readChapter(work, eventId);
@@ -1845,14 +1904,15 @@ async function reportStatus(eventId, work) {
   const sheet = await loadChapterSheet(book.paths.sheet);
   const locales = {};
   for (const [locale, config] of Object.entries(LOCALES)) {
+    const locDir = join(book.paths.translation, locale);
     const verified = rows.filter((row) => row[config.dialog].trim()).length;
     const named = rows.filter((row) => row[JP_NAME].trim());
     const namedDone = named.filter((row) => row[config.name].trim()).length;
-    const resp = await loadExistingResponses(join(book.paths.translation, locale, 'responses'));
+    const resp = await loadExistingResponses(join(locDir, 'responses'));
+    const qaReview = await readQaReview(locDir);
     let applied = null;
     try {
-      const state = JSON.parse(await readFile(
-        join(book.paths.translation, locale, 'applied.json'), 'utf8'));
+      const state = JSON.parse(await readFile(join(locDir, 'applied.json'), 'utf8'));
       applied = {
         status: state.status ?? '',
         applied_at_utc: state.applied_at_utc ?? '',
@@ -1875,6 +1935,15 @@ async function reportStatus(eventId, work) {
       translated_names: namedDone,
       pending_names: named.length - namedDone,
       applied,
+      ...(qaReview ? {
+        qa: {
+          qa_applied_at_utc: qaReview.qa_applied_at_utc ?? '',
+          qa_model: qaReview.qa_model ?? '',
+          qa_harness: qaReview.qa_harness ?? '',
+          candidate_count: qaReview.candidate_count ?? null,
+          patched_rows: qaReview.patched_rows ?? 0,
+        },
+      } : {}),
     };
   }
   return {
@@ -1883,6 +1952,87 @@ async function reportStatus(eventId, work) {
     chapter_sheet: sheet ? { present: true, status: sheet.status ?? 'draft' } : { present: false },
     locales,
   };
+}
+
+async function buildStandardReport(eventId, work, flags = {}) {
+  const status = await reportStatus(eventId, work);
+  const book = await readChapter(work, eventId);
+  const rows = book.chapter.rows;
+  const distinctScripts = new Set(rows.map((row) => row[SCRIPT]).filter(Boolean)).size;
+  const provenanceWarnings = [];
+  let allOk = true;
+  let totalErrors = 0;
+  let totalWarnings = 0;
+  let totalMissing = 0;
+  const locales = {};
+
+  for (const loc of ['cn', 'tw', 'en']) {
+    const locStatus = status.locales[loc];
+    const respDir = join(book.paths.translation, loc, 'responses');
+    let checkSummary = { ok: false, complete: false, error_count: 0, warning_count: 0, missing_from_required: locStatus.rows };
+    try {
+      const chk = await checkResponses(eventId, loc, respDir, work);
+      checkSummary = {
+        ok: chk.ok,
+        complete: chk.ok && chk.missing_from_required === 0,
+        error_count: chk.error_count,
+        warning_count: chk.warning_count,
+        missing_from_required: chk.missing_from_required,
+      };
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    if (!checkSummary.ok) allOk = false;
+    totalErrors += checkSummary.error_count;
+    totalWarnings += checkSummary.warning_count;
+    totalMissing += checkSummary.missing_from_required;
+
+    if (locStatus.applied) {
+      const missing = [];
+      if (!locStatus.applied.model) missing.push('model');
+      if (!locStatus.applied.harness) missing.push('harness');
+      if (missing.length) {
+        provenanceWarnings.push(`${loc}: missing applied ${missing.join(', ')}`);
+      }
+      if (locStatus.qa?.qa_model && locStatus.applied.model &&
+        locStatus.qa.qa_model.toLowerCase() === locStatus.applied.model.toLowerCase()) {
+        provenanceWarnings.push(`${loc}: qa_model matches applied model (${locStatus.applied.model}); consider cross-model QA`);
+      }
+    }
+    locales[loc] = { ...locStatus, check: checkSummary };
+  }
+
+  const report = {
+    schema_version: 1,
+    generated_at_utc: new Date().toISOString(),
+    chapter_id: book.paths.id,
+    tsv_sha256: sha256(book.chapter.text),
+    chapter_sheet: status.chapter_sheet,
+    counts: {
+      scripts: distinctScripts,
+      rows: rows.length,
+      dialogue_rows: rows.filter((row) => row[TYPE] === 'dialogue').length,
+      choice_rows: rows.filter((row) => row[TYPE] === 'choice').length,
+    },
+    locales,
+    final_check: {
+      ok: allOk,
+      complete: allOk && totalMissing === 0,
+      error_count: totalErrors,
+      warning_count: totalWarnings,
+      missing_from_required: totalMissing,
+    },
+    provenance_warnings: provenanceWarnings,
+  };
+  if (flags.out) {
+    const outPath = resolve(flags.out);
+    await mkdir(dirname(outPath), { recursive: true });
+    const tmp = outPath + '.tmp-' + process.pid;
+    await writeFile(tmp, json(report), 'utf8');
+    await rename(tmp, outPath);
+    report.report_path = outPath;
+  }
+  return report;
 }
 
 // ─── CLI ─────────────────────────────────────────────────────────────────────
@@ -1897,8 +2047,12 @@ function parseArgs(argv) {
     force: false,
     refresh: false,
     dryRun: false,
+    strictProvenance: false,
     model: '',
     harness: '',
+    qaModel: '',
+    qaHarness: '',
+    out: '',
     maxRows: 0,
     size: 0,
     spotRate: 0,
@@ -1912,8 +2066,12 @@ function parseArgs(argv) {
     else if (value === '--force') flags.force = true;
     else if (value === '--refresh') flags.refresh = true;
     else if (value === '--dry-run') flags.dryRun = true;
+    else if (value === '--strict-provenance') flags.strictProvenance = true;
     else if (value === '--model') flags.model = argv[++index] ?? '';
     else if (value === '--harness') flags.harness = argv[++index] ?? '';
+    else if (value === '--qa-model') flags.qaModel = argv[++index] ?? '';
+    else if (value === '--qa-harness') flags.qaHarness = argv[++index] ?? '';
+    else if (value === '--out') flags.out = argv[++index] ?? '';
     else if (value === '--max-rows') flags.maxRows = Number(argv[++index] ?? 0);
     else if (value === '--size') flags.size = Number(argv[++index] ?? 0);
     else if (value === '--spot-rate') flags.spotRate = Number(argv[++index] ?? 0);
@@ -1931,6 +2089,12 @@ async function main(argv) {
     if (positional.length < 1 || positional.length > 2) throw new Error(usage);
     const work = resolve(positional[1] ?? defaultWork);
     console.log(JSON.stringify(await reportStatus(positional[0], work), null, 2));
+    return;
+  }
+  if (action === 'report') {
+    if (positional.length < 1 || positional.length > 2) throw new Error(usage);
+    const work = resolve(positional[1] ?? defaultWork);
+    console.log(JSON.stringify(await buildStandardReport(positional[0], work, flags), null, 2));
     return;
   }
   if (action === 'sheet-init') {
@@ -2022,7 +2186,7 @@ async function main(argv) {
   if (action === 'qa-apply') {
     if (positional.length < 3 || positional.length > 4) throw new Error(usage);
     const work = resolve(positional[3] ?? defaultWork);
-    const report = await qaApply(positional[0], locale, resolve(positional[2]), work);
+    const report = await qaApply(positional[0], locale, resolve(positional[2]), work, flags);
     console.log(JSON.stringify(report, null, 2));
     if (!report.check_ok) process.exitCode = 1;
     return;
