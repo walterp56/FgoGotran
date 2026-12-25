@@ -605,6 +605,47 @@ class StoryChapterResolverTest {
         assertEquals("就像餘熱一直未退……\n胸口的火持續悶燒著，那樣的感覺。", laterScene.dialogue?.translatedText)
     }
 
+    /**
+     * Real capture (`event-80646` script `9416540711` seq 1578 -> 1579): the previous line
+     * confirms the script position, and the next line `―――でも。` is OCR'd as `一でも。`.
+     * Control: `……でも。` (no horizontal bar) does not match `一でも。`, only `でも。`.
+     */
+    @Test
+    fun `confirmed flow resolves bar-prefixed short line read as ichi`() = runBlocking {
+        val anchor = resolver.translateScene(
+            SceneTranslateInput(
+                null,
+                "あの人が、何一つ言わずに消えたことを\n誤解して欲しくなかった。",
+                emptyList()
+            )
+        )!!
+        assertEquals(
+            "我不希望對方誤會，\n以為那個人什麼也沒說就消失了。",
+            anchor.dialogue?.translatedText
+        )
+
+        val barLine = resolver.translateScene(
+            SceneTranslateInput(null, "一でも。", emptyList())
+        )!!
+        assertEquals("―――不過。", barLine.dialogue?.translatedText)
+
+        // Control: advance to the line right before non-bar `……でも。`.
+        val beforeEllipsis = resolver.translateScene(
+            SceneTranslateInput(null, "想いに気付いて欲しかった。", emptyList())
+        )!!
+        assertEquals("我希望對方能察覺到我的這份思念。", beforeEllipsis.dialogue?.translatedText)
+
+        val wrongBarCapture = resolver.translateScene(
+            SceneTranslateInput(null, "一でも。", emptyList())
+        )!!
+        assertNull(wrongBarCapture.dialogue)
+
+        val exactEllipsis = resolver.translateScene(
+            SceneTranslateInput(null, "……でも。", emptyList())
+        )!!
+        assertEquals("……可是。", exactEllipsis.dialogue?.translatedText)
+    }
+
     private fun buildDatabase(file: File) {
         file.parentFile?.mkdirs()
         file.delete()
@@ -644,7 +685,7 @@ class StoryChapterResolverTest {
             meta(raw, "chapter_id", CHAPTER)
             meta(raw, "content_version", "test")
             meta(raw, "status", "finished")
-            meta(raw, "entry_count", "28")
+            meta(raw, "entry_count", "32")
             insert(raw, 1, "スラノッブ", "スラニョっ！？", "史萊姆阿信", "史萊諾！？",
                 simplifiedDialogue = "史莱诺！？", englishDialogue = "Slanyo!?")
             insert(raw, 2, "オルガマリー", "そうですね。", "奧爾嘉瑪麗", "說得也是。")
@@ -717,6 +758,14 @@ class StoryChapterResolverTest {
                 raw, 28, "ティアマト", "ずっと熱が残っているような……\n胸の火が燻〈くすぶ〉り続けているような、そんな気持ち。",
                 "提亞馬特", "就像餘熱一直未退……\n胸口的火持續悶燒著，那樣的感覺。", script = "s13"
             )
+            // Real capture (`event-80646` script `9416540711` seq 1578, 1579, 1577, 1606).
+            insert(
+                raw, 29, "", "あの人が、何一つ言わずに消えたことを\n誤解して欲しくなかった。",
+                "", "我不希望對方誤會，\n以為那個人什麼也沒說就消失了。", script = "s14"
+            )
+            insert(raw, 30, "", "―――でも。", "", "―――不過。", script = "s14")
+            insert(raw, 31, "", "想いに気付いて欲しかった。", "", "我希望對方能察覺到我的這份思念。", script = "s14")
+            insert(raw, 32, "", "……でも。", "", "……可是。", script = "s14")
             for ((script, jp, seq) in listOf(
                 Triple("s1", "スラニョっ！？", 1),
                 Triple("s2", "おはようございます、マスター。", 7),

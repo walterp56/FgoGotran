@@ -356,4 +356,25 @@ class StoryOcrNormalizerTest {
             StoryOcrNormalizer.foldKey(storedNorm)
         )
     }
+
+    /**
+     * Real capture (`event-80646` seq 1579): the source draws `―――でも。` and OCR read
+     * the horizontal bar as kanji `一` (`一でも。`). Preserving `[line N]` bars as `ー`
+     * gives the window an alternate key that aligns with `一` / `ー` / `-` captures
+     * without changing the exact hash or affecting non-bar lines.
+     */
+    @Test
+    fun `bar preserved fuzzy keys keep line rule bars without changing exact hash`() {
+        assertEquals(listOf("ーでも"), StoryOcrNormalizer.barPreservedFuzzyKeys("―――でも。"))
+        assertEquals(StoryOcrNormalizer.fuzzyKey("一でも。"), StoryOcrNormalizer.barPreservedFuzzyKeys("―――でも。").single())
+        assertEquals(StoryOcrNormalizer.fuzzyKey("ーでも。"), StoryOcrNormalizer.barPreservedFuzzyKeys("―――でも。").single())
+        assertEquals(StoryOcrNormalizer.fuzzyKey("-でも。"), StoryOcrNormalizer.barPreservedFuzzyKeys("―――でも。").single())
+        assertEquals(StoryOcrNormalizer.fuzzyKey("一一でも。"), StoryOcrNormalizer.barPreservedFuzzyKeys("―――でも。").single())
+        assertEquals(listOf("実はー"), StoryOcrNormalizer.barPreservedFuzzyKeys("実は―――"))
+        assertEquals(listOf("ーつ"), StoryOcrNormalizer.barPreservedFuzzyKeys("―――っ！"))
+        assertEquals(listOf("ー僕だ", "ー私だ"), StoryOcrNormalizer.barPreservedFuzzyKeys("―――[&僕:私]だ。"))
+        assertEquals(emptyList<String>(), StoryOcrNormalizer.barPreservedFuzzyKeys("……でも。"))
+        assertEquals(emptyList<String>(), StoryOcrNormalizer.barPreservedFuzzyKeys("――――――"))
+        assertEquals(StoryOcrNormalizer.hash("でも。"), StoryOcrNormalizer.hash("―――でも。"))
+    }
 }

@@ -221,6 +221,10 @@ def japanese_warning(expected, observed):
             return "引號前長橫線讀成「一」"
         if "・" in expected and observed[1:] == expected[2:].replace("・", "·"):
             return "引號前長橫線及標題中點差異"
+    # Short hiragana sentence led by a horizontal rule (`───でも。` -> `一でも。`).
+    # Every character after the leading bar must match verbatim.
+    if re.fullmatch(r"──[ぁ-ゖ]{1,3}。", expected) and observed == "一" + expected[2:]:
+        return "句首長橫線讀成「一」"
     # Only one substitution, in the direction supported by the reviewed text.
     if len(expected) != len(observed):
         return None
@@ -230,6 +234,9 @@ def japanese_warning(expected, observed):
     i = different[0]
     if expected.startswith("一瞬", i) and observed[i] == "ー" and (not i or expected[i-1] in "、。「『!?"):
         return "「一瞬」的「一」讀成長音符"
+    if (i and expected.startswith("一人", i) and observed[i] == "ー"
+            and re.fullmatch(r"[ァ-ヺ]", expected[i-1])):
+        return "片假名後的「一人」讀成長音符"
     if (i and expected[i] == "ー" and observed[i] == "一"
             and re.fullmatch(r"[ァ-ヺ]ー[ァ-ヺ]", expected[i-1:i+2])):
         return "片假名之間的長音符讀成「一」"

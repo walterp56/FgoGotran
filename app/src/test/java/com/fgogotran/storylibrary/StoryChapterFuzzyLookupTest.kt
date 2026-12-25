@@ -62,7 +62,7 @@ class StoryChapterFuzzyLookupTest {
             meta(raw, "chapter_id", CHAPTER)
             meta(raw, "content_version", "2026.11.24.1")
             meta(raw, "status", "finished")
-            meta(raw, "entry_count", "21")
+            meta(raw, "entry_count", "25")
             insert(
                 raw, seq = 1, type = "dialogue", name = "松永弾正", script = "s1",
                 jp = "は～い♪　ナウなヤングに大人気！",
@@ -186,6 +186,28 @@ class StoryChapterFuzzyLookupTest {
                 cn = "盯——————。",
                 cnName = "提亚马特"
             )
+            // Real capture (`event-80646` seq 1578-1579 + 1606): bar-prefixed short line
+            // followed later in the same script by a non-bar line sharing `jp_norm = でも`.
+            insert(
+                raw, seq = 22, type = "dialogue", name = "", script = "s10",
+                jp = "あの人が、何一つ言わずに消えたことを\n誤解して欲しくなかった。",
+                cn = "我不希望有人误解，\n以为那个人什么也没说就消失了。"
+            )
+            insert(
+                raw, seq = 23, type = "dialogue", name = "", script = "s10",
+                jp = "―――でも。",
+                cn = "―――但是。"
+            )
+            insert(
+                raw, seq = 24, type = "dialogue", name = "", script = "s10",
+                jp = "実は―――",
+                cn = "其实―――"
+            )
+            insert(
+                raw, seq = 25, type = "dialogue", name = "", script = "s10",
+                jp = "……でも。",
+                cn = "……但是。"
+            )
         } finally {
             raw.close()
         }
@@ -307,7 +329,7 @@ class StoryChapterFuzzyLookupTest {
     fun `a repeated run line absorbs one wrong glyph in the scene window`() {
         val key = StoryOcrNormalizer.fuzzyKey("めあああああああああ!?!?!")
         val window = database.windowEntries("s6", 14, 6)
-        assertEquals(listOf(15, 16), window.map { it.seq })
+        assertEquals(listOf(15, 16), window.map { it.seq }.distinct())
         assertNull(database.fuzzyDialogue(key, StoryLocale.CN, "s6", 14))
 
         val query = StoryFuzzyMatcher.query(key, StoryOcrNormalizer.nameKey("水着ノッブ"))
@@ -471,6 +493,54 @@ class StoryChapterFuzzyLookupTest {
         // Control: an unrelated speaker does not receive Mash's bonus.
         assertNull(database.fuzzyDialogue(dialogueKey, StoryLocale.CN, null, -1, StoryOcrNormalizer.nameKey("葵")))
         assertNull(database.fuzzySlot(slotKey, StoryLocale.CN, null, -1, StoryOcrNormalizer.nameKey("葵"), choice = false))
+    }
+
+    /**
+     * Real capture (`event-80646` seq 1579): `―――でも。` normalizes to 2 chars (`でも`),
+     * while OCR read the horizontal rule as kanji `一` (`一でも。` -> folded `ーでも`).
+     * The scene window keeps a bar-preserved key for rows whose raw `jp_dialog` actually
+     * contains `[line N]` bars, while non-bar lines (`……でも。`) stay unaffected.
+     */
+    @Test
+    fun `bar-prefixed and bar-suffixed short lines resolve in the scene window`() {
+        val window = database.windowEntries("s10", 22, 6)
+        for (ocr in listOf("一でも。", "ーでも。", "-でも。", "一一でも。")) {
+            assertEquals(
+                23,
+                StoryFuzzyMatcher.selectInWindow(
+                    StoryFuzzyMatcher.query(StoryOcrNormalizer.fuzzyKey(ocr)),
+                    window,
+                    StoryLocale.CN
+                )?.entry?.id
+            )
+        }
+        assertEquals(
+            24,
+            StoryFuzzyMatcher.selectInWindow(
+                StoryFuzzyMatcher.query(StoryOcrNormalizer.fuzzyKey("実は一")),
+                window,
+                StoryLocale.CN
+            )?.entry?.id
+        )
+        // Control: non-bar `……でも。` does not get a bar-preserved key.
+        val nonBarWindow = database.windowEntries("s10", 24, 6)
+        assertNull(
+            StoryFuzzyMatcher.selectInWindow(
+                StoryFuzzyMatcher.query(StoryOcrNormalizer.fuzzyKey("一でも。")),
+                nonBarWindow,
+                StoryLocale.CN
+            )
+        )
+        // Single-character bar line (`―――っ！` read as `一っ！`) resolves inside the window.
+        val singleCharWindow = database.windowEntries("s6", 14, 6)
+        assertEquals(
+            15,
+            StoryFuzzyMatcher.selectInWindow(
+                StoryFuzzyMatcher.query(StoryOcrNormalizer.fuzzyKey("一っ！")),
+                singleCharWindow,
+                StoryLocale.CN
+            )?.entry?.id
+        )
     }
 
     private fun meta(db: SQLiteDatabase, key: String, value: String) {

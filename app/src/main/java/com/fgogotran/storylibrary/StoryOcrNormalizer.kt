@@ -57,6 +57,8 @@ object StoryOcrNormalizer {
     // the key, or `蘭丸·X` keeps a fourth character against `蘭丸X` and the exact hash misses.
     private val punctuation =
         Regex("[。、，．,.！？!?…‥・：:；;「」『』（）()\\[\\]［］〈〉《》\\u2015\\u2014\\u2500\\u2501\\u00B7\\u2022]")
+    // Subset of [punctuation] that represents FGO `[line N]` horizontal rules (`― — ─ ━`).
+    private val lineRuleBars = Regex("[\\u2015\\u2014\\u2500\\u2501]")
 
     // OCR and the JP source disagree about dash width far more often than about any
     // other character class: NFKC folds `～` (U+FF5E) to ASCII `~` but leaves `〜`
@@ -188,6 +190,37 @@ object StoryOcrNormalizer {
             .replace('一', 'ー')
             .replace(repeatedLongVowel, "ー")
     )
+
+    /**
+     * Alternate folded keys for a stored line whose raw text draws `[line N]`
+     * horizontal bars (`― — ─ ━`).
+     *
+     * [normalize] strips those bars, while OCR frequently reads a painted bar as `一`,
+     * `ー`, or `-`, which [foldKey] collapses to `ー`. Keeping the bars as `ー` aligns
+     * short bar lines such as `―――でも。` with OCR captures like `一でも。` inside a
+     * confirmed scene window without widening matching for non-bar lines.
+     *
+     * Returns an empty list when [jpDialog] has no stripped bar, when removing bars
+     * leaves no text (punctuation-only lines stay on the punctuation lookup), or when
+     * every bar-preserved key matches the base folded key.
+     */
+    fun barPreservedFuzzyKeys(jpDialog: String): List<String> {
+        if (!lineRuleBars.containsMatchIn(jpDialog)) return emptyList()
+        val replaced = jpDialog.replace(lineRuleBars, "ー")
+        if (!jpDialog.contains("[&")) {
+            val baseNorm = normalize(jpDialog)
+            if (baseNorm.isEmpty()) return emptyList()
+            val baseKey = foldKey(baseNorm)
+            val barKey = fuzzyKey(replaced)
+            return if (barKey.isNotEmpty() && barKey != baseKey) listOf(barKey) else emptyList()
+        }
+        val baseKeys = genderVariants(jpDialog).mapTo(HashSet()) { foldKey(it.norm) }
+        if (baseKeys.isEmpty()) return emptyList()
+        return genderVariants(replaced)
+            .map { foldKey(it.norm) }
+            .filter { it.isNotEmpty() && it !in baseKeys }
+            .distinct()
+    }
 
     /**
      * Key for a line whose `[%1]` slot the game filled with the player's name.

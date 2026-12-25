@@ -443,11 +443,25 @@ internal class StoryChapterDatabase private constructor(
                 } else {
                     emptyList()
                 }
+                val addedKeys = HashSet<String>(4)
                 if (variants.isEmpty()) {
-                    addWindowEntry(entries, seq, script, speaker, norm, cn, tw, en)
+                    if (norm.isNotEmpty()) {
+                        val key = StoryOcrNormalizer.foldKey(norm)
+                        if (key.isNotEmpty() && addedKeys.add(key)) {
+                            addWindowEntry(entries, seq, script, speaker, key, cn, tw, en)
+                        }
+                    }
                 } else {
                     for (variant in variants) {
-                        addWindowEntry(entries, seq, script, speaker, variant.norm, cn, tw, en)
+                        val key = StoryOcrNormalizer.foldKey(variant.norm)
+                        if (key.isNotEmpty() && addedKeys.add(key)) {
+                            addWindowEntry(entries, seq, script, speaker, key, cn, tw, en)
+                        }
+                    }
+                }
+                for (barKey in StoryOcrNormalizer.barPreservedFuzzyKeys(dialog)) {
+                    if (addedKeys.add(barKey)) {
+                        addWindowEntry(entries, seq, script, speaker, barKey, cn, tw, en)
                     }
                 }
             }
@@ -460,16 +474,16 @@ internal class StoryChapterDatabase private constructor(
         seq: Int,
         scriptId: String,
         speaker: String,
-        norm: String,
+        key: String,
         cn: String,
         tw: String,
         en: String
     ) {
-        if (norm.isEmpty()) return
+        if (key.isEmpty()) return
         entries.add(
             StoryFuzzyMatcher.Entry(
                 id = seq,
-                key = StoryOcrNormalizer.foldKey(norm),
+                key = key,
                 speakerKey = StoryOcrNormalizer.nameKey(speaker),
                 scriptId = scriptId,
                 seq = seq,
