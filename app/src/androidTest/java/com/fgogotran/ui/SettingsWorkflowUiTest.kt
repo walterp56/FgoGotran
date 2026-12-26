@@ -296,7 +296,6 @@ class SettingsWorkflowUiTest {
         text(R.string.guide_faq).performScrollTo().performClick()
         text(R.string.guide_capture_recovery).performScrollTo().assertIsDisplayed()
         text(R.string.guide_auto_20).performScrollTo().assertHasClickAction()
-        text(R.string.guide_auto_29).performScrollTo().assertIsDisplayed()
         text(R.string.guide_auto_38).performClick()
         val repo = activity.settingsRepository
         val chapter = runBlocking { repo.storyChapterId.first() }

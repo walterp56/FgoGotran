@@ -1,6 +1,5 @@
 package com.fgogotran.ui.screen
 
-import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
@@ -57,26 +56,20 @@ import com.fgogotran.data.AppThemeMode
 import com.fgogotran.localization.AppLanguageManager
 import com.fgogotran.runner.FgoRunnerService
 import com.fgogotran.translation.Translator
-import com.fgogotran.ui.component.AppUpdateDialog
 import com.fgogotran.ui.component.BackendProviderLabel
 import com.fgogotran.ui.component.FgoSettingsSlider
 import com.fgogotran.ui.component.LanguagePickerDialog
 import com.fgogotran.ui.component.appLanguageLabel
 import com.fgogotran.ui.component.ThemePickerDialog
 import com.fgogotran.ui.component.themeLabelRes
-import com.fgogotran.ui.component.openAppDownloadPage
 import com.fgogotran.ui.theme.FgoUiColors
 import com.fgogotran.ui.theme.FgoSettingsColors
 import com.fgogotran.ui.theme.FgoUiStyle
-import com.fgogotran.update.AppVersionCheckResult
-import com.fgogotran.update.AppVersionInfo
 import com.fgogotran.update.AppVersionManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private const val HIDDEN_TOGGLE_TAP_THRESHOLD = 10
-private const val HIDDEN_TOGGLE_TAP_WINDOW_MS = 5_000L
 private const val FLOATING_BUTTON_SIZE_STEP_DP = 2
 
 /**
@@ -98,11 +91,11 @@ fun SettingsScreen(
     onVoiceSettings: () -> Unit,
     onDiagnosticLog: () -> Unit,
     onBack: () -> Unit,
-    scrollState: ScrollState = rememberScrollState()
+    scrollState: ScrollState = rememberScrollState(),
+    onAbout: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val appVersionStatus by appVersionManager.status.collectAsState()
     val translationBackend by settingsRepository.translationBackend.collectAsState(
         initial = SettingsRepository.BACKEND_DEEPSEEK
     )
@@ -112,9 +105,6 @@ fun SettingsScreen(
     val aiVoiceEnabled by settingsRepository.aiVoiceEnabled.collectAsState(initial = false)
     val aiVoiceLanguage by settingsRepository.aiVoiceLanguage.collectAsState(
         initial = SettingsRepository.DEFAULT_AI_VOICE_LANGUAGE
-    )
-    val foregroundTestOverrideEnabled by settingsRepository.foregroundTestOverrideEnabled.collectAsState(
-        initial = SettingsRepository.DEFAULT_FOREGROUND_TEST_OVERRIDE_ENABLED
     )
     val liveVoiceTranslationEnabled by settingsRepository.liveVoiceTranslationEnabled.collectAsState(
         initial = false
@@ -141,16 +131,8 @@ fun SettingsScreen(
     val translationContextSceneCount by settingsRepository.translationContextSceneCount.collectAsState(
         initial = SettingsRepository.DEFAULT_TRANSLATION_CONTEXT_SCENE_COUNT
     )
-    var debugLoggingEnabled by remember { mutableStateOf(false) }
-    var debugLogTapCount by remember { mutableStateOf(0) }
-    var debugLogTapWindowStartedAt by remember { mutableStateOf(0L) }
-    var debugLogMessage by remember { mutableStateOf("") }
-    var foregroundTestTapCount by remember { mutableStateOf(0) }
-    var foregroundTestTapWindowStartedAt by remember { mutableStateOf(0L) }
-    var foregroundTestMessage by remember { mutableStateOf("") }
     var clearingCache by remember { mutableStateOf(false) }
     var cacheClearMessage by remember { mutableStateOf("") }
-    var pendingUpdate by remember { mutableStateOf<AppVersionInfo?>(null) }
     var showThemePicker by remember { mutableStateOf(false) }
     var showLanguagePicker by remember { mutableStateOf(false) }
     var appLanguage by remember { mutableStateOf(AppLanguageManager.getLanguage(context)) }
@@ -158,17 +140,6 @@ fun SettingsScreen(
     LaunchedEffect(Unit) {
         floatingButtonSizeDp = settingsRepository.getFloatingButtonSizeDp()
         cacheEnabled = settingsRepository.cacheEnabled.first()
-        debugLoggingEnabled = settingsRepository.debugLoggingEnabled.first()
-    }
-
-    fun checkAppVersion() {
-        scope.launch {
-            when (val result = appVersionManager.checkNow()) {
-                is AppVersionCheckResult.UpdateAvailable -> pendingUpdate = result.info
-                AppVersionCheckResult.UpToDate -> Unit
-                is AppVersionCheckResult.Failed -> Unit
-            }
-        }
     }
 
     fun clearTranslationCache() {
@@ -184,75 +155,6 @@ fun SettingsScreen(
                 }
             clearingCache = false
         }
-    }
-
-    fun handleVersionRowTap() {
-        val now = SystemClock.elapsedRealtime()
-        val nextCount = if (
-            debugLogTapWindowStartedAt == 0L ||
-            now - debugLogTapWindowStartedAt > HIDDEN_TOGGLE_TAP_WINDOW_MS
-        ) {
-            debugLogTapWindowStartedAt = now
-            1
-        } else {
-            debugLogTapCount + 1
-        }
-
-        if (nextCount >= HIDDEN_TOGGLE_TAP_THRESHOLD) {
-            val enabled = !debugLoggingEnabled
-            debugLoggingEnabled = enabled
-            debugLogTapCount = 0
-            debugLogTapWindowStartedAt = 0L
-            debugLogMessage = if (enabled) AppLanguageManager.localizedString(context, R.string.settings_auto_13) else AppLanguageManager.localizedString(context, R.string.settings_auto_14)
-            scope.launch { settingsRepository.setDebugLoggingEnabled(enabled) }
-        } else {
-            debugLogTapCount = nextCount
-            debugLogMessage = ""
-        }
-    }
-
-    fun handleStatusRowTap() {
-        val now = SystemClock.elapsedRealtime()
-        val nextCount = if (
-            foregroundTestTapWindowStartedAt == 0L ||
-            now - foregroundTestTapWindowStartedAt > HIDDEN_TOGGLE_TAP_WINDOW_MS
-        ) {
-            foregroundTestTapWindowStartedAt = now
-            1
-        } else {
-            foregroundTestTapCount + 1
-        }
-
-        if (nextCount >= HIDDEN_TOGGLE_TAP_THRESHOLD) {
-            val enabled = !foregroundTestOverrideEnabled
-            foregroundTestTapCount = 0
-            foregroundTestTapWindowStartedAt = 0L
-            foregroundTestMessage = if (enabled) {
-                AppLanguageManager.localizedString(context, R.string.settings_auto_15)
-            } else {
-                AppLanguageManager.localizedString(context, R.string.settings_auto_10)
-            }
-            scope.launch { settingsRepository.setForegroundTestOverrideEnabled(enabled) }
-        } else {
-            foregroundTestTapCount = nextCount
-            foregroundTestMessage = ""
-        }
-    }
-
-    fun openDownloadPage() {
-        openAppDownloadPage(context)
-    }
-
-    pendingUpdate?.let { update ->
-        AppUpdateDialog(
-            currentVersionName = currentVersionName,
-            update = update,
-            onDismiss = { pendingUpdate = null },
-            onUpdateNow = {
-                pendingUpdate = null
-                openDownloadPage()
-            }
-        )
     }
 
     if (showLanguagePicker) {
@@ -528,41 +430,8 @@ fun SettingsScreen(
 
             SettingsCard(
                 iconRes = R.drawable.ic_settings_build,
-                title = stringResource(R.string.settings_auto_56)
+                title = stringResource(R.string.settings_data_maintenance_title)
             ) {
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_39),
-                    value = currentVersionName,
-                    modifier = Modifier.clickable { handleVersionRowTap() }
-                )
-                HiddenToggleNotice(
-                    text = debugLogMessage
-                )
-                SettingsInfoRow(
-                    label = stringResource(R.string.settings_auto_57),
-                    value = appVersionStatus.message.ifBlank { stringResource(R.string.settings_auto_16) },
-                    modifier = Modifier.clickable { handleStatusRowTap() }
-                )
-                HiddenToggleNotice(
-                    text = foregroundTestMessage
-                )
-                OutlinedButton(
-                    colors = FgoUiColors.outlinedButtonColors(),
-                    shape = FgoUiStyle.buttonShape,
-                    onClick = { checkAppVersion() },
-                    enabled = !appVersionStatus.isChecking,
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    if (appVersionStatus.isChecking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Text(if (appVersionStatus.isChecking) stringResource(R.string.settings_auto_47) else stringResource(R.string.settings_auto_40))
-                }
-                HorizontalDivider()
                 Text(
                     text = stringResource(R.string.settings_auto_35),
                     style = MaterialTheme.typography.bodyMedium,
@@ -630,6 +499,35 @@ fun SettingsScreen(
                     Text(
                         stringResource(R.string.settings_auto_38),
                         style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f)
+                    )
+                    SettingsChevron()
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                border = FgoUiStyle.cardBorder,
+                colors = FgoUiColors.cardColors()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable(role = Role.Button, onClick = onAbout)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SettingsIconBadge(R.drawable.ic_about_info)
+                    Text(
+                        text = stringResource(R.string.settings_about_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "v$currentVersionName",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FgoSettingsColors.supporting
                     )
                     SettingsChevron()
                 }
@@ -743,25 +641,6 @@ private fun SettingsIconBadge(@DrawableRes iconRes: Int) {
                 tint = FgoUiColors.accentContent(MaterialTheme.colorScheme.primary)
             )
         }
-    }
-}
-
-@Composable
-private fun HiddenToggleNotice(text: String) {
-    if (text.isBlank()) return
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = FgoSettingsColors.value
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold
-        )
     }
 }
 

@@ -37,16 +37,16 @@ class ForegroundTestOverrideTest {
             "booleanPreferencesKey(\"foreground_test_override_enabled\")"))
     }
 
-    @Test fun `settings uses the same default and preserves the ten tap backup toggle`() {
-        val settings = source("ui/screen/SettingsScreen.kt")
-        val preference = section(settings,
+    @Test fun `about screen uses the same default and preserves the ten tap backup toggle`() {
+        val about = source("ui/screen/AboutScreen.kt")
+        val preference = section(about,
             "val foregroundTestOverrideEnabled by settingsRepository.foregroundTestOverrideEnabled.collectAsState(",
-            "val liveVoiceTranslationEnabled")
+            "val translationBackend")
         assertTrue(preference.contains(
             "initial = SettingsRepository.DEFAULT_FOREGROUND_TEST_OVERRIDE_ENABLED"))
-        assertTrue(settings.contains("private const val HIDDEN_TOGGLE_TAP_THRESHOLD = 10"))
-        assertTrue(settings.contains("private const val HIDDEN_TOGGLE_TAP_WINDOW_MS = 5_000L"))
-        val toggle = section(settings, "fun handleStatusRowTap()", "fun openDownloadPage()")
+        assertTrue(about.contains("private const val HIDDEN_TOGGLE_TAP_THRESHOLD = 10"))
+        assertTrue(about.contains("private const val HIDDEN_TOGGLE_TAP_WINDOW_MS = 5_000L"))
+        val toggle = section(about, "fun handleStatusRowTap()", "fun openDownloadPage()")
         assertTrue(toggle.contains("now - foregroundTestTapWindowStartedAt > HIDDEN_TOGGLE_TAP_WINDOW_MS"))
         assertTrue(toggle.contains("if (nextCount >= HIDDEN_TOGGLE_TAP_THRESHOLD)"))
         assertTrue(toggle.contains("val enabled = !foregroundTestOverrideEnabled"))

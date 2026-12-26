@@ -23,10 +23,12 @@ import com.fgogotran.translation.Translator
 import com.fgogotran.ui.component.AutoAppUpdateDialog
 import com.fgogotran.ui.component.openAppDownloadPage
 import com.fgogotran.update.AppVersionManager
+import com.fgogotran.ui.screen.AboutScreen
 import com.fgogotran.ui.screen.ApiSettingsScreen
 import com.fgogotran.ui.screen.DiagnosticLogScreen
 import com.fgogotran.ui.screen.GuideScreen
 import com.fgogotran.ui.screen.HomeScreen
+import com.fgogotran.ui.screen.OpenSourceLicensesScreen
 import com.fgogotran.ui.screen.SettingsScreen
 import com.fgogotran.ui.screen.StoryLibraryScreen
 import com.fgogotran.ui.screen.TranslationPreferencesScreen
@@ -122,7 +124,18 @@ class MainActivity : ComponentActivity() {
 /**
  * Top-level navigation state and routing.
  */
-enum class Screen { HOME, GUIDE, SETTINGS, API_SETTINGS, TRANSLATION_PREFERENCES, VOICE_SETTINGS, DIAGNOSTIC_LOG, STORY_LIBRARY }
+enum class Screen {
+    HOME,
+    GUIDE,
+    SETTINGS,
+    API_SETTINGS,
+    TRANSLATION_PREFERENCES,
+    VOICE_SETTINGS,
+    DIAGNOSTIC_LOG,
+    STORY_LIBRARY,
+    ABOUT,
+    OPEN_SOURCE_LICENSES
+}
 
 /**
  * Root composable managing top-level navigation.
@@ -185,8 +198,10 @@ fun MainScreen(
         currentScreen = when (currentScreen) {
             Screen.API_SETTINGS,
             Screen.VOICE_SETTINGS -> settingsDetailParent
+            Screen.OPEN_SOURCE_LICENSES -> Screen.ABOUT
             Screen.TRANSLATION_PREFERENCES,
-            Screen.DIAGNOSTIC_LOG -> Screen.SETTINGS
+            Screen.DIAGNOSTIC_LOG,
+            Screen.ABOUT -> Screen.SETTINGS
             else -> Screen.HOME
         }
     }
@@ -220,7 +235,8 @@ fun MainScreen(
             onVoiceSettings = { openSettingsDetail(Screen.VOICE_SETTINGS) },
             onDiagnosticLog = { currentScreen = Screen.DIAGNOSTIC_LOG },
             onBack = { currentScreen = Screen.HOME },
-            scrollState = settingsScrollState
+            scrollState = settingsScrollState,
+            onAbout = { currentScreen = Screen.ABOUT }
         )
 
         Screen.API_SETTINGS -> ApiSettingsScreen(
@@ -250,6 +266,17 @@ fun MainScreen(
             settingsRepository = settingsRepository,
             repository = storyChapterRepository,
             onBack = { currentScreen = Screen.HOME }
+        )
+
+        Screen.ABOUT -> AboutScreen(
+            settingsRepository = settingsRepository,
+            appVersionManager = appVersionManager,
+            onOpenLicenses = { currentScreen = Screen.OPEN_SOURCE_LICENSES },
+            onBack = { currentScreen = Screen.SETTINGS }
+        )
+
+        Screen.OPEN_SOURCE_LICENSES -> OpenSourceLicensesScreen(
+            onBack = { currentScreen = Screen.ABOUT }
         )
     }
 }

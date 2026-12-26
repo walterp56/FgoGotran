@@ -1,8 +1,6 @@
 package com.fgogotran.ui.screen
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +22,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import com.fgogotran.R
+import com.fgogotran.localization.AppLanguageManager
+import com.fgogotran.ui.about.AboutLinks
+import com.fgogotran.ui.about.openExternalUrl
 import com.fgogotran.ui.theme.FgoUiColors
 import com.fgogotran.ui.theme.FgoUiStyle
 import androidx.compose.material3.Text
@@ -167,17 +168,6 @@ fun GuideScreen(
 
             GuideTroubleshootingCard()
             GuideWebsiteCard(onOpenWebsite = { openFgoGotranWebsite(context) })
-
-            GuideSectionCard(
-                number = null,
-                title = stringResource(R.string.guide_auto_29),
-                body = stringResource(R.string.guide_auto_2)
-            ) {
-                GuideInfoRow(
-                    label = stringResource(R.string.guide_auto_33),
-                    text = stringResource(R.string.guide_auto_4)
-                )
-            }
         }
     }
 }
@@ -401,16 +391,9 @@ private fun GuideInfoRow(label: String, text: String) {
 }
 
 private fun openFgoGotranWebsite(context: Context) {
-    runCatching {
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse(FGOGOTRAN_WEBSITE_URL)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        )
-    }
+    val languageTag = AppLanguageManager.effectiveLanguageTag(context)
+    openExternalUrl(context, AboutLinks.websiteUrl(languageTag))
 }
-
-private const val FGOGOTRAN_WEBSITE_URL = "https://fgogotran.com/"
 
 
 
