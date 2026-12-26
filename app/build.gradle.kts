@@ -92,6 +92,13 @@ android {
         noCompress += "onnx"
     }
 
+    bundle {
+        language {
+            // In-app UI language switching wraps locales dynamically at runtime.
+            enableSplit = false
+        }
+    }
+
     packaging {
         resources.excludes += setOf(
             "META-INF/INDEX.LIST",

@@ -3,7 +3,6 @@ package com.fgogotran.diagnostic
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
-import android.os.Build
 import com.fgogotran.util.FgoLogger
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
@@ -71,7 +70,6 @@ object DiagnosticCrashRecorder {
     }
 
     fun collectRecentAbnormalExits(context: Context, maxResults: Int = 5): List<ProcessExitRecord> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
         return runCatching {
             val am = context.getSystemService(ActivityManager::class.java) ?: return emptyList()
             am.getHistoricalProcessExitReasons(context.packageName, 0, maxResults * 2)
@@ -98,7 +96,6 @@ object DiagnosticCrashRecorder {
     }
 
     fun importHistoricalExits(context: Context, diagnosticEventStore: DiagnosticEventStore) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val prefs = runCatching {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         }.getOrNull() ?: return

@@ -196,8 +196,6 @@
     <string name="diagnostic_export_txt">Export TXT</string>
     <string name="diagnostic_share_title">Share diagnostic log</string>
     <string name="diagnostic_subject">FgoGotran diagnostic log</string>
-    <string name="diagnostic_txt_generated">TXT generated</string>
-    <string name="diagnostic_export_failed">Export failed</string>
     <string name="diagnostic_export_failed_reason">Export failed: %1$s</string>
     <string name="diagnostic_cleared">Cleared</string>
     <string name="diagnostic_clear">Clear</string>

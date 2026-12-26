@@ -197,8 +197,6 @@
     <string name="diagnostic_export_txt">匯出 TXT</string>
     <string name="diagnostic_share_title">分享錯誤紀錄</string>
     <string name="diagnostic_subject">FgoGotran 錯誤紀錄</string>
-    <string name="diagnostic_txt_generated">已生成 TXT</string>
-    <string name="diagnostic_export_failed">匯出失敗</string>
     <string name="diagnostic_export_failed_reason">匯出失敗：%1$s</string>
     <string name="diagnostic_cleared">已清空</string>
     <string name="diagnostic_clear">清空</string>

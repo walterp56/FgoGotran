@@ -648,10 +648,10 @@ private fun SettingsIconBadge(@DrawableRes iconRes: Int) {
 @Composable
 private fun SettingsInfoRow(
     label: String,
+    modifier: Modifier = Modifier,
     value: String = "",
     valueContent: (@Composable () -> Unit)? = null,
-    valueColor: Color = FgoSettingsColors.value,
-    modifier: Modifier = Modifier
+    valueColor: Color = FgoSettingsColors.value
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),

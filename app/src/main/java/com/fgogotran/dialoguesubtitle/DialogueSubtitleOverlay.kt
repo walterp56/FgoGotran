@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.RectF
 import android.graphics.text.LineBreaker
 import android.text.Layout
 import android.text.StaticLayout
@@ -196,7 +195,7 @@ class DialogueSubtitleOverlay(private val context: Context) {
             for (row in rows) {
                 val caption = measured[row.id] ?: continue
                 val plate = DialogueSubtitleStyle.rowPlate(geometry, row.slot, caption.ink, caption.fullTextCovered) ?: continue
-                canvas.drawRoundRect(RectF(plate.left, plate.top, plate.right, plate.bottom), radius, radius, platePaint)
+                canvas.drawRoundRect(plate.left, plate.top, plate.right, plate.bottom, radius, radius, platePaint)
                 val saved = canvas.save()
                 canvas.translate(geometry.textOriginX, (geometry.baseline(row.slot) - caption.layout.getLineBaseline(0)).toFloat())
                 caption.layout.draw(canvas)
