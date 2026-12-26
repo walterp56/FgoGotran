@@ -108,7 +108,7 @@ internal fun StoryChapterDetailSheet(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (dark) Color(0xFF292929) else Color.White,
+                    containerColor = if (dark) Color(0xFF292929) else MaterialTheme.colorScheme.background,
                     contentColor = MaterialTheme.colorScheme.onSurface
                 ),
                 border = libraryBorder()
@@ -137,7 +137,7 @@ internal fun StoryChapterDetailSheet(
                         }
                     )
                     HorizontalDivider(
-                        color = if (dark) Color(0xFF424242) else MaterialTheme.colorScheme.surfaceVariant
+                        color = if (dark) Color(0xFF424242) else MaterialTheme.colorScheme.outlineVariant
                     )
                     StatusRow(
                         label = stringResource(R.string.story_library_current_status),

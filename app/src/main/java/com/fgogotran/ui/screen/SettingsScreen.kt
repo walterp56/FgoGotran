@@ -697,7 +697,7 @@ private fun SettingsChevron() {
         painter = painterResource(R.drawable.ic_settings_chevron_right),
         contentDescription = null,
         modifier = Modifier.size(20.dp),
-        tint = FgoUiColors.blueText
+        tint = FgoUiColors.chevron
     )
 }
 

@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -75,6 +76,7 @@ import com.fgogotran.ui.component.displayState
 import com.fgogotran.ui.component.libraryBorder
 import com.fgogotran.ui.theme.FgoUiColors
 import com.fgogotran.ui.theme.FgoUiStyle
+import com.fgogotran.ui.theme.LocalFgoDarkTheme
 import kotlinx.coroutines.launch
 
 private enum class StoryFilter(val labelRes: Int) {
@@ -294,6 +296,7 @@ fun StoryLibraryScreen(
             item(key = "search") {
                 val clearSearch = stringResource(R.string.story_library_clear_search)
                 OutlinedTextField(
+                    colors = FgoUiColors.searchFieldColors(),
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -324,6 +327,7 @@ fun StoryLibraryScreen(
                         FilterChip(
                             selected = filter == option && queryText.isBlank(),
                             colors = FilterChipDefaults.filterChipColors(
+                                containerColor = if (LocalFgoDarkTheme.current) Color.Unspecified else MaterialTheme.colorScheme.surface,
                                 selectedContainerColor = MaterialTheme.colorScheme.primary,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                             ),

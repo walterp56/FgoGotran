@@ -44,7 +44,7 @@ class ScreenChecks(unittest.TestCase):
         def issues(t=draw, p=panel):
             return typography.verify(row(t, p), "zh-Hant-mono", ref)
         self.assertFalse(issues())
-        for change in (dict(fontPx=15), dict(face="FgoStory.ttf"), dict(x=5), dict(color="#000000"),
+        for change in (dict(fontPx=15), dict(face="FgoStory.otf"), dict(x=5), dict(color="#000000"),
                        dict(glyphBox=[2, 4, 65, 18]), dict(missingGlyph=True)):
             self.assertTrue(issues(dict(draw, **change)), change)
         self.assertTrue(issues(p=dict(panel, translationComplete=False)))

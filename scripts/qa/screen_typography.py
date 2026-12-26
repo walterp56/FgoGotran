@@ -4,7 +4,7 @@ import json
 import math
 from pathlib import Path
 
-FONTS = {"zh-Hant": "FgoStory_td.otf", "zh-Hans": "FgoStory.ttf", "en": "FgoStory_en.ttf"}
+FONTS = {"zh-Hant": "FgoStory_td.otf", "zh-Hans": "FgoStory.otf", "en": "FgoStory_en.ttf"}
 CYAN = "#50EBEB"
 
 

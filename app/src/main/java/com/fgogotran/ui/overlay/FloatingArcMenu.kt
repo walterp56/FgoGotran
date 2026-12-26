@@ -2,6 +2,7 @@
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -56,9 +57,15 @@ import com.fgogotran.data.SettingsRepository
 import com.fgogotran.translation.TranslationMode
 
 private const val SCRIM_ALPHA = 0.08f
-private val MenuSurface = Color.White
-private val MenuAccent = Color(0xFF76518F)
-private val MenuText = Color(0xFF333333)
+private val MenuSurface = Color(0xFF182335).copy(alpha = 0.92f)
+private val MenuBorder = Color(0xFFA8B8CE).copy(alpha = 0.42f)
+private val MenuAccent = Color(0xFF1D63A8)
+private val MenuAccentBorder = Color(0xFF90CAF9).copy(alpha = 0.72f)
+private val MenuText = Color(0xFFE7EBF0)
+private val MenuStopSurface = Color(0xFF3B1B20).copy(alpha = 0.94f)
+private val MenuStopBorder = Color(0xFFFF9494).copy(alpha = 0.45f)
+private val MenuStopText = Color(0xFFFF9494)
+private val MenuToggleOff = Color(0xFF4D5A6E)
 
 @Composable
 fun FloatingArcMenu(
@@ -224,20 +231,27 @@ private fun ArcSector(
             Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
         else -> Modifier.clickable(role = Role.Button, onClick = onClick)
     }
+    val tileShape = RoundedCornerShape(16.dp)
     val background = when {
-        action == ArcMenuAction.STOP -> Color(0xFFFFF1F0)
+        action == ArcMenuAction.STOP -> MenuStopSurface
         selected -> MenuAccent
         else -> MenuSurface
     }
+    val borderColor = when {
+        action == ArcMenuAction.STOP -> MenuStopBorder
+        selected -> MenuAccentBorder
+        else -> MenuBorder
+    }
     val contentColor = when {
-        action == ArcMenuAction.STOP -> Color(0xFFB3261E)
+        action == ArcMenuAction.STOP -> MenuStopText
         selected -> Color.White
         else -> MenuText
     }
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(tileShape)
             .background(background)
+            .border(1.dp, borderColor, tileShape)
             .then(interaction)
             .padding(horizontal = 4.dp, vertical = itemStyle.verticalPaddingDp.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -312,7 +326,7 @@ private fun ToggleDot(on: Boolean) {
         modifier = Modifier
             .size(width = 32.dp, height = 18.dp)
             .clip(CircleShape)
-            .background(if (on) MenuAccent else Color(0xFF737781))
+            .background(if (on) MenuAccent else MenuToggleOff)
             .padding(2.dp),
         contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart
     ) {
@@ -340,6 +354,7 @@ private fun NavButton(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MenuSurface, CircleShape)
+                .border(1.dp, MenuBorder, CircleShape)
                 .padding(vertical = 7.dp)
                 .clearAndSetSemantics { },
             maxLines = 1,

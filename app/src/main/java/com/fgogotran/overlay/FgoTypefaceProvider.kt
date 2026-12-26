@@ -8,7 +8,7 @@ import com.fgogotran.util.FgoLogger
 object FgoTypefaceProvider {
     private const val TAG = "FGO/Font"
 
-    private const val STORY_FONT_SIMPLIFIED = "fonts/FgoStory.ttf"
+    private const val STORY_FONT_SIMPLIFIED = "fonts/FgoStory.otf"
     private const val STORY_FONT_TRADITIONAL = "fonts/FgoStory_td.otf"
     private const val STORY_FONT_ENGLISH = "fonts/FgoStory_en.ttf"
 

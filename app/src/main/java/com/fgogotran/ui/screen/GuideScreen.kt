@@ -221,8 +221,11 @@ private fun GuideTroubleshootingCard() {
 private fun GuideWebsiteCard(onOpenWebsite: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        border = FgoUiStyle.cardBorder,
-        colors = FgoUiColors.cardColors(MaterialTheme.colorScheme.primaryContainer)
+        border = FgoUiStyle.highlightCardBorder,
+        colors = FgoUiColors.cardColors(
+            darkContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            lightContainerColor = FgoUiColors.lightHighlightCardContainer,
+        )
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -231,7 +234,7 @@ private fun GuideWebsiteCard(onOpenWebsite: () -> Unit) {
             Text(
                 stringResource(R.string.guide_auto_23),
                 style = MaterialTheme.typography.titleMedium,
-                color = FgoUiColors.text(MaterialTheme.colorScheme.onPrimaryContainer)
+                color = MaterialTheme.colorScheme.onPrimaryContainer
             )
             Text(
                 stringResource(R.string.guide_auto_17),
@@ -317,14 +320,14 @@ private fun GuideModeRow(mode: String, text: String) {
 @Composable
 private fun ModeChip(text: String) {
     Surface(
-        color = FgoUiColors.accentContainer(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)),
+        color = FgoUiColors.secondaryBadgeContainer(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)),
         shape = MaterialTheme.shapes.small
     ) {
         Text(
             text,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelMedium,
-            color = FgoUiColors.accentContent(MaterialTheme.colorScheme.secondary)
+            color = FgoUiColors.secondaryBadgeContent(MaterialTheme.colorScheme.secondary)
         )
     }
 }

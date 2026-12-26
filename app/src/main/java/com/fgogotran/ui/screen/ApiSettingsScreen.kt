@@ -747,6 +747,7 @@ fun ApiSettingsScreen(
                     Text(stringResource(R.string.api_request_settings), style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
+                            colors = FgoUiColors.filterChipColors(),
                             selected = !isManual,
                             enabled = canUseAuto,
                             onClick = {
@@ -756,6 +757,7 @@ fun ApiSettingsScreen(
                             label = { Text(stringResource(R.string.api_sampling_auto_recommended)) }
                         )
                         FilterChip(
+                            colors = FgoUiColors.filterChipColors(),
                             selected = isManual,
                             onClick = {
                                 requestMode = TranslationRequestMode.MANUAL

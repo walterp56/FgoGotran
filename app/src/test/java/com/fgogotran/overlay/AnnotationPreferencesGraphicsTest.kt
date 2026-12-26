@@ -104,7 +104,7 @@ class AnnotationPreferencesGraphicsTest {
     }
 
     private fun withFonts(test: () -> Unit) {
-        val fonts = listOf("cachedSimplifiedTypeface" to "FgoStory.ttf",
+        val fonts = listOf("cachedSimplifiedTypeface" to "FgoStory.otf",
             "cachedTraditionalTypeface" to "FgoStory_td.otf", "cachedEnglishTypeface" to "FgoStory_en.ttf")
         val fields = fonts.map { (name, file) ->
             val field = FgoTypefaceProvider::class.java.getDeclaredField(name).apply { isAccessible = true }

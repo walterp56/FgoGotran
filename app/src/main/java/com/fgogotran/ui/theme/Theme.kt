@@ -3,18 +3,14 @@ package com.fgogotran.ui.theme
 import android.app.Activity
 import android.graphics.drawable.ColorDrawable
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FloatingActionButtonDefaults
-import androidx.compose.material3.FloatingActionButtonElevation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.TopAppBarColors
@@ -43,7 +39,7 @@ import androidx.core.view.WindowCompat
  * - Surface: Dark gray (#1E1E1E) — card backgrounds
  * - Background: Near-black (#121212) — root background, matches FGO's dark UI
  */
-private val DarkColorScheme = darkColorScheme(
+internal val DarkColorScheme = darkColorScheme(
     primary = Color(0xFF90CAF9),
     secondary = Color(0xFFCE93D8),
     tertiary = Color(0xFFFFD54F),
@@ -55,113 +51,129 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = Color.White,
 )
 
-/** Independent light palette: achromatic surfaces with restrained purple and blue accents. */
-private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF76518F),
+/**
+ * Chaldea Daylight light palette: airy cool-slate canvas (#F3F6FA), crisp white cards/dialogs,
+ * and unified Chaldea blue (#1560A8) primary paired with violet secondary and gold tertiary
+ * to mirror DarkColorScheme's visual hierarchy.
+ */
+internal val LightColorScheme = lightColorScheme(
+    primary = Color(0xFF1560A8),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFF1EEF4),
-    onPrimaryContainer = Color(0xFF402A50),
-    secondary = Color(0xFF606060),
+    primaryContainer = Color(0xFFDDEBF8),
+    onPrimaryContainer = Color(0xFF0B3560),
+    secondary = Color(0xFF6E4F8E),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE7E7E7),
-    onSecondaryContainer = Color(0xFF292929),
-    tertiary = Color(0xFF875A20),
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFEEE1C7),
-    onTertiaryContainer = Color(0xFF4A3618),
-    background = Color(0xFFEBEBEB),
-    onBackground = Color(0xFF292929),
-    surface = Color(0xFFF5F5F5),
-    onSurface = Color(0xFF292929),
-    surfaceVariant = Color(0xFFE7E7E7),
-    onSurfaceVariant = Color(0xFF606060),
+    secondaryContainer = Color(0xFFE4EDF7),
+    onSecondaryContainer = Color(0xFF143252),
+    tertiary = Color(0xFFE6B422),
+    onTertiary = Color(0xFF2B1D00),
+    tertiaryContainer = Color(0xFFFEF3D0),
+    onTertiaryContainer = Color(0xFF5C3D00),
+    background = Color(0xFFF3F6FA),
+    onBackground = Color(0xFF16202E),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF16202E),
+    surfaceVariant = Color(0xFFECF1F7),
+    onSurfaceVariant = Color(0xFF556478),
     surfaceTint = Color.Transparent,
-    inverseSurface = Color(0xFF292929),
-    inverseOnSurface = Color(0xFFF5F5F5),
-    inversePrimary = Color(0xFFD6B6E6),
-    error = Color(0xFFA63D40),
+    inverseSurface = Color(0xFF1E2937),
+    inverseOnSurface = Color(0xFFF3F6FA),
+    inversePrimary = Color(0xFF90CAF9),
+    error = Color(0xFFC6373B),
     onError = Color.White,
-    errorContainer = Color(0xFFF4DDDE),
-    onErrorContainer = Color(0xFF531F22),
-    outline = Color(0xFF838383),
-    outlineVariant = Color(0xFFD1D1D1),
+    errorContainer = Color(0xFFFDE8E8),
+    onErrorContainer = Color(0xFF6E1418),
+    outline = Color(0xFF7C8C9E),
+    outlineVariant = Color(0xFFDCE3EC),
     scrim = Color.Black,
-    surfaceDim = Color(0xFFDADADA),
-    surfaceBright = Color(0xFFF5F5F5),
-    surfaceContainerLowest = Color(0xFFF5F5F5),
-    surfaceContainerLow = Color(0xFFF0F0F0),
-    surfaceContainer = Color(0xFFECECEC),
-    surfaceContainerHigh = Color(0xFFE7E7E7),
-    surfaceContainerHighest = Color(0xFFE0E0E0),
-)
-
-private val LightShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(24.dp),
+    surfaceDim = Color(0xFFDFE6F0),
+    surfaceBright = Color(0xFFFFFFFF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFAFBFD),
+    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFFFFFFF),
+    surfaceContainerHighest = Color(0xFFE2E8F0),
 )
 
 /** Scoped to the Activity UI; fixed game-facing overlays do not use this theme. */
 internal val LocalFgoDarkTheme = staticCompositionLocalOf { true }
 
 internal object FgoUiColors {
-    private val lightInformation = Color(0xFF315E8C)
-    private val lightBadgeContainer = Color(0xFFEFEFEF)
-    private val disabledText = Color(0xFF606060)
+    internal val lightDisabledText = Color(0xFF94A0B0)
+    internal val lightChevron = Color(0xFF6E7E91)
+    internal val lightIconBadgeContainer = Color(0xFFE8F1FB)
+    internal val lightSecondaryBadgeContainer = Color(0xFFF1EBF8)
+    internal val lightFilledBadge = Color(0xFF1B4D7E)
+    internal val lightHighlightCardContainer = Color(0xFFEBF3FC)
+    internal val lightHighlightCardBorder = Color(0xFFBFD7F2)
+    internal val lightOptionUnselectedContainer = Color(0xFFF6F8FB)
+    internal val lightOptionUnselectedBorder = Color(0xFFC5D0DE)
+    internal val lightTopBarScrolledContainer = Color(0xFFE9EFF7)
+    internal val darkSuccess = Color(0xFF4CAF50)
+    internal val lightSuccess = Color(0xFF1B7A4B)
+    internal val darkWarning = Color(0xFFFF9800)
+    internal val lightWarning = Color(0xFFA15500)
 
-    /** Light page cards stay neutral; colour is reserved for content and controls. */
+    /** Standard cards use crisp white in light mode; highlighted callouts can opt into a soft tint. */
     @Composable
-    fun cardColors(darkContainerColor: Color = MaterialTheme.colorScheme.surface): CardColors =
+    fun cardColors(
+        darkContainerColor: Color = MaterialTheme.colorScheme.surface,
+        lightContainerColor: Color = MaterialTheme.colorScheme.surface,
+    ): CardColors =
         CardDefaults.cardColors(
-            containerColor = if (LocalFgoDarkTheme.current) darkContainerColor else MaterialTheme.colorScheme.surface
+            containerColor = if (LocalFgoDarkTheme.current) darkContainerColor else lightContainerColor
         )
 
-    /** Neutral light badge backgrounds keep the purple icons and labels restrained. */
+    /** Soft blue-tinted icon badges in light mode, matching dark mode's primaryContainer badges. */
     @Composable
     fun accentContainer(darkColor: Color): Color =
-        if (LocalFgoDarkTheme.current) darkColor else lightBadgeContainer
+        if (LocalFgoDarkTheme.current) darkColor else lightIconBadgeContainer
 
     @Composable
     fun accentContent(darkColor: Color): Color =
         if (LocalFgoDarkTheme.current) darkColor else MaterialTheme.colorScheme.primary
 
-    /** Ordinary information boxes stay neutral; filled guide examples retain blue. */
+    /** Soft violet secondary badges (e.g. Guide mode chips) matching dark mode's purple accent. */
+    @Composable
+    fun secondaryBadgeContainer(darkColor: Color): Color =
+        if (LocalFgoDarkTheme.current) darkColor else lightSecondaryBadgeContainer
+
+    @Composable
+    fun secondaryBadgeContent(darkColor: Color): Color =
+        if (LocalFgoDarkTheme.current) darkColor else MaterialTheme.colorScheme.secondary
+
+    /** Tinted informational badges in light mode; filled guide badges use deep Chaldea blue. */
     @Composable
     fun informationContainer(darkColor: Color, filled: Boolean = false): Color =
         if (LocalFgoDarkTheme.current) darkColor else if (filled) {
-            lightInformation
+            lightFilledBadge
         } else {
-            lightBadgeContainer
+            lightIconBadgeContainer
         }
 
-    /** Matches the blue text positions in dark mode without recolouring controls or icons. */
+    /** Unified brand blue across both dark (#90CAF9) and light (#1560A8) themes. */
     val blueText: Color
-        @Composable get() = if (LocalFgoDarkTheme.current) MaterialTheme.colorScheme.primary else lightInformation
+        @Composable get() = MaterialTheme.colorScheme.primary
+
+    /** Passive disclosure chevrons stay calm slate in light mode; dark mode keeps its blue tint. */
+    val chevron: Color
+        @Composable get() = if (LocalFgoDarkTheme.current) MaterialTheme.colorScheme.primary else lightChevron
 
     @Composable
-    fun outlinedButtonColors(): ButtonColors = if (LocalFgoDarkTheme.current) {
-        ButtonDefaults.outlinedButtonColors()
-    } else {
-        ButtonDefaults.outlinedButtonColors(contentColor = lightInformation)
-    }
+    fun outlinedButtonColors(): ButtonColors = ButtonDefaults.outlinedButtonColors()
 
     @Composable
-    fun textButtonColors(): ButtonColors = if (LocalFgoDarkTheme.current) {
-        ButtonDefaults.textButtonColors()
-    } else {
-        ButtonDefaults.textButtonColors(contentColor = lightInformation)
-    }
+    fun textButtonColors(): ButtonColors = ButtonDefaults.textButtonColors()
 
     @Composable
     fun filterChipColors(): SelectableChipColors = if (LocalFgoDarkTheme.current) {
         FilterChipDefaults.filterChipColors()
     } else {
         FilterChipDefaults.filterChipColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            containerColor = MaterialTheme.colorScheme.surface,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
             selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
             selectedTrailingIconColor = MaterialTheme.colorScheme.primary,
         )
@@ -175,21 +187,21 @@ internal object FgoUiColors {
     @Composable
     fun text(darkColor: Color, secondary: Boolean = false, enabled: Boolean = true): Color =
         if (LocalFgoDarkTheme.current) darkColor else when {
-            !enabled -> disabledText
+            !enabled -> lightDisabledText
             secondary -> MaterialTheme.colorScheme.onSurfaceVariant
             else -> MaterialTheme.colorScheme.onSurface
         }
 
     @Composable
     fun disabledContent(darkColor: Color, enabled: Boolean): Color =
-        if (LocalFgoDarkTheme.current || enabled) darkColor else disabledText
+        if (LocalFgoDarkTheme.current || enabled) darkColor else lightDisabledText
 
     @Composable
     fun optionContainer(darkColor: Color, selected: Boolean = false, enabled: Boolean = true): Color =
-        if (LocalFgoDarkTheme.current) darkColor else if (selected && enabled) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
+        if (LocalFgoDarkTheme.current) darkColor else when {
+            !enabled -> MaterialTheme.colorScheme.surfaceVariant
+            selected -> MaterialTheme.colorScheme.primaryContainer
+            else -> lightOptionUnselectedContainer
         }
 
     @Composable
@@ -197,7 +209,7 @@ internal object FgoUiColors {
         if (LocalFgoDarkTheme.current) darkColor else when {
             !enabled -> MaterialTheme.colorScheme.outlineVariant
             selected -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.outline
+            else -> lightOptionUnselectedBorder
         }
 
     @Composable
@@ -205,15 +217,30 @@ internal object FgoUiColors {
         OutlinedTextFieldDefaults.colors()
     } else {
         OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            focusedLabelColor = lightInformation,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            errorContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            disabledTextColor = disabledText,
-            disabledLabelColor = disabledText,
-            disabledPlaceholderColor = disabledText,
+            focusedContainerColor = Color(0xFFFAFBFD),
+            unfocusedContainerColor = Color(0xFFF8FAFC),
+            disabledContainerColor = Color(0xFFEFF3F8),
+            errorContainerColor = Color(0xFFFFFAFA),
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            focusedLabelColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            disabledTextColor = lightDisabledText,
+            disabledLabelColor = lightDisabledText,
+            disabledPlaceholderColor = lightDisabledText,
             disabledBorderColor = MaterialTheme.colorScheme.outlineVariant,
+        )
+    }
+
+    /** Elevated white search box on the light canvas; dark mode keeps default OutlinedTextField. */
+    @Composable
+    fun searchFieldColors(): TextFieldColors = if (LocalFgoDarkTheme.current) {
+        OutlinedTextFieldDefaults.colors()
+    } else {
+        OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
         )
     }
 
@@ -224,48 +251,37 @@ internal object FgoUiColors {
     } else {
         TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.background,
-            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            scrolledContainerColor = lightTopBarScrolledContainer,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
-            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-            actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+            navigationIconContentColor = MaterialTheme.colorScheme.primary,
+            actionIconContentColor = MaterialTheme.colorScheme.primary,
         )
     }
 
     val success: Color
-        @Composable get() = if (LocalFgoDarkTheme.current) Color(0xFF4CAF50) else Color(0xFF2F6B4F)
+        @Composable get() = if (LocalFgoDarkTheme.current) darkSuccess else lightSuccess
 
     val warning: Color
-        @Composable get() = if (LocalFgoDarkTheme.current) Color(0xFFFF9800) else Color(0xFF875A20)
+        @Composable get() = if (LocalFgoDarkTheme.current) darkWarning else lightWarning
 }
 
-/** Light-only component styling; dark branches return the existing Material defaults. */
+/** Light-only subtle card hairlines while preserving Material 3 pill geometry across both themes. */
 internal object FgoUiStyle {
     val cardBorder: BorderStroke?
         @Composable get() = if (LocalFgoDarkTheme.current) null else {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         }
 
+    val highlightCardBorder: BorderStroke?
+        @Composable get() = if (LocalFgoDarkTheme.current) null else {
+            BorderStroke(1.dp, FgoUiColors.lightHighlightCardBorder)
+        }
+
     @Composable
-    fun controlShape(darkShape: Shape): Shape =
-        if (LocalFgoDarkTheme.current) darkShape else MaterialTheme.shapes.small
+    fun controlShape(darkShape: Shape): Shape = darkShape
 
     val buttonShape: Shape
-        @Composable get() = controlShape(ButtonDefaults.shape)
-
-    val fabShape: Shape
-        @Composable get() = controlShape(FloatingActionButtonDefaults.extendedFabShape)
-
-    @Composable
-    fun fabElevation(): FloatingActionButtonElevation = if (LocalFgoDarkTheme.current) {
-        FloatingActionButtonDefaults.elevation()
-    } else {
-        FloatingActionButtonDefaults.elevation(
-            defaultElevation = 2.dp,
-            pressedElevation = 2.dp,
-            focusedElevation = 2.dp,
-            hoveredElevation = 2.dp,
-        )
-    }
+        @Composable get() = ButtonDefaults.shape
 }
 
 /** The caller resolves the saved preference against the phone's current night mode. */
@@ -292,7 +308,6 @@ fun FgoGotranTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalFgoDarkTheme provides darkTheme) {
         MaterialTheme(
             colorScheme = colorScheme,
-            shapes = if (darkTheme) MaterialTheme.shapes else LightShapes,
             content = content,
         )
     }

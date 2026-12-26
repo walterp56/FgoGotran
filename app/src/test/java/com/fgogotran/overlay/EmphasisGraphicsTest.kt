@@ -22,7 +22,7 @@ class EmphasisGraphicsTest {
     @Test fun `ruby visible right edge follows the previous base endpoint in all bundled fonts`() {
         val bounds=RectF(0f,0f,1500f,250f)
         for ((font,text) in listOf(
-            "FgoStory.ttf" to "我们回到观星台〈迦勒底〉吧。",
+            "FgoStory.otf" to "我们回到观星台〈迦勒底〉吧。",
             "FgoStory_td.otf" to "我們回到觀星臺〈迦勒底〉吧。",
             "FgoStory_en.ttf" to "Return to Chaldea〈カルデア〉."
         )) {
@@ -120,7 +120,7 @@ class EmphasisGraphicsTest {
         for ((row,body) in cases.withIndex()) {
             val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 typeface=Typeface.createFromFile(File(root,"app/src/main/assets/fonts/"+
-                    if (row==0) "FgoStory_td.otf" else if (row==1) "FgoStory.ttf" else "FgoStory_en.ttf"))
+                    if (row==0) "FgoStory_td.otf" else if (row==1) "FgoStory.otf" else "FgoStory_en.ttf"))
                 textSize=if(row<2)54f else 48f
                 color=Color.rgb(245,245,240)
             }
@@ -239,7 +239,7 @@ class EmphasisGraphicsTest {
 
     @Test fun `actual mono and bilingual dialogue retain body positions and reveal dots by script unit`() {
         val provider=FgoTypefaceProvider::class.java
-        val fontFields=listOf("cachedSimplifiedTypeface" to "FgoStory.ttf",
+        val fontFields=listOf("cachedSimplifiedTypeface" to "FgoStory.otf",
             "cachedTraditionalTypeface" to "FgoStory_td.otf","cachedEnglishTypeface" to "FgoStory_en.ttf")
         val originals=fontFields.map { (name,file) ->
             val field=provider.getDeclaredField(name).apply { isAccessible=true }

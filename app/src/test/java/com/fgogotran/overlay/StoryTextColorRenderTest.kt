@@ -118,7 +118,7 @@ class StoryTextColorRenderTest {
     private fun withFonts(block: () -> Unit) {
         val root = generateSequence(File(requireNotNull(System.getProperty("user.dir"))).absoluteFile) { it.parentFile }
             .first { File(it, "settings.gradle.kts").isFile }
-        val fields = listOf("cachedSimplifiedTypeface" to "FgoStory.ttf",
+        val fields = listOf("cachedSimplifiedTypeface" to "FgoStory.otf",
             "cachedTraditionalTypeface" to "FgoStory_td.otf", "cachedEnglishTypeface" to "FgoStory_en.ttf").map { (name, file) ->
             val field = FgoTypefaceProvider::class.java.getDeclaredField(name).apply { isAccessible = true }
             Triple(field, field.get(null), File(root, "app/src/main/assets/fonts/$file"))

@@ -357,29 +357,34 @@ internal fun HomeContent(
     Scaffold(
         bottomBar = {
             Surface(tonalElevation = 3.dp) {
-                Box(
-                    Modifier.fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
-                ) {
-                    Button(
-                        onClick = onToggleService,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                        shape = FgoUiStyle.buttonShape,
-                        colors = if (state.serviceRunning) {
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError
-                            )
-                        } else {
-                            ButtonDefaults.buttonColors()
-                        }
+                Column(Modifier.fillMaxWidth()) {
+                    if (!LocalFgoDarkTheme.current) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                            .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
-                        if (state.serviceAction == HomeServiceAction.START) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(6.dp))
+                        Button(
+                            onClick = onToggleService,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                            shape = FgoUiStyle.buttonShape,
+                            colors = if (state.serviceRunning) {
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                )
+                            } else {
+                                ButtonDefaults.buttonColors()
+                            }
+                        ) {
+                            if (state.serviceAction == HomeServiceAction.START) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(stringResource(state.serviceAction.labelRes), style = MaterialTheme.typography.titleMedium)
                         }
-                        Text(stringResource(state.serviceAction.labelRes), style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }
@@ -469,7 +474,8 @@ private fun TranslationSourceHint(onApiSettings: () -> Unit, onStoryLibrary: () 
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        shape = MaterialTheme.shapes.medium
+        shape = MaterialTheme.shapes.medium,
+        border = FgoUiStyle.highlightCardBorder
     ) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
             Text(stringResource(R.string.home_missing_source), style = MaterialTheme.typography.titleSmall)
@@ -662,7 +668,7 @@ private fun HomeChevron(rotation: Float = 0f) {
     Icon(
         painter = painterResource(R.drawable.ic_settings_chevron_right),
         contentDescription = null,
-        tint = FgoUiColors.blueText,
+        tint = FgoUiColors.chevron,
         modifier = Modifier.size(20.dp).rotate(rotation)
     )
 }

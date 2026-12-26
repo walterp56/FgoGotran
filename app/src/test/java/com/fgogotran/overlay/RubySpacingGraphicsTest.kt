@@ -566,7 +566,7 @@ class RubySpacingGraphicsTest {
     }
 
     private inline fun withFonts(block: () -> Unit) {
-        val originals = listOf("cachedSimplifiedTypeface" to "FgoStory.ttf", "cachedTraditionalTypeface" to "FgoStory_td.otf",
+        val originals = listOf("cachedSimplifiedTypeface" to "FgoStory.otf", "cachedTraditionalTypeface" to "FgoStory_td.otf",
             "cachedEnglishTypeface" to "FgoStory_en.ttf").map { (name, file) ->
             val field = FgoTypefaceProvider::class.java.getDeclaredField(name).apply { isAccessible=true }
             val old = field.get(null)

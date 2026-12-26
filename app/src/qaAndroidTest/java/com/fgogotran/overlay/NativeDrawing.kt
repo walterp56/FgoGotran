@@ -19,7 +19,7 @@ internal class NativeDrawing(private val service: FgoAccessibilityService) {
     private val canvas = RealScreenCanvas()
     private val renderer = OverlayRenderer(service)
     init {
-        canvas.faces = mapOf("zh-Hant" to "FgoStory_td.otf", "zh-Hans" to "FgoStory.ttf",
+        canvas.faces = mapOf("zh-Hant" to "FgoStory_td.otf", "zh-Hans" to "FgoStory.otf",
             "en" to "FgoStory_en.ttf").mapKeys { FgoTypefaceProvider.storyTypeface(service, it.key) }
         OverlayRenderer::class.java.getDeclaredField("reusableCanvas").apply {
             isAccessible = true

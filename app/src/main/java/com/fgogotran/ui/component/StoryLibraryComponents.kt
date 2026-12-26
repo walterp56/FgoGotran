@@ -85,10 +85,10 @@ internal fun StoryActiveChapterHero(
         )
     } else {
         Brush.linearGradient(
-            listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.surface)
+            listOf(Color(0xFFEAF3FD), Color(0xFFFFFFFF), Color(0xFFF4EFFB))
         )
     }
-    val borderColor = if (dark) Color(0x2E90CAF9) else MaterialTheme.colorScheme.outlineVariant
+    val borderColor = if (dark) Color(0x2E90CAF9) else FgoUiColors.lightHighlightCardBorder
     val details = stringResource(R.string.story_library_details)
     Column(
         modifier = modifier

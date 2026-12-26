@@ -8,13 +8,15 @@ import com.fgogotran.data.SettingsRepository
 /**
  * Baseline/height helpers shared by the canvas overlays.
  *
- * The Japanese/Chinese story font ships a hhea ascent that matches its CJK glyph top (0.88 em), so
- * the legacy `top - fontMetrics.ascent` formula places text correctly. The English font keeps the
- * same cap height but ships a much larger ascent (1.16 em) and descent (0.288 em), which drew every
- * English overlay text lower, and inflated the measured block height by about 0.45 em.
+ * The Traditional Chinese story font (`FgoStory_td.otf`, GenRyuMin2) ships a hhea ascent that
+ * matches its CJK glyph top (0.88 em), so the legacy `top - fontMetrics.ascent` formula places
+ * text correctly. Both the Simplified Chinese font (`FgoStory.otf`, Glow Sans SC Medium) and the
+ * English font (`FgoStory_en.ttf`, Zen Kaku Gothic New) ship a much larger hhea ascent (1.16 em)
+ * and descent (-0.288 em), which otherwise draws overlay text ~0.28 em too low and inflates the
+ * measured block height by ~0.45 em.
  *
- * For the English target these helpers use the painted ink box instead. Every other target keeps
- * the exact legacy expression, so Simplified/Traditional Chinese rendering cannot change.
+ * For Simplified Chinese and English targets these helpers use the painted ink box instead.
+ * Traditional Chinese keeps the exact legacy expression so its rendering cannot change.
  */
 internal object VisualTextMetrics {
     private const val INK_PROBE = "Hg"
@@ -26,6 +28,10 @@ internal object VisualTextMetrics {
         SettingsRepository.normalizeTargetLanguage(targetLanguage) ==
             SettingsRepository.TARGET_LANGUAGE_ENGLISH
 
+    private fun usesTallAscentMetrics(targetLanguage: String): Boolean =
+        SettingsRepository.normalizeTargetLanguage(targetLanguage) !=
+            SettingsRepository.TARGET_LANGUAGE_TRADITIONAL
+
     private fun scriptInkProbe(targetLanguage: String): String =
         when (SettingsRepository.normalizeTargetLanguage(targetLanguage)) {
             SettingsRepository.TARGET_LANGUAGE_ENGLISH -> INK_PROBE
@@ -36,7 +42,8 @@ internal object VisualTextMetrics {
     /**
      * Baseline that puts the painted ink box top at [top].
      *
-     * [text] is only inspected for the English target; every other target keeps the metric formula.
+     * Targets whose bundled font ships tall 1.16 em hhea metrics (CN and EN) align on painted ink;
+     * Traditional Chinese keeps the legacy metric formula.
      */
     fun baselineForTop(
         paint: Paint,
@@ -44,8 +51,8 @@ internal object VisualTextMetrics {
         targetLanguage: String,
         text: String = INK_PROBE
     ): Float {
-        if (!isEnglishTarget(targetLanguage)) return top - paint.fontMetrics.ascent
-        return baselineForInkTop(paint, top, text)
+        if (!usesTallAscentMetrics(targetLanguage)) return top - paint.fontMetrics.ascent
+        return baselineForInkTop(paint, top, text.ifBlank { scriptInkProbe(targetLanguage) })
     }
 
     /**
@@ -64,8 +71,8 @@ internal object VisualTextMetrics {
     }
 
     /**
-     * Speaker name plate: English centres on a fixed cap-height probe so names with descenders
-     * (g/p/y) keep the same baseline as names without, matching CN/TD and native FGO alignment.
+     * Speaker name plate: CN and EN centre on a fixed script probe so tall 1.16 em hhea metrics
+     * and Latin descenders (g/p/y) keep the same baseline as TD and native FGO alignment.
      */
     fun baselineForName(
         paint: Paint,
@@ -74,10 +81,11 @@ internal object VisualTextMetrics {
         legacyOffset: Float,
         targetLanguage: String
     ): Float {
-        if (!isEnglishTarget(targetLanguage)) {
+        if (!usesTallAscentMetrics(targetLanguage)) {
             return area.top - paint.fontMetrics.ascent + legacyOffset
         }
-        val bounds = inkBounds(paint, CAP_PROBE) ?: inkBounds(paint, text)
+        val probe = if (isEnglishTarget(targetLanguage)) CAP_PROBE else CN_INK_PROBE
+        val bounds = inkBounds(paint, probe) ?: inkBounds(paint, text)
             ?: return area.top - paint.fontMetrics.ascent + legacyOffset
         return area.centerY() - (bounds.top + bounds.bottom) / 2f
     }
@@ -102,7 +110,7 @@ internal object VisualTextMetrics {
         return plateCenterY - (bounds.top + bounds.bottom) / 2f
     }
 
-    /** Height of the painted text block; legacy metric height for every non-English target. */
+    /** Height of the painted text block; ink-based for tall-ascent fonts (CN/EN), legacy for TD. */
     fun blockHeight(
         paint: Paint,
         lineHeight: Float,
@@ -112,8 +120,8 @@ internal object VisualTextMetrics {
         if (lineCount <= 0) return 0f
         val metrics = paint.fontMetrics
         val legacyHeight = (metrics.descent - metrics.ascent).coerceAtLeast(0f)
-        val glyphHeight = if (isEnglishTarget(targetLanguage)) {
-            val bounds = inkBounds(paint, INK_PROBE)
+        val glyphHeight = if (usesTallAscentMetrics(targetLanguage)) {
+            val bounds = inkBounds(paint, scriptInkProbe(targetLanguage))
             if (bounds != null) (bounds.bottom - bounds.top).toFloat() else legacyHeight
         } else {
             legacyHeight

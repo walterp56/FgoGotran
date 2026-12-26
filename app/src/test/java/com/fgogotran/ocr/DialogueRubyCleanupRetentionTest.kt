@@ -12,7 +12,7 @@ class DialogueRubyCleanupRetentionTest {
         val colorType = Class.forName("java.awt.Color")
         val graphicsType = Class.forName("java.awt.Graphics")
         val imageType = Class.forName("java.awt.image.BufferedImage")
-        val fonts = listOf("FgoStory.ttf", "FgoStory_en.ttf", "FgoStory_td.otf").map {
+        val fonts = listOf("FgoStory.otf", "FgoStory_en.ttf", "FgoStory_td.otf").map {
             fontType.getMethod("createFont", Int::class.javaPrimitiveType, File::class.java)
                 .invoke(null, 0, File(directory, it))
         }
