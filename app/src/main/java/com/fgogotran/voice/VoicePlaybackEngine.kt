@@ -47,7 +47,9 @@ class VoicePlaybackEngine @Inject constructor(
                 eventId = "voice_playback_start_failed",
                 title = "音讯播放无法开始",
                 message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
-                detail = playableFiles.joinToString(",") { it.name }
+                detail = playableFiles.joinToString(",") { it.name },
+                errorCode = e::class.java.simpleName,
+                throwable = e
             )
             FgoLogger.warn(tag, "Voice playback could not start", e)
             return false

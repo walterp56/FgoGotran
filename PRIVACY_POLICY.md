@@ -1,6 +1,6 @@
 # FgoGotran Privacy Policy
 
-Last updated: 2026-12-06
+Last updated: 2026-12-26
 
 FgoGotran is a Fate/Grand Order Japanese-to-Chinese/English translation overlay. This policy describes what the app accesses and how that data is used.
 
@@ -18,7 +18,7 @@ FgoGotran is designed for FGO. Its default compatibility settings also allow the
 - Locally stored translation cache entries when caching is enabled, containing source and translated text used for repeated translations.
 - Locally stored temporary voice profiles, containing a speaker/name box, a short source dialogue excerpt, and voice parameters used for AI voice playback.
 - Locally cached synthesized voice audio used for AI voice playback.
-- Locally stored diagnostic records with event metadata and short text previews, used to troubleshoot failures. These records are retained for up to 7 days or 300 events and can be cleared in the app. Exported diagnostic files also include the app version, Android SDK level, and device manufacturer/model.
+- Locally stored diagnostic records with event metadata, compact crash/error stack traces, and short text previews, used to troubleshoot failures. These records are retained for up to 7 days or 300 events and can be cleared in the app. Exported or copied diagnostic reports also include the app version, build type, Android version/SDK level, device model, supported ABIs, live permission and service status, non-sensitive app settings and data versions (excluding API keys, custom endpoints, and Master names), recent abnormal process-exit summaries, and sanitized in-memory operational breadcrumbs. Short text previews are omitted from exports by default unless the user opts in.
 - Story Library chapter databases, catalog/announcement data, and translation assets downloaded from FgoGotran's CDN and stored locally.
 - Limited analytics events described in the Analytics section below.
 - Network status, used only to decide whether online translation, content updates, or glossary updates can run.

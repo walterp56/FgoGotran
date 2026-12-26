@@ -1,6 +1,7 @@
 package com.fgogotran.di
 
 import android.content.Context
+import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.terminology.LocalGlossaryDao
 import com.fgogotran.terminology.LocalGlossaryDatabase
 import com.fgogotran.terminology.TermDao
@@ -26,9 +27,22 @@ object DiModule {
 
     @Provides
     @Singleton
-    fun provideTermDatabase(@ApplicationContext context: Context): TermDatabase {
+    fun provideTermDatabase(
+        @ApplicationContext context: Context,
+        diagnosticEventStore: DiagnosticEventStore
+    ): TermDatabase {
         FgoLogger.info("DI", "Providing TermDatabase")
-        return TermDatabase.create(context)
+        return TermDatabase.create(context) { error ->
+            diagnosticEventStore.record(
+                level = DiagnosticEventStore.LEVEL_WARNING,
+                category = DiagnosticEventStore.CATEGORY_DATA_UPDATE,
+                eventId = "term_db_recreated",
+                title = "术语库损坏已自动重建",
+                message = error.message.orEmpty().ifBlank { error::class.java.simpleName },
+                errorCode = error::class.java.simpleName,
+                throwable = error
+            )
+        }
     }
 
     @Provides

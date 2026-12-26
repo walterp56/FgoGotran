@@ -3,6 +3,7 @@ package com.fgogotran.update
 import android.content.Context
 import androidx.core.content.pm.PackageInfoCompat
 import com.fgogotran.data.SettingsRepository
+import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.util.FgoLogger
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.client.HttpClient
@@ -48,7 +49,8 @@ sealed class AppVersionCheckResult {
 @Singleton
 class AppVersionManager @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val diagnosticEventStore: DiagnosticEventStore
 ) {
     private val httpClient = HttpClient {
         install(HttpTimeout) {
@@ -156,6 +158,16 @@ class AppVersionManager @Inject constructor(
         } catch (e: Exception) {
             FgoLogger.warn(tag, "Version check failed", e)
             settingsRepository.setAppVersionLastFailedCheckAt(System.currentTimeMillis())
+            diagnosticEventStore.record(
+                level = DiagnosticEventStore.LEVEL_WARNING,
+                category = DiagnosticEventStore.CATEGORY_DATA_UPDATE,
+                eventId = "app_version_check_failed",
+                title = "版本检查失败",
+                message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
+                detail = MANIFEST_URL,
+                errorCode = e::class.java.simpleName,
+                throwable = e
+            )
             val message = userFacingError(e)
             _status.value = AppVersionStatus(
                 message = message,

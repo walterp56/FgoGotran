@@ -1,5 +1,7 @@
 package com.fgogotran.translation.assets
 
+import com.fgogotran.diagnostic.DiagnosticBreadcrumbs
+import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.translation.CharacterContextRepository
 import com.fgogotran.translation.Translator
 import com.fgogotran.util.FgoLogger
@@ -29,7 +31,8 @@ import kotlinx.serialization.json.Json
 class TranslationAssetUpdateManager @Inject constructor(
     private val store: TranslationAssetStore,
     private val characterContextRepository: CharacterContextRepository,
-    private val translator: Translator
+    private val translator: Translator,
+    private val diagnosticEventStore: DiagnosticEventStore
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val httpClient = HttpClient {
@@ -80,8 +83,19 @@ class TranslationAssetUpdateManager @Inject constructor(
             characterContextRepository.reload()
             translator.reloadTraditionalGlossary()
             FgoLogger.info(tag, "Installed translation assets version=${manifest.contentVersion}")
+            DiagnosticBreadcrumbs.record("TranslationAssets", "installed version=${manifest.contentVersion}")
         } catch (error: Exception) {
             FgoLogger.warn(tag, "Translation asset update failed; keeping installed files", error)
+            diagnosticEventStore.record(
+                level = DiagnosticEventStore.LEVEL_ERROR,
+                category = DiagnosticEventStore.CATEGORY_DATA_UPDATE,
+                eventId = "translation_assets_update_failed",
+                title = "翻译资料更新失败",
+                message = error.message.orEmpty().ifBlank { error::class.java.simpleName },
+                detail = MANIFEST_URL,
+                errorCode = error::class.java.simpleName,
+                throwable = error
+            )
             hasAttemptedUpdate.set(false)
         } finally {
             updateInProgress.set(false)

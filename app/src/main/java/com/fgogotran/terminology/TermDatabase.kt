@@ -93,7 +93,7 @@ abstract class TermDatabase : RoomDatabase() {
         }
 
         /** Creates or opens the term database. */
-        fun create(context: Context): TermDatabase {
+        fun create(context: Context, onOpenFailed: ((Exception) -> Unit)? = null): TermDatabase {
             val dbFile = databaseFile(context)
             removeUnmarkedLegacyDb(dbFile)
             return try {
@@ -106,6 +106,7 @@ abstract class TermDatabase : RoomDatabase() {
                     }
             } catch (e: Exception) {
                 FgoLogger.warn(TAG, "Term DB open failed; recreating empty online-only DB.", e)
+                onOpenFailed?.invoke(e)
                 deleteDatabaseFiles(dbFile)
                 Room.databaseBuilder(context, TermDatabase::class.java, DB_NAME)
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3)

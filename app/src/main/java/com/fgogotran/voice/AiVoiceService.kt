@@ -236,7 +236,9 @@ class AiVoiceService @Inject constructor(
                         detail = preparedLines.joinToString("|") { "${it.speaker}:${it.profile.profileId}" },
                         voiceType = preparedLines.joinToString(",") { it.profile.description },
                         voiceName = preparedLines.joinToString(",") { it.profile.voiceName },
-                        textPreview = dialogue.previewText()
+                        errorCode = e::class.java.simpleName,
+                        textPreview = dialogue.previewText(),
+                        throwable = e
                     )
                     FgoLogger.warn(tag, "AI voice playback skipped", e)
                 }
@@ -533,7 +535,9 @@ class AiVoiceService @Inject constructor(
                     message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
                     server = normalizedServer,
                     speaker = speaker,
-                    textPreview = dialogue.previewText()
+                    errorCode = e::class.java.simpleName,
+                    textPreview = dialogue.previewText(),
+                    throwable = e
                 )
                 FgoLogger.warn(tag, "Temp voice profile generation failed: server=$normalizedServer speaker=$speaker", e)
             }.getOrNull()?.second

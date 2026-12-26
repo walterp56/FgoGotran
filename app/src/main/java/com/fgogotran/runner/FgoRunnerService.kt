@@ -26,6 +26,7 @@ import com.fgogotran.R
 import com.fgogotran.accessibility.AccessibilityConnectionState
 import com.fgogotran.accessibility.FgoAccessibilityService
 import com.fgogotran.data.SettingsRepository
+import com.fgogotran.diagnostic.DiagnosticBreadcrumbs
 import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.localization.AppLanguageManager
 import com.fgogotran.speech.RealtimeVoiceTranslationController
@@ -156,6 +157,7 @@ class FgoRunnerService : Service() {
         super.onCreate()
         watchDebugLogging()
         FgoLogger.info(tag, "Service created")
+        DiagnosticBreadcrumbs.record("Runner", "service_started")
         SessionTranslationHistory.clear()
         createNotificationChannel()
         startForegroundCompat()
@@ -382,6 +384,7 @@ class FgoRunnerService : Service() {
     }
 
     private fun reportProjectionStarted() {
+        DiagnosticBreadcrumbs.record("Runner", "media_projection_started")
         diagnosticEventStore.record(
             level = DiagnosticEventStore.LEVEL_INFO,
             category = DiagnosticEventStore.CATEGORY_SETUP,
@@ -403,6 +406,7 @@ class FgoRunnerService : Service() {
     }
 
     private fun reportProjectionSystemStopped() {
+        DiagnosticBreadcrumbs.record("Runner", "media_projection_stopped_by_system")
         diagnosticEventStore.record(
             level = DiagnosticEventStore.LEVEL_WARNING,
             category = DiagnosticEventStore.CATEGORY_SETUP,

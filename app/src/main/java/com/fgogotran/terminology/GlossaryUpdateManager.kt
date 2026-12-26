@@ -288,7 +288,8 @@ class GlossaryUpdateManager @Inject constructor(
                 title = "术语库更新失败",
                 message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
                 detail = MANIFEST_URL,
-                errorCode = e::class.java.simpleName
+                errorCode = e::class.java.simpleName,
+                throwable = e
             )
             hasAttemptedUpdate.set(false)
             settingsRepository.setDbLastFailedCheckAt(System.currentTimeMillis())

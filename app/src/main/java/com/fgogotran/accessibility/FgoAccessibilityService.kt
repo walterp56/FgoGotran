@@ -44,6 +44,7 @@ import com.fgogotran.crop.cropBlocksBackgroundOcr
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.game.FgoPackages
 import com.fgogotran.game.ForegroundTestOverride
+import com.fgogotran.diagnostic.DiagnosticBreadcrumbs
 import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.ocr.ChoiceOcrContext
 import com.fgogotran.ocr.DialogueBackgroundBoxFilter
@@ -423,6 +424,12 @@ class FgoAccessibilityService : AccessibilityService() {
                 _serviceStarted.value = value != null
             }
 
+        fun currentScreenshotCapability(): Boolean? =
+            runCatching { instance?.canTakeScreenshots() }.getOrNull()
+
+        fun currentGestureCapability(): Boolean? =
+            runCatching { instance?.canPerformGestures() }.getOrNull()
+
         private val _connectionState = mutableStateOf(AccessibilityConnectionState.UNKNOWN)
         val connectionState: State<AccessibilityConnectionState>
             get() = _connectionState
@@ -642,6 +649,10 @@ class FgoAccessibilityService : AccessibilityService() {
             eventId = "accessibility_service_connected",
             title = "无障碍服务已连接",
             message = "截图能力=${canTakeScreenshots()}，屏幕=${screenWidth}x${screenHeight}"
+        )
+        DiagnosticBreadcrumbs.record(
+            "Accessibility",
+            "connected screenshot=${canTakeScreenshots()} gesture=${canPerformGestures()} screen=${screenWidth}x${screenHeight}"
         )
     }
 
@@ -927,6 +938,7 @@ class FgoAccessibilityService : AccessibilityService() {
         stopRunnerSession()
         resetOverlayButtonTouch()
         FgoLogger.warn(tag, "Service unbound by the system")
+        DiagnosticBreadcrumbs.record("Accessibility", "service unbound")
         storyTapHandoff.clear()
         emptyChoiceOcrCooldown.reset()
         resetVoiceOnlyStoryState()
@@ -940,6 +952,14 @@ class FgoAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         FgoLogger.warn(tag, "Service interrupted")
+        DiagnosticBreadcrumbs.record("Accessibility", "service interrupted")
+        diagnosticEventStore.record(
+            level = DiagnosticEventStore.LEVEL_WARNING,
+            category = DiagnosticEventStore.CATEGORY_SETUP,
+            eventId = "accessibility_service_interrupted",
+            title = "无障碍服务被系统中断",
+            message = "系统触发了无障碍服务中断，已暂停当前翻译"
+        )
         resetOverlayButtonTouch()
         // Feedback interruption is not service teardown. Keep the scopes alive so
         // the still-bound service can resume OCR when the user returns to FGO.
@@ -970,6 +990,7 @@ class FgoAccessibilityService : AccessibilityService() {
     }
 
     fun setTranslationMode(mode: TranslationMode, persist: Boolean = true) {
+        DiagnosticBreadcrumbs.record("Accessibility", "mode=${mode.name}")
         if (ocrWorkflowState.isSubtitle) setScreenOcrWorkflow(ScreenOcrWorkflow.STORY)
         if (activeRunnerContext() != null) applyTranslationMode(mode)
         if (persist) {
@@ -1404,6 +1425,17 @@ class FgoAccessibilityService : AccessibilityService() {
                 ensureRunnerWorkCurrent()
                 dialogueSubtitles.observationUnavailable()
                 FgoLogger.warn(tag, "Dialogue subtitle scan failed", error)
+                diagnosticEventStore.record(
+                    level = DiagnosticEventStore.LEVEL_WARNING,
+                    category = DiagnosticEventStore.CATEGORY_APP_ERROR,
+                    eventId = "dialogue_subtitle_scan_failed",
+                    title = "语音剧情字幕扫描失败",
+                    message = error.message.orEmpty().ifBlank { error::class.java.simpleName },
+                    server = gameServer,
+                    mode = "DIALOGUE_SUBTITLE",
+                    errorCode = error::class.java.simpleName,
+                    throwable = error
+                )
             } finally { frame?.recycle() }
         }
     }
@@ -1438,6 +1470,17 @@ class FgoAccessibilityService : AccessibilityService() {
                 ensureRunnerWorkCurrent()
                 battleSubtitles.observationUnavailable()
                 FgoLogger.warn(tag, "Battle subtitle scan failed", error)
+                diagnosticEventStore.record(
+                    level = DiagnosticEventStore.LEVEL_WARNING,
+                    category = DiagnosticEventStore.CATEGORY_APP_ERROR,
+                    eventId = "battle_subtitle_scan_failed",
+                    title = "战斗字幕扫描失败",
+                    message = error.message.orEmpty().ifBlank { error::class.java.simpleName },
+                    server = gameServer,
+                    mode = "BATTLE_SUBTITLE",
+                    errorCode = error::class.java.simpleName,
+                    throwable = error
+                )
             }
             finally {
                 frame?.recycle()
@@ -1507,7 +1550,9 @@ class FgoAccessibilityService : AccessibilityService() {
                         eventId = "detection_loop_failed",
                         title = "自动侦测循环失败",
                         message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
-                        server = gameServer
+                        server = gameServer,
+                        errorCode = e::class.java.simpleName,
+                        throwable = e
                     )
                     FgoLogger.error(tag, "Detection loop failed", e)
                 }
@@ -1770,7 +1815,9 @@ class FgoAccessibilityService : AccessibilityService() {
                 title = "处理流程失败",
                 message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
                 server = gameServer,
-                mode = mode.name
+                mode = mode.name,
+                errorCode = e::class.java.simpleName,
+                throwable = e
             )
             FgoLogger.error(tag, "processScreen failed", e)
             runnerOverlay.showTranslationFailureFeedback(fromUserTap = mode.userInitiated)
@@ -1920,7 +1967,9 @@ class FgoAccessibilityService : AccessibilityService() {
                 title = "区域翻译失败",
                 message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
                 server = gameServer,
-                mode = "CROP"
+                mode = "CROP",
+                errorCode = e::class.java.simpleName,
+                throwable = e
             )
             FgoLogger.error(tag, "Crop translation failed", e)
             showCropStatus(requestedBounds, cropStatusText(R.string.crop_status_translate_failed), processingVersion)
@@ -2342,7 +2391,9 @@ class FgoAccessibilityService : AccessibilityService() {
                 message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
                 server = SettingsRepository.normalizeGameServer(gameServer),
                 speaker = speakerName,
-                textPreview = dialogue.diagnosticPreviewText()
+                errorCode = e::class.java.simpleName,
+                textPreview = dialogue.diagnosticPreviewText(),
+                throwable = e
             )
             FgoLogger.warn(tag, "Voice-only hint API failed: speaker=$speakerName", e)
             null
@@ -3877,12 +3928,20 @@ class FgoAccessibilityService : AccessibilityService() {
 
     private fun recordFallbackWarning(eventId: String, message: String, result: SceneTranslateResult) {
         FgoLogger.warn(tag, "Story API fallback: $eventId")
+        val title = when (eventId) {
+            "story_api_fallback_unpacked" -> "剧情库未包含当前章节"
+            "story_api_fallback_api_failure" -> "剧情补译 API 连续失败"
+            "story_api_fallback_auth" -> "剧情补译 API 凭据或额度异常"
+            "story_api_fallback_unreadable" -> "剧情画面连续未识别到文字"
+            else -> "剧情库回退提示"
+        }
         diagnosticEventStore.record(
             level = DiagnosticEventStore.LEVEL_WARNING,
-            category = "story",
+            category = DiagnosticEventStore.CATEGORY_STORY,
             eventId = eventId,
-            title = message,
+            title = title,
             message = message,
+            server = gameServer,
             apiBackend = result.dialogue?.backend.orEmpty()
         )
     }
@@ -7049,12 +7108,33 @@ class FgoAccessibilityService : AccessibilityService() {
                 FgoLogger.debug(tag, "Crop result tapped; forwarding to FGO at $x,$y")
                 withTimeoutOrNull(TAP_REPLAY_TIMEOUT) {
                     dispatchTapToFgo(x, y)
-                } ?: FgoLogger.warn(tag, "Crop tap replay timed out")
+                } ?: run {
+                    FgoLogger.warn(tag, "Crop tap replay timed out")
+                    diagnosticEventStore.record(
+                        level = DiagnosticEventStore.LEVEL_WARNING,
+                        category = DiagnosticEventStore.CATEGORY_APP_ERROR,
+                        eventId = "crop_tap_replay_failed",
+                        title = "区域翻译点击转发超时",
+                        message = "无障碍手势转发超时",
+                        mode = "CROP_TAP",
+                        errorCode = "timeout"
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ensureRunnerWorkCurrent()
                 FgoLogger.error(tag, "Crop tap replay failed", e)
+                diagnosticEventStore.record(
+                    level = DiagnosticEventStore.LEVEL_WARNING,
+                    category = DiagnosticEventStore.CATEGORY_APP_ERROR,
+                    eventId = "crop_tap_replay_failed",
+                    title = "区域翻译点击转发失败",
+                    message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
+                    mode = "CROP_TAP",
+                    errorCode = e::class.java.simpleName,
+                    throwable = e
+                )
             } finally {
                 if (tapVersion == stopVersion) isForwardingOverlayTap = false
             }
@@ -7126,12 +7206,31 @@ class FgoAccessibilityService : AccessibilityService() {
                         dispatchTapToFgo(x, y)
                     } ?: run {
                         FgoLogger.warn(tag, "Overlay tap replay timed out")
+                        diagnosticEventStore.record(
+                            level = DiagnosticEventStore.LEVEL_WARNING,
+                            category = DiagnosticEventStore.CATEGORY_APP_ERROR,
+                            eventId = "overlay_tap_replay_failed",
+                            title = "悬浮层点击转发超时",
+                            message = "无障碍手势转发超时",
+                            mode = "OVERLAY_TAP",
+                            errorCode = "timeout"
+                        )
                         false
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     FgoLogger.error(tag, "Overlay tap replay failed", e)
+                    diagnosticEventStore.record(
+                        level = DiagnosticEventStore.LEVEL_WARNING,
+                        category = DiagnosticEventStore.CATEGORY_APP_ERROR,
+                        eventId = "overlay_tap_replay_failed",
+                        title = "悬浮层点击转发失败",
+                        message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
+                        mode = "OVERLAY_TAP",
+                        errorCode = e::class.java.simpleName,
+                        throwable = e
+                    )
                     false
                 }
                 if (!replayContextCurrent()) return@launchRunnerWork

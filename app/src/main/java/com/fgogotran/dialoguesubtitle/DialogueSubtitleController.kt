@@ -9,6 +9,7 @@ import com.fgogotran.analytics.AnalyticsUsageOrigin
 import com.fgogotran.analytics.AppAnalytics
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.data.TranslationApiProfile
+import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.ocr.OcrContentKind
 import com.fgogotran.ocr.OcrEngine
 import com.fgogotran.localization.AppLanguageManager
@@ -44,7 +45,8 @@ class DialogueSubtitleController @Inject constructor(
     private val translator: Translator,
     private val workflow: ScreenOcrWorkflowState,
     private val settings: SettingsRepository,
-    private val analytics: AppAnalytics
+    private val analytics: AppAnalytics,
+    private val diagnosticEventStore: DiagnosticEventStore
 ) {
     private data class Input(
         val rows: List<String>,
@@ -117,6 +119,15 @@ class DialogueSubtitleController @Inject constructor(
         if (panel && delivery.size >= MAX_PENDING) {
             if (!backlogWarned) {
                 FgoLogger.warn(TAG, "Dialogue capture paused: $MAX_PENDING captured captions await delivery; open LOG to review")
+                diagnosticEventStore.record(
+                    level = DiagnosticEventStore.LEVEL_WARNING,
+                    category = DiagnosticEventStore.CATEGORY_APP_ERROR,
+                    eventId = "dialogue_subtitle_backlog_paused",
+                    title = "语音剧情字幕队列已满",
+                    message = "待显示字幕达到上限，已暂停抓取新字幕",
+                    mode = "DIALOGUE_SUBTITLE",
+                    detail = "pending=${delivery.size}/$MAX_PENDING"
+                )
                 userContext?.let { Toast.makeText(AppLanguageManager.wrap(it), R.string.dialogue_subtitle_backlog, Toast.LENGTH_LONG).show() }
             }
             backlogWarned = true

@@ -18,6 +18,7 @@ import com.fgogotran.storylibrary.DialogueSize
 import com.fgogotran.localization.AppLanguageManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.fgogotran.data.UserProfile
+import com.fgogotran.diagnostic.DiagnosticBreadcrumbs
 import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.network.ApiEndpointPolicy
 import com.fgogotran.terminology.CharacterNameEntity
@@ -528,12 +529,19 @@ class Translator @Inject constructor(
                     }
                 )
             )
-        val response = callTranslationBackend(
-            config = config,
-            messages = messages,
-            maxTokens = API_TEST_MAX_TOKENS,
-            promptKind = "api_test"
-        ).trim()
+        val response = try {
+            callTranslationBackend(
+                config = config,
+                messages = messages,
+                maxTokens = API_TEST_MAX_TOKENS,
+                promptKind = "api_test"
+            ).trim()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            runCatching { recordTranslationApiFailure(config, e, "api_test", attemptsUsed = 1) }
+            throw e
+        }
         FgoLogger.debug(tag, "API test model content: ${apiResponseLogSample(response)}")
         if (response.isBlank()) {
             throw IllegalStateException("API returned an empty response")
@@ -1019,7 +1027,10 @@ class Translator @Inject constructor(
     }
 
     private fun formatUserFacingApiError(error: Exception): String {
-        if (error is ApiOutputLimitException) return localizedTranslationText(R.string.api_error_output_limit)
+        if (error is ApiOutputLimitException) {
+            return runCatching { localizedTranslationText(R.string.api_error_output_limit) }
+                .getOrDefault(error.message?.trim()?.takeIf(String::isNotBlank) ?: "模型输出超出上限")
+        }
         if (error is HttpRequestTimeoutException || error.message?.contains("timeout", ignoreCase = true) == true) {
             return "请求超时，请稍后重试或更换模型"
         }
@@ -1048,8 +1059,25 @@ class Translator @Inject constructor(
     private fun recordTranslationApiFailure(
         config: RuntimeConfig,
         error: Exception,
-        context: String
+        context: String,
+        attemptsUsed: Int = 0
     ) {
+        val code = when (error) {
+            is TranslationApiHttpException -> "HTTP_${error.statusCode}"
+            else -> error::class.java.simpleName
+        }
+        val detailParts = buildList {
+            add("context=$context")
+            add("model=${config.apiModel}")
+            if (attemptsUsed > 0) add("attempts=$attemptsUsed")
+            error.cause?.let { cause ->
+                val causeLabel = cause::class.java.simpleName
+                val causeMsg = cause.message?.trim().orEmpty().take(80)
+                add(if (causeMsg.isBlank()) "cause=$causeLabel" else "cause=$causeLabel:$causeMsg")
+            }
+        }
+        val eventId = if (context == "api_test") "api_test_failed" else "translation_api_failed"
+        val title = if (context == "api_test") "API 测试失败" else "翻译 API 失败"
         diagnosticEventStore.record(
             level = if (context == "single") {
                 DiagnosticEventStore.LEVEL_ERROR
@@ -1057,12 +1085,17 @@ class Translator @Inject constructor(
                 DiagnosticEventStore.LEVEL_WARNING
             },
             category = DiagnosticEventStore.CATEGORY_APP_ERROR,
-            eventId = "translation_api_failed",
-            title = "翻译 API 失败",
+            eventId = eventId,
+            title = title,
             message = formatUserFacingApiError(error),
-            detail = "context=$context model=${config.apiModel}",
+            detail = detailParts.joinToString(" "),
             apiBackend = config.backend,
-            errorCode = error::class.java.simpleName
+            errorCode = code,
+            throwable = error
+        )
+        DiagnosticBreadcrumbs.record(
+            "Translator",
+            "api_fail context=$context backend=${config.backend} model=${config.apiModel} code=$code"
         )
     }
 
@@ -1580,7 +1613,7 @@ class Translator @Inject constructor(
         val completedResult = result ?: run {
             val error = lastApiError ?: IllegalStateException("API returned no response")
             FgoLogger.error(tag, "$backend API call failed after $attemptsUsed attempt(s): ${error.message}", error)
-            recordTranslationApiFailure(config, error, "single")
+            recordTranslationApiFailure(config, error, "single", attemptsUsed = attemptsUsed)
             return TranslateResult(
                 "[翻译失败：${formatUserFacingApiError(error)}]\n请检查 API Key、模型和网络连接。",
                 backend,

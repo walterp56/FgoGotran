@@ -364,7 +364,8 @@ class TranslationOverlay @Inject constructor(
                 title = "翻译结果悬浮层显示失败",
                 message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
                 detail = "TYPE_ACCESSIBILITY_OVERLAY addView failed",
-                errorCode = e::class.java.simpleName
+                errorCode = e::class.java.simpleName,
+                throwable = e
             )
             FgoLogger.warn(tag, "Failed to show translated overlay", e)
             return

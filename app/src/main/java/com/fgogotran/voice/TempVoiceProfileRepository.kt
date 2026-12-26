@@ -99,7 +99,9 @@ class TempVoiceProfileRepository @Inject constructor(
                 title = "临时语音档案读取失败",
                 message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
                 server = SettingsRepository.normalizeGameServer(server),
-                detail = file.name
+                detail = file.name,
+                errorCode = e::class.java.simpleName,
+                throwable = e
             )
         }.getOrDefault(emptyMap())
     }
@@ -128,7 +130,9 @@ class TempVoiceProfileRepository @Inject constructor(
                 eventId = "temp_voice_tsv_write_failed",
                 title = "临时语音档案写入失败",
                 message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
-                server = SettingsRepository.normalizeGameServer(server)
+                server = SettingsRepository.normalizeGameServer(server),
+                errorCode = e::class.java.simpleName,
+                throwable = e
             )
             throw e
         }

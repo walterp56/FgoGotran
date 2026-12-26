@@ -1,6 +1,8 @@
 package com.fgogotran.storylibrary
 
 import com.fgogotran.data.SettingsRepository
+import com.fgogotran.diagnostic.DiagnosticBreadcrumbs
+import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.util.FgoLogger
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
@@ -58,10 +60,23 @@ data class StoryInstallUiState(
  * lives in [StoryChapterResolver] and `Translator`.
  */
 @Singleton
-class StoryChapterRepository @Inject constructor(
+class StoryChapterRepository private constructor(
     private val settingsRepository: SettingsRepository,
-    private val storage: StoryChapterStorage
+    private val storage: StoryChapterStorage,
+    private val diagnosticEventStore: DiagnosticEventStore?,
+    @Suppress("UNUSED_PARAMETER") marker: Unit
 ) {
+    @Inject
+    constructor(
+        settingsRepository: SettingsRepository,
+        storage: StoryChapterStorage,
+        diagnosticEventStore: DiagnosticEventStore
+    ) : this(settingsRepository, storage, diagnosticEventStore, Unit)
+
+    internal constructor(
+        settingsRepository: SettingsRepository,
+        storage: StoryChapterStorage
+    ) : this(settingsRepository, storage, null, Unit)
     private val httpClient = HttpClient {
         install(HttpTimeout) {
             connectTimeoutMillis = CONNECT_TIMEOUT_MS
@@ -122,8 +137,19 @@ class StoryChapterRepository @Inject constructor(
                 )
                 catalogFetchedAt = System.currentTimeMillis()
                 FgoLogger.info(tag, "Story catalog loaded: ${chapters.size} chapters, generated=${document.generatedAt}")
+                DiagnosticBreadcrumbs.record("StoryLibrary", "catalog_loaded chapters=${chapters.size}")
             } catch (error: Throwable) {
                 FgoLogger.warn(tag, "Story catalog fetch failed", error)
+                diagnosticEventStore?.record(
+                    level = DiagnosticEventStore.LEVEL_WARNING,
+                    category = DiagnosticEventStore.CATEGORY_DATA_UPDATE,
+                    eventId = "story_catalog_fetch_failed",
+                    title = "剧情库目录获取失败",
+                    message = error.message.orEmpty().ifBlank { error.javaClass.simpleName },
+                    detail = StoryCatalogRules.CATALOG_URL,
+                    errorCode = error.javaClass.simpleName,
+                    throwable = error
+                )
                 _catalogState.value = current.copy(
                     loading = false,
                     error = error.message ?: error.javaClass.simpleName
@@ -280,6 +306,7 @@ class StoryChapterRepository @Inject constructor(
                     contentVersion = version
                 )
                 FgoLogger.info(tag, "Story chapter installed: $chapterId version=$version")
+                DiagnosticBreadcrumbs.record("StoryLibrary", "installed chapter=$chapterId version=$version")
             } catch (error: CancellationException) {
                 // Cancelled from the UI (or the screen left): drop the partial files and
                 // leave the card idle instead of showing a failure.
@@ -290,6 +317,16 @@ class StoryChapterRepository @Inject constructor(
             } catch (error: Throwable) {
                 storage.deleteDownloads(chapterId)
                 FgoLogger.warn(tag, "Story chapter install failed: $chapterId", error)
+                diagnosticEventStore?.record(
+                    level = DiagnosticEventStore.LEVEL_ERROR,
+                    category = DiagnosticEventStore.CATEGORY_DATA_UPDATE,
+                    eventId = "story_chapter_install_failed",
+                    title = "剧情章节安装失败",
+                    message = error.message.orEmpty().ifBlank { error.javaClass.simpleName },
+                    detail = "chapter=$chapterId version=${chapter.contentVersion.orEmpty()}",
+                    errorCode = error.javaClass.simpleName,
+                    throwable = error
+                )
                 _installState.value = StoryInstallUiState(
                     chapterId = chapterId,
                     phase = StoryInstallPhase.FAILED,
@@ -393,7 +430,19 @@ class StoryChapterRepository @Inject constructor(
             if (cached != null && cachedDatabaseKey == key) return cached
             releaseCachedDatabase()
             val opened = runCatching { StoryChapterDatabase.open(file, chapterId) }
-                .onFailure { FgoLogger.warn(tag, "Active chapter database is unusable: $chapterId", it) }
+                .onFailure {
+                    FgoLogger.warn(tag, "Active chapter database is unusable: $chapterId", it)
+                    diagnosticEventStore?.record(
+                        level = DiagnosticEventStore.LEVEL_ERROR,
+                        category = DiagnosticEventStore.CATEGORY_STORY,
+                        eventId = "story_chapter_db_corrupt",
+                        title = "剧情章节数据库无法打开",
+                        message = it.message.orEmpty().ifBlank { it.javaClass.simpleName },
+                        detail = "chapter=$chapterId size=${file.length()}",
+                        errorCode = it.javaClass.simpleName,
+                        throwable = it
+                    )
+                }
                 .getOrNull() ?: return null
             cachedDatabase = opened
             cachedDatabaseKey = key

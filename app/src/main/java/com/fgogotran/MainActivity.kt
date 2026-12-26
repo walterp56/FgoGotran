@@ -17,6 +17,7 @@ import com.fgogotran.analytics.AppAnalytics
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.data.AppThemeMode
 import com.fgogotran.diagnostic.DiagnosticEventStore
+import com.fgogotran.diagnostic.DiagnosticReportBuilder
 import com.fgogotran.localization.AppLanguageManager
 import com.fgogotran.storylibrary.StoryChapterRepository
 import com.fgogotran.translation.Translator
@@ -65,6 +66,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var translator: Translator
     @Inject lateinit var appAnalytics: AppAnalytics
     @Inject lateinit var diagnosticEventStore: DiagnosticEventStore
+    @Inject lateinit var diagnosticReportBuilder: DiagnosticReportBuilder
     @Inject lateinit var aiVoiceService: AiVoiceService
     @Inject lateinit var storyChapterRepository: StoryChapterRepository
 
@@ -93,6 +95,7 @@ class MainActivity : ComponentActivity() {
                     appVersionManager,
                     translator,
                     diagnosticEventStore,
+                    diagnosticReportBuilder,
                     aiVoiceService,
                     storyChapterRepository,
                     loadedThemeMode
@@ -146,6 +149,7 @@ fun MainScreen(
     appVersionManager: AppVersionManager,
     translator: Translator,
     diagnosticEventStore: DiagnosticEventStore,
+    diagnosticReportBuilder: DiagnosticReportBuilder,
     aiVoiceService: AiVoiceService,
     storyChapterRepository: StoryChapterRepository,
     themeMode: AppThemeMode
@@ -259,6 +263,7 @@ fun MainScreen(
 
         Screen.DIAGNOSTIC_LOG -> DiagnosticLogScreen(
             diagnosticEventStore = diagnosticEventStore,
+            diagnosticReportBuilder = diagnosticReportBuilder,
             onBack = { currentScreen = Screen.SETTINGS }
         )
 

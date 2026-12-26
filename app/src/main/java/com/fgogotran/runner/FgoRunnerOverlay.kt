@@ -279,6 +279,16 @@ class FgoRunnerOverlay @Inject constructor(
                 composeHost = null
                 shown = false
                 FgoLogger.warn(tag, "Failed to show floating button", e)
+                diagnosticEventStore.record(
+                    level = DiagnosticEventStore.LEVEL_ERROR,
+                    category = DiagnosticEventStore.CATEGORY_APP_ERROR,
+                    eventId = "floating_button_show_failed",
+                    title = "悬浮按钮显示失败",
+                    message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
+                    detail = "FloatingButton addView failed",
+                    errorCode = e::class.java.simpleName,
+                    throwable = e
+                )
             }
         }
     }
@@ -939,6 +949,16 @@ class FgoRunnerOverlay @Inject constructor(
             TranslationTrigger.setMenuVisible(false)
             syncTranslatedOverlayControls()
             FgoLogger.warn(tag, "Failed to show arc menu", e)
+            diagnosticEventStore.record(
+                level = DiagnosticEventStore.LEVEL_ERROR,
+                category = DiagnosticEventStore.CATEGORY_APP_ERROR,
+                eventId = "arc_menu_show_failed",
+                title = "悬浮菜单显示失败",
+                message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
+                detail = "ArcMenu addView failed",
+                errorCode = e::class.java.simpleName,
+                throwable = e
+            )
             return
         }
         FgoLogger.info(tag, "Arc menu shown at ($centerX, $centerY)")
@@ -1082,6 +1102,16 @@ class FgoRunnerOverlay @Inject constructor(
             TranslationTrigger.setHistoryVisible(false)
             syncTranslatedOverlayControls()
             FgoLogger.warn(tag, "Failed to show history panel", e)
+            diagnosticEventStore.record(
+                level = DiagnosticEventStore.LEVEL_ERROR,
+                category = DiagnosticEventStore.CATEGORY_APP_ERROR,
+                eventId = "history_panel_show_failed",
+                title = "翻译历史面板显示失败",
+                message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
+                detail = "HistoryPanel addView failed",
+                errorCode = e::class.java.simpleName,
+                throwable = e
+            )
             return
         }
         FgoLogger.info(tag, "History panel shown")

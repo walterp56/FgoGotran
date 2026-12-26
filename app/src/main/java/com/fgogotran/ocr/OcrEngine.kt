@@ -280,7 +280,8 @@ class OcrEngine @Inject constructor(
             title = title,
             message = error.message.orEmpty().ifBlank { error::class.java.simpleName },
             mode = activeEngine.ifBlank { "unknown" },
-            errorCode = error::class.java.simpleName
+            errorCode = error::class.java.simpleName,
+            throwable = error
         )
     }
 }

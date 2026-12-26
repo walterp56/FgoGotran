@@ -178,7 +178,8 @@ class VoiceDataUpdateManager @Inject constructor(
                 title = "语音资料更新失败",
                 message = e.message.orEmpty().ifBlank { e::class.java.simpleName },
                 detail = MANIFEST_URL,
-                errorCode = e::class.java.simpleName
+                errorCode = e::class.java.simpleName,
+                throwable = e
             )
             _updateStatus.value = if (visibleUpdateStarted || _updateStatus.value.visible) {
                 visibleStatus(

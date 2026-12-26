@@ -2,6 +2,8 @@ package com.fgogotran
 
 import android.app.Application
 import com.fgogotran.data.SettingsRepository
+import com.fgogotran.diagnostic.DiagnosticCrashRecorder
+import com.fgogotran.diagnostic.DiagnosticEventStore
 import com.fgogotran.localization.AppLanguageManager
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
@@ -22,11 +24,13 @@ import kotlinx.coroutines.launch
 class App : Application() {
 
     @Inject lateinit var settingsRepository: SettingsRepository
+    @Inject lateinit var diagnosticEventStore: DiagnosticEventStore
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
+        DiagnosticCrashRecorder.installUncaughtHandler(diagnosticEventStore)
         // A translation language is only stored once someone picks one, so a fresh install
         // always started in Simplified Chinese even on a Traditional Chinese or English
         // interface. Store the interface language on the first launch; afterwards it is a
@@ -35,6 +39,8 @@ class App : Application() {
             settingsRepository.seedInitialTargetLanguageIfUnset(
                 AppLanguageManager.effectiveLanguageTag(this@App)
             )
+            diagnosticEventStore.awaitLoaded()
+            DiagnosticCrashRecorder.importHistoricalExits(this@App, diagnosticEventStore)
         }
     }
 }
