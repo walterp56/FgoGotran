@@ -3,10 +3,10 @@
     "sourceText": "マスター、カルデアに戻りましょう。",
     "scope": "Production general plain-text builders with prepared glossary; no live OCR, database lookup, or Sakura prompt.",
     "sourceSha256": {
-        "app/src/main/java/com/fgogotran/translation/PromptBuilder.kt": "21c580e9c97f9c005a1c20971a6215fe246b4d81711ee6fef6013bb89854a387",
-        "app/src/main/java/com/fgogotran/translation/GeneralPromptRequests.kt": "bd0ed2e95901f1c6445069369188ede5047cd9be44b16fa77b5c4c9fe061bb7f",
-        "app/src/main/java/com/fgogotran/translation/TranslationGlossaryBuilder.kt": "1c03e07909d94b8f8e4491ff36406292cda4782c940b5d2f636f1c2c62bb9df7",
-        "app/src/main/java/com/fgogotran/translation/Translator.kt": "79dc1d6dcc49ceaf00b7dd50bfe0e9a6ddd79b6112af034884a590c25bc68c75",
+        "app/src/main/java/com/fgogotran/translation/PromptBuilder.kt": "140746d48679529cde56c379ab029297ed42343ae0fa17140d41b958aab2765d",
+        "app/src/main/java/com/fgogotran/translation/GeneralPromptRequests.kt": "6767ada2a0a0fac1d68ac53803144fa45697b6876f158448ed60ec8742bdcd51",
+        "app/src/main/java/com/fgogotran/translation/TranslationGlossaryBuilder.kt": "4a2576fca5cf221371b0dbeabcde02d0057bf59b2a69e457a4112a613b286e9d",
+        "app/src/main/java/com/fgogotran/translation/Translator.kt": "3d417e8804474ecd8ee9506f57daa694eb8a0ea4a54de714aa27ceea8faf4edf",
         "term_builder/term.tsv": "5aac244d95586738907b1f667cba829670b9578c3c78bf83c52d2a610a0b6355"
     },
     "requests": {

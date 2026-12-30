@@ -8,7 +8,8 @@ import com.fgogotran.data.SettingsRepository
 internal data class TranslationGlossaryEntry(
     val source: String,
     val target: String,
-    val note: String = ""
+    val note: String = "",
+    val collidingPlayerNameGender: String? = null
 )
 
 /** Select only the target field; Japanese source forms and player-name literals stay untouched. */
@@ -52,13 +53,27 @@ internal object TranslationGlossaryBuilder {
 
     /** Exact configured-name entries are literals, unlike sense-dependent terminology. */
     fun protectedPlayerNameTargets(entries: List<TranslationGlossaryEntry>): List<String> = entries
-        .filter { entry ->
-            entry.source == entry.target && entry.note.split(';', '；').any {
-                it.trim() == "player name" || it.trim() == "玩家名"
-            }
-        }
+        .filter(::isProtectedPlayerNameEntry)
         .map(TranslationGlossaryEntry::target)
         .distinct()
+
+    /** Glossary entries whose source also matches the configured player name. */
+    fun collidingPlayerNameEntries(
+        entries: List<TranslationGlossaryEntry>
+    ): List<TranslationGlossaryEntry> = entries
+        .filter { it.collidingPlayerNameGender != null && it.source != it.target }
+        .distinctBy { it.source }
+
+    internal fun isProtectedPlayerNameEntry(entry: TranslationGlossaryEntry): Boolean =
+        entry.source == entry.target && entry.note.split(';', '；').any {
+            it.trim() == "player name" || it.trim() == "玩家名"
+        }
+
+    internal fun extractPlayerNameGenderNote(note: String): String = note
+        .split(';', '；')
+        .map(String::trim)
+        .firstOrNull { it.isNotEmpty() && it != "player name" && it != "玩家名" }
+        .orEmpty()
 
     /** General prompts qualify the player-title sense without changing shared glossary semantics. */
     fun qualifyGeneral(entries: List<TranslationGlossaryEntry>): List<TranslationGlossaryEntry> =
@@ -84,25 +99,66 @@ internal object TranslationGlossaryBuilder {
     ): List<TranslationGlossaryEntry> {
         val entriesBySource = linkedMapOf<String, TranslationGlossaryEntry>()
 
-        fun add(source: String, target: String, note: String = "") {
+        fun add(
+            source: String,
+            target: String,
+            note: String = "",
+            collidingPlayerNameGender: String? = null
+        ) {
             val cleanSource = source.asGlossaryField()
             val cleanTarget = target.asGlossaryField()
             val cleanNote = note.asGlossaryField()
+            val cleanCollisionGender = collidingPlayerNameGender?.asGlossaryField()
             if (cleanSource.isBlank() || cleanTarget.isBlank()) return
             val existing = entriesBySource[cleanSource]
             if (existing == null) {
-                entriesBySource[cleanSource] =
-                    TranslationGlossaryEntry(cleanSource, cleanTarget, cleanNote)
+                entriesBySource[cleanSource] = TranslationGlossaryEntry(
+                    cleanSource,
+                    cleanTarget,
+                    cleanNote,
+                    cleanCollisionGender
+                )
                 return
             }
-            if (existing.target == cleanTarget && cleanNote.isNotBlank()) {
+            if (existing.target == cleanTarget) {
+                val mergedNote = if (cleanNote.isNotBlank()) {
+                    mergeGlossaryNotes(existing.note, cleanNote)
+                } else {
+                    existing.note
+                }
+                val mergedCollision = existing.collidingPlayerNameGender ?: cleanCollisionGender
+                if (mergedNote != existing.note || mergedCollision != existing.collidingPlayerNameGender) {
+                    entriesBySource[cleanSource] = existing.copy(
+                        note = mergedNote,
+                        collidingPlayerNameGender = mergedCollision
+                    )
+                }
+                return
+            }
+            val incoming = TranslationGlossaryEntry(
+                cleanSource,
+                cleanTarget,
+                cleanNote,
+                cleanCollisionGender
+            )
+            if (isProtectedPlayerNameEntry(existing)) {
+                entriesBySource[cleanSource] = incoming.copy(
+                    collidingPlayerNameGender = cleanCollisionGender
+                        ?: extractPlayerNameGenderNote(existing.note)
+                )
+            } else if (isProtectedPlayerNameEntry(incoming)) {
                 entriesBySource[cleanSource] = existing.copy(
-                    note = mergeGlossaryNotes(existing.note, cleanNote)
+                    collidingPlayerNameGender = existing.collidingPlayerNameGender
+                        ?: extractPlayerNameGenderNote(cleanNote)
+                )
+            } else if (cleanCollisionGender != null && existing.collidingPlayerNameGender == null) {
+                entriesBySource[cleanSource] = existing.copy(
+                    collidingPlayerNameGender = cleanCollisionGender
                 )
             }
         }
 
-        matchedEntries.forEach { add(it.source, it.target, it.note) }
+        matchedEntries.forEach { add(it.source, it.target, it.note, it.collidingPlayerNameGender) }
         val englishTarget = SettingsRepository.normalizeTargetLanguage(context.targetLanguage) ==
             SettingsRepository.TARGET_LANGUAGE_ENGLISH
         // Literal mappings live in the glossary; pattern rules (honorifics, name plurals)

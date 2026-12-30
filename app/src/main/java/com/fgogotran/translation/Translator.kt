@@ -37,10 +37,12 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -264,6 +266,97 @@ data class SceneTranslateResult(
 
 internal const val GENERAL_HANT_REFERENCE_POLICY_VERSION = "general-hant-reference-v1"
 
+// A batch can share one Master note across all its choices, including rows without the title.
+internal fun choiceCacheVersion(choiceBatch: Boolean, general: Boolean, playerGender: String): String = when {
+    !choiceBatch -> ""
+    general && playerGender == SettingsRepository.PLAYER_GENDER_FEMALE -> "choice-batch-v2"
+    else -> "choice-batch-v1"
+}
+
+/** Scopes cached general player-choice translations to their on-screen dialogue and sibling choices. */
+internal fun choiceSceneContextCacheVersion(
+    general: Boolean,
+    choiceBatch: Boolean,
+    sceneDialogue: String?,
+    siblingChoices: List<String>
+): String {
+    if (!general || !choiceBatch) return ""
+    val normalizedDialogue = sceneDialogue
+        ?.let(EmphasisText::plain)
+        ?.let(TextNormalizer::normalizeForTranslation)
+        ?.trim()
+        .orEmpty()
+    val normalizedSiblings = siblingChoices
+        .map { TextNormalizer.normalizeForTranslation(EmphasisText.plain(it)).trim() }
+        .filter(String::isNotEmpty)
+    if (normalizedDialogue.isEmpty() && normalizedSiblings.isEmpty()) return ""
+    val material = buildString {
+        append("dialogue=")
+        append(normalizedDialogue)
+        append('\u001F')
+        append("siblings=")
+        append(normalizedSiblings.joinToString("\u001E"))
+    }
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest(material.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+        .take(16)
+    return "choice-scene-ctx-v1:$digest"
+}
+
+private fun normalizeGlossaryCollisionKey(text: String): String =
+    Normalizer.normalize(text, Normalizer.Form.NFKC)
+        .replace('一', 'ー')
+        .filterNot { ch ->
+            ch.isWhitespace() || ch in setOf(
+                '・', '･', '·', '•', '.', ',', '，', '、', '。', '!',
+                '?', '！', '？', ':', '：', ';', '；', '"', '\'',
+                '“', '”', '‘', '’', '「', '」', '『', '』', '(',
+                ')', '（', '）', '[', ']', '【', '】', '{', '}',
+                '〈', '〉', '《', '》', '<', '>', '/', '\\', '|'
+            )
+        }
+        .lowercase(Locale.ROOT)
+
+/** Scoped cache version applied only when a general request hits a player-name/glossary collision. */
+internal fun playerNameCollisionCacheVersion(
+    general: Boolean,
+    playerName: String,
+    sourceTexts: List<String>,
+    glossaryFingerprint: String
+): String {
+    if (!general) return ""
+    val normalizedPlayer = TextNormalizer.normalizeForTranslation(playerName)
+    if (normalizedPlayer.length < 2) return ""
+    val playerKey = normalizeGlossaryCollisionKey(normalizedPlayer)
+    if (playerKey.length < 2) return ""
+    val plainSources = sourceTexts.map(EmphasisText::plain)
+    if (plainSources.none { normalizeGlossaryCollisionKey(it).contains(playerKey) }) return ""
+    if (playerKey == normalizeGlossaryCollisionKey("マスター")) {
+        return "player-term-collision-v1"
+    }
+    if (glossaryFingerprint.isBlank()) return ""
+    val termPart = glossaryFingerprint.substringBefore("|name-hints=")
+    val hintsPart = glossaryFingerprint.substringAfter("|name-hints=", "")
+    val termSources = termPart.split('\u001F').asSequence()
+        .filter(String::isNotBlank)
+        .flatMap { entry ->
+            val jpTerm = entry.substringBefore('→')
+            val rawAliases = entry.substringAfterLast('|', "")
+            val aliasList = rawAliases.trim('[', ']').split(',')
+                .map { it.trim('"', ' ', '\t', '\r', '\n') }
+                .filter(String::isNotBlank)
+            sequenceOf(jpTerm) + aliasList.asSequence()
+        }
+    val hintSources = hintsPart.split(';').asSequence()
+        .filter(String::isNotBlank)
+        .map { it.substringBefore('=') }
+    val collides = (termSources + hintSources).any { candidate ->
+        normalizeGlossaryCollisionKey(TextNormalizer.normalizeForTranslation(candidate)) == playerKey
+    }
+    return if (collides) "player-term-collision-v1" else ""
+}
+
 /** Bump when shared Chinese postprocessing changes cached output, independently of prompts. */
 internal const val CHINESE_POSTPROCESSING_CACHE_VERSION = "chinese-postprocessing-v1"
 
@@ -404,6 +497,7 @@ class Translator @Inject constructor(
     private var cachedCharacterNameLookupEn: Map<String, String>? = null
     private var cachedCharacterNameVariants: List<NormalizedCharacterNameVariant>? = null
     private val glossaryOcrCorrector = GlossaryOcrCorrectorCache(::getCachedCharacterNames, ::getCachedTerms)
+    internal var retryDelayAction: suspend (Long) -> Unit = { delay(it) }
     private val memoryCacheLock = Any()
     private val memoryTranslationCache = object : LinkedHashMap<String, String>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
@@ -573,7 +667,7 @@ class Translator @Inject constructor(
         if (initialSafety.status != TranslationSafetyStatus.OK) {
             logUnsafeTranslationSafety("API test response needs repair", initialSafety)
             FgoLogger.warn(tag, "API test response looked unsafe/untranslated; trying strict retry")
-            translated = retryUntranslatedSingle(
+            val repairOutcome = retryUntranslatedSingle(
                 config = config,
                 playerName = config.playerName,
                 normalizedText = normalizedText,
@@ -584,7 +678,12 @@ class Translator @Inject constructor(
                 maxTokens = API_TEST_MAX_TOKENS,
                 glossaryEntries = matchedGlossaryEntries,
                 generalInitialMessages = messages.takeUnless { useSakuraPrompt }
-            )?.text?.trim().orEmpty()
+            )
+            translated = when (repairOutcome) {
+                is TranslationRepairOutcome.Repaired -> repairOutcome.result.text.trim()
+                is TranslationRepairOutcome.ApiFailure -> throw repairOutcome.error
+                TranslationRepairOutcome.Empty -> ""
+            }
             FgoLogger.debug(tag, "API test retry content: ${apiResponseLogSample(translated)}")
             if (translated.isBlank() ||
                 classifyTranslationSafety(
@@ -809,10 +908,11 @@ class Translator @Inject constructor(
         val safety: TranslationSafetyResult
     )
 
-    private class TranslationApiHttpException(
-        val statusCode: Int,
-        message: String
-    ) : Exception(message)
+    private sealed class TranslationRepairOutcome {
+        data class Repaired(val result: TranslationRepairResult) : TranslationRepairOutcome()
+        object Empty : TranslationRepairOutcome()
+        data class ApiFailure(val error: Exception) : TranslationRepairOutcome()
+    }
 
     companion object {
         /** Sakura is a translation specialist and does not reliably follow the voice-hint JSON contract. */
@@ -1037,24 +1137,15 @@ class Translator @Inject constructor(
         return error.message?.trim()?.takeIf(String::isNotBlank) ?: "未知错误"
     }
 
-    /** A configuration problem rather than a transient network error. */
+    /** A configuration or quota problem rather than a transient network error. */
     private fun isCredentialFailure(error: Exception): Boolean =
-        error is TranslationApiHttpException && (error.statusCode == 401 || error.statusCode == 403)
+        TranslationApiErrorPolicy.isCredentialOrQuotaFailure(error)
 
-    private fun isRetryableTranslationFailure(error: Exception): Boolean {
-        if (error is TranslationApiHttpException) {
-            return error.statusCode == 408 ||
-                error.statusCode == 429 ||
-                error.statusCode in 500..599
-        }
-        if (error is HttpRequestTimeoutException || error is IOException) return true
-        if (error is IllegalArgumentException) return true
-        val message = error.message.orEmpty()
-        return message.contains("timeout", ignoreCase = true) ||
-            message.contains("returned non-JSON", ignoreCase = true) ||
-            message.contains("returned invalid response", ignoreCase = true) ||
-            message.contains("returned empty", ignoreCase = true)
-    }
+    private fun isRetryableTranslationFailure(error: Exception): Boolean =
+        TranslationApiErrorPolicy.classify(error) !in setOf(
+            TranslationApiErrorKind.AUTH_OR_QUOTA,
+            TranslationApiErrorKind.NON_RETRYABLE_CLIENT
+        )
 
     private fun recordTranslationApiFailure(
         config: RuntimeConfig,
@@ -1238,7 +1329,9 @@ class Translator @Inject constructor(
         nameHints: List<NameTranslationHint> = emptyList(),
         forceFreshTranslation: Boolean = false,
         subtitleReferences: List<DialogueSubtitleReference> = emptyList(),
-        subtitleRowCount: Int = 0
+        subtitleRowCount: Int = 0,
+        sceneDialogueContext: String? = null,
+        siblingChoiceContexts: List<String> = emptyList()
     ): TranslateResult {
         val rawNormalizedText = TextNormalizer.normalizeForTranslation(japaneseText)
         if (rawNormalizedText.isBlank()) {
@@ -1307,33 +1400,37 @@ class Translator @Inject constructor(
                 }
             }
         } else if (alignedSubtitleRows == 0) {
-            if (!forceFreshTranslation) findCharacterNameTranslation(
-                normalizedText,
-                allowAmbiguousDialogueName = false,
-                targetLanguage = config.targetLanguage,
-                useTraditionalOverrides = usesTraditionalOverrides(config)
-            )?.let {
-                if (!EmphasisText.has(normalizedText) && !TextNormalizer.hasRubyAnnotations(normalizedText)) {
-                    FgoLogger.info(tag, "Character exact HIT")
-                    return TranslateResult(sanitizeCharacterNameResult(it), "character-db", true)
-                        .withEnglishGlossaryPunctuation(
+            val skipExactLookupForPlayerCollision = !usesSakuraPrompt(config) &&
+                matchesConfiguredPlayerNameOnly(normalizedText, playerName)
+            if (!skipExactLookupForPlayerCollision) {
+                if (!forceFreshTranslation) findCharacterNameTranslation(
+                    normalizedText,
+                    allowAmbiguousDialogueName = false,
+                    targetLanguage = config.targetLanguage,
+                    useTraditionalOverrides = usesTraditionalOverrides(config)
+                )?.let {
+                    if (!EmphasisText.has(normalizedText) && !TextNormalizer.hasRubyAnnotations(normalizedText)) {
+                        FgoLogger.info(tag, "Character exact HIT")
+                        return TranslateResult(sanitizeCharacterNameResult(it), "character-db", true)
+                            .withEnglishGlossaryPunctuation(
+                                punctuationSourceText.takeUnless { cropMode || isBattleSubtitle || isSpokenSubtitle },
+                                config.targetLanguage
+                            ).forTargetLocale(config, punctuationSourceText)
+                    }
+                }
+
+                if (!forceFreshTranslation && !EmphasisText.has(normalizedText) && !TextNormalizer.hasRubyAnnotations(normalizedText)) {
+                    findTermTranslation(normalizedText, targetLanguage = config.targetLanguage, useTraditionalOverrides = usesTraditionalOverrides(config))?.let {
+                        FgoLogger.info(tag, "Glossary exact HIT")
+                        return TranslateResult(
+                            sanitizeExactGlossaryTranslation(normalizedText, it, config),
+                            "glossary",
+                            true
+                        ).withEnglishGlossaryPunctuation(
                             punctuationSourceText.takeUnless { cropMode || isBattleSubtitle || isSpokenSubtitle },
                             config.targetLanguage
                         ).forTargetLocale(config, punctuationSourceText)
-                }
-            }
-
-            if (!forceFreshTranslation && !EmphasisText.has(normalizedText) && !TextNormalizer.hasRubyAnnotations(normalizedText)) {
-                findTermTranslation(normalizedText, targetLanguage = config.targetLanguage, useTraditionalOverrides = usesTraditionalOverrides(config))?.let {
-                    FgoLogger.info(tag, "Glossary exact HIT")
-                    return TranslateResult(
-                        sanitizeExactGlossaryTranslation(normalizedText, it, config),
-                        "glossary",
-                        true
-                    ).withEnglishGlossaryPunctuation(
-                        punctuationSourceText.takeUnless { cropMode || isBattleSubtitle || isSpokenSubtitle },
-                        config.targetLanguage
-                    ).forTargetLocale(config, punctuationSourceText)
+                    }
                 }
             }
         }
@@ -1420,7 +1517,13 @@ class Translator @Inject constructor(
                     "${hint.source}=${hint.target}"
                 }
         }
-        val cacheKeyInfo = cacheKey(
+        val choiceSceneContextPolicyKey = choiceSceneContextCacheVersion(
+            general = !useSakuraPrompt,
+            choiceBatch = translateAsChoices,
+            sceneDialogue = sceneDialogueContext,
+            siblingChoices = siblingChoiceContexts
+        )
+        val cacheKeyInfo = cacheKeyWithChoiceSceneContext(
             normalizedText,
             normalizedChoices,
             config,
@@ -1433,7 +1536,8 @@ class Translator @Inject constructor(
             generalSpeakerContext = activeCurrentSpeaker,
             generalSpeakerGender = activeCurrentSpeakerGender,
             ocrCorrectionPolicy = glossaryOcrCachePolicy(textCorrection, *choiceCorrections.toTypedArray()),
-            punctuationSource = rawNormalizedText + "\n" + choiceTexts.joinToString("\n")
+            punctuationSource = rawNormalizedText + "\n" + choiceTexts.joinToString("\n"),
+            choiceSceneContextPolicyKey = choiceSceneContextPolicyKey
         )
         val hash = cacheKeyInfo.hash
 
@@ -1503,7 +1607,8 @@ class Translator @Inject constructor(
             currentSpeakerGender = activeCurrentSpeakerGender,
             characterContextPrompt = activeCharacterContextPrompt,
             isChoiceBatch = translateAsChoices,
-            promptProfile = promptProfile
+            promptProfile = promptProfile,
+            generalModel = !useSakuraPrompt
         )
         val builtGlossaryEntries = TranslationGlossaryBuilder.build(
             sourceText = ragSourceText,
@@ -1515,8 +1620,18 @@ class Translator @Inject constructor(
         val promptGlossaryEntries = if (nameHints.isEmpty()) {
             builtGlossaryEntries
         } else {
+            val builtBySource = builtGlossaryEntries.associateBy { it.source }
             val hintEntries = nameHints.map { hint ->
-                TranslationGlossaryEntry(hint.source, hint.target, "official name")
+                val shadowed = builtBySource[hint.source]
+                val collisionGender = when {
+                    shadowed == null -> null
+                    shadowed.collidingPlayerNameGender != null -> shadowed.collidingPlayerNameGender
+                    shadowed.target != hint.target &&
+                        TranslationGlossaryBuilder.isProtectedPlayerNameEntry(shadowed) ->
+                        TranslationGlossaryBuilder.extractPlayerNameGenderNote(shadowed.note)
+                    else -> null
+                }
+                TranslationGlossaryEntry(hint.source, hint.target, "official name", collisionGender)
             }
             (hintEntries + builtGlossaryEntries).distinctBy { it.source }
         }
@@ -1569,7 +1684,9 @@ class Translator @Inject constructor(
                 currentSpeaker = activeCurrentSpeaker,
                 translateAsChoices = translateAsChoices,
                 translateAsName = translateAsName,
-                glossaryEntries = promptGlossaryEntries
+                glossaryEntries = promptGlossaryEntries,
+                sceneDialogueContext = sceneDialogueContext,
+                siblingChoiceContexts = siblingChoiceContexts
             )
         }
 
@@ -1601,13 +1718,20 @@ class Translator @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 lastApiError = e
-                if (!isRetryableTranslationFailure(e) || attemptsUsed >= attemptLimit) {
-                    break
-                }
+                val retryDelayMs = TranslationApiErrorPolicy.retryDelayMillisOrNull(
+                    error = e,
+                    attemptsUsed = attemptsUsed,
+                    attemptLimit = attemptLimit,
+                    allowMultipleTransientRetries = true
+                ) ?: break
                 FgoLogger.warn(
                     tag,
-                    "$backend API attempt $attemptsUsed/$attemptLimit failed temporarily; retrying: ${e.message}"
+                    "$backend API attempt $attemptsUsed/$attemptLimit failed temporarily; " +
+                        "retrying in ${retryDelayMs}ms: ${e.message}"
                 )
+                if (retryDelayMs > 0L) {
+                    retryDelayAction(retryDelayMs)
+                }
             }
         }
         val completedResult = result ?: run {
@@ -1619,7 +1743,8 @@ class Translator @Inject constructor(
                 backend,
                 false,
                 trustedForContext = false,
-                isFailure = true
+                isFailure = true,
+                isAuthFailure = isCredentialFailure(error)
             ).forTargetLocale(config, punctuationSourceText)
         }
 
@@ -1684,12 +1809,13 @@ class Translator @Inject constructor(
             }
             var latestSafety = initialSafety
             var acceptedResult: String? = null
+            var repairTransientFailures = 0
             for (attempt in (attemptsUsed + 1)..attemptLimit) {
                 FgoLogger.warn(
                     tag,
                     "API returned unsafe Japanese; strict repair attempt $attempt/$attemptLimit"
                 )
-                val retryResult = retryUntranslatedSingle(
+                val repairOutcome = retryUntranslatedSingle(
                     config = config,
                     playerName = playerName,
                     normalizedText = normalizedText,
@@ -1711,7 +1837,30 @@ class Translator @Inject constructor(
                     glossaryEntries = matchedGlossaryEntries,
                     generalInitialMessages = messages.takeUnless { useSakuraPrompt },
                     subtitleRowCount = alignedSubtitleRows
-                ) ?: continue
+                )
+                val retryResult = when (repairOutcome) {
+                    is TranslationRepairOutcome.Repaired -> repairOutcome.result
+                    TranslationRepairOutcome.Empty -> continue
+                    is TranslationRepairOutcome.ApiFailure -> {
+                        val error = repairOutcome.error
+                        recordTranslationApiFailure(config, error, "strict_retry", attemptsUsed = attempt)
+                        val kind = TranslationApiErrorPolicy.classify(error)
+                        if (kind == TranslationApiErrorKind.RATE_LIMITED) {
+                            break
+                        }
+                        repairTransientFailures++
+                        val delayMs = TranslationApiErrorPolicy.retryDelayMillisOrNull(
+                            error = error,
+                            attemptsUsed = repairTransientFailures,
+                            attemptLimit = attemptLimit - attempt + repairTransientFailures,
+                            allowMultipleTransientRetries = true
+                        ) ?: break
+                        if (delayMs > 0L) {
+                            retryDelayAction(delayMs)
+                        }
+                        continue
+                    }
+                }
                 val retryText = enforceMaskedTranslationPolicy(normalizedText, retryResult.text, general = !useSakuraPrompt)
                 if (retryText.isBlank()) continue
                 if (retryResult.safety.status != TranslationSafetyStatus.PROMPT_ECHO) {
@@ -1813,7 +1962,9 @@ class Translator @Inject constructor(
         translateAsChoices: Boolean = false,
         maxApiAttempts: Int = MAX_TRANSLATION_API_ATTEMPTS,
         previousDialogueContexts: List<SceneDialogueContext> = emptyList(),
-        forceFreshTranslation: Boolean = false
+        forceFreshTranslation: Boolean = false,
+        sceneDialogueContext: String? = null,
+        allChoiceContexts: List<String> = emptyList()
     ): List<TranslateResult> {
         if (japaneseTexts.isEmpty()) return emptyList()
 
@@ -1841,8 +1992,30 @@ class Translator @Inject constructor(
         )
         val sceneContextPolicyKey = sceneContextCachePolicyKey(activePreviousDialogueContexts, general = !useSakuraPrompt)
         val glossaryFingerprints = normalizedTexts.map { text -> glossaryFingerprintFor(text, config.targetLanguage) }
+        val normalizedAllChoices = allChoiceContexts
+            .map(TextNormalizer::normalizeForTranslation)
+            .filter(String::isNotBlank)
+        val siblingChoicesPerIndex = normalizedTexts.mapIndexed { index, text ->
+            if (!translateAsChoices) {
+                emptyList()
+            } else if (normalizedAllChoices.isNotEmpty()) {
+                var removedSelf = false
+                normalizedAllChoices.filter { candidate ->
+                    if (!removedSelf && candidate == text) {
+                        removedSelf = true
+                        false
+                    } else {
+                        true
+                    }
+                }
+            } else {
+                normalizedTexts.filterIndexed { otherIndex, otherText ->
+                    otherIndex != index && otherText.isNotBlank()
+                }
+            }
+        }
         val cacheKeys = normalizedTexts.mapIndexed { index, text ->
-            cacheKey(
+            cacheKeyWithChoiceSceneContext(
                 normalizedText = text,
                 choiceTexts = emptyList(),
                 config = config,
@@ -1852,7 +2025,13 @@ class Translator @Inject constructor(
                 glossaryFingerprint = glossaryFingerprints[index],
                 generalSpeakerContext = activeCurrentSpeaker,
                 ocrCorrectionPolicy = glossaryOcrCachePolicy(textCorrections[index]),
-                punctuationSource = rawNormalizedTexts[index]
+                punctuationSource = rawNormalizedTexts[index],
+                choiceSceneContextPolicyKey = choiceSceneContextCacheVersion(
+                    general = !useSakuraPrompt,
+                    choiceBatch = translateAsChoices,
+                    sceneDialogue = sceneDialogueContext,
+                    siblingChoices = siblingChoicesPerIndex[index]
+                )
             )
         }
         val hashes = cacheKeys.map { it.hash }
@@ -1893,32 +2072,36 @@ class Translator @Inject constructor(
 
             // Base-only lookup hits would discard ruby before the API can translate it.
             val hasRuby = EmphasisText.has(normalizedText) || TextNormalizer.hasRubyAnnotations(normalizedText)
-            val characterTranslation = if (forceFreshTranslation || hasRuby) null else findCharacterNameTranslation(
-                normalizedText,
-                allowAmbiguousDialogueName = false,
-                targetLanguage = config.targetLanguage,
-                useTraditionalOverrides = usesTraditionalOverrides(config)
-            )
-            if (characterTranslation != null) {
-                FgoLogger.info(tag, "Batch character exact HIT[$index]")
-                results[index] = TranslateResult(sanitizeCharacterNameResult(characterTranslation), "character-db", true)
-                    .withEnglishGlossaryPunctuation(normalizedText, config.targetLanguage)
-                continue
-            }
+            val skipExactLookupForPlayerCollision = !useSakuraPrompt &&
+                matchesConfiguredPlayerNameOnly(normalizedText, playerName)
+            if (!skipExactLookupForPlayerCollision) {
+                val characterTranslation = if (forceFreshTranslation || hasRuby) null else findCharacterNameTranslation(
+                    normalizedText,
+                    allowAmbiguousDialogueName = false,
+                    targetLanguage = config.targetLanguage,
+                    useTraditionalOverrides = usesTraditionalOverrides(config)
+                )
+                if (characterTranslation != null) {
+                    FgoLogger.info(tag, "Batch character exact HIT[$index]")
+                    results[index] = TranslateResult(sanitizeCharacterNameResult(characterTranslation), "character-db", true)
+                        .withEnglishGlossaryPunctuation(normalizedText, config.targetLanguage)
+                    continue
+                }
 
-            val termTranslation = if (forceFreshTranslation || hasRuby) null else findTermTranslation(
-                normalizedText,
-                targetLanguage = config.targetLanguage,
-                useTraditionalOverrides = usesTraditionalOverrides(config)
-            )
-            if (termTranslation != null) {
-                FgoLogger.info(tag, "Batch term exact HIT[$index]")
-                results[index] = TranslateResult(
-                    sanitizeExactGlossaryTranslation(normalizedText, termTranslation, config),
-                    "glossary",
-                    true
-                ).withEnglishGlossaryPunctuation(normalizedText, config.targetLanguage)
-                continue
+                val termTranslation = if (forceFreshTranslation || hasRuby) null else findTermTranslation(
+                    normalizedText,
+                    targetLanguage = config.targetLanguage,
+                    useTraditionalOverrides = usesTraditionalOverrides(config)
+                )
+                if (termTranslation != null) {
+                    FgoLogger.info(tag, "Batch term exact HIT[$index]")
+                    results[index] = TranslateResult(
+                        sanitizeExactGlossaryTranslation(normalizedText, termTranslation, config),
+                        "glossary",
+                        true
+                    ).withEnglishGlossaryPunctuation(normalizedText, config.targetLanguage)
+                    continue
+                }
             }
 
             if (cacheReadEnabled) {
@@ -1992,7 +2175,8 @@ class Translator @Inject constructor(
             playerGender = config.playerGender,
             playerReferenceText = ragSourceText,
             currentSpeaker = activeCurrentSpeaker,
-            isChoiceBatch = translateAsChoices
+            isChoiceBatch = translateAsChoices,
+            generalModel = !useSakuraPrompt
         )
         val promptGlossaryEntries = TranslationGlossaryBuilder.build(
             sourceText = ragSourceText,
@@ -2022,12 +2206,28 @@ class Translator @Inject constructor(
                         glossaryEntries = matchedGlossaryEntries
                     )
                 } else {
+                    val remainingUncached = uncachedTexts.toMutableList()
+                    val contextOnlySiblingChoices = if (translateAsChoices && normalizedAllChoices.isNotEmpty()) {
+                        normalizedAllChoices.filter { candidate ->
+                            val matchIndex = remainingUncached.indexOf(candidate)
+                            if (matchIndex >= 0) {
+                                remainingUncached.removeAt(matchIndex)
+                                false
+                            } else {
+                                true
+                            }
+                        }
+                    } else {
+                        emptyList()
+                    }
                     buildBatchUserPrompt(
                         texts = protectedTexts.map { it.text },
                         currentSpeaker = activeCurrentSpeaker,
                         translateAsChoices = translateAsChoices,
                         glossaryEntries = promptGlossaryEntries,
-                        previousDialogueContexts = activePreviousDialogueContexts
+                        previousDialogueContexts = activePreviousDialogueContexts,
+                        sceneDialogueContext = sceneDialogueContext,
+                        siblingChoiceContexts = contextOnlySiblingChoices
                     )
                 }
             )
@@ -2037,24 +2237,53 @@ class Translator @Inject constructor(
             tag,
             "Calling $backend API for batch (${uncachedTexts.size} items, attempt 1/$attemptLimit)"
         )
-        val translatedTexts = try {
-            val rawResult = callTranslationBackend(
-                config,
-                messages,
-                maxTokens = BATCH_TRANSLATION_MAX_TOKENS,
-                promptKind = "batch"
-            )
-            if (useSakuraPrompt) {
-                parseSakuraLineResult(rawResult, uncachedTexts.size)
-            } else {
-                parseBatchResult(rawResult, uncachedTexts.size, strictGeneral = true)
+        var batchAttemptsUsed = 0
+        var batchError: Exception? = null
+        var parsedBatchTexts: List<String>? = null
+        while (parsedBatchTexts == null && batchAttemptsUsed < attemptLimit) {
+            batchAttemptsUsed++
+            try {
+                val rawResult = callTranslationBackend(
+                    config,
+                    messages,
+                    maxTokens = BATCH_TRANSLATION_MAX_TOKENS,
+                    promptKind = "batch"
+                )
+                parsedBatchTexts = if (useSakuraPrompt) {
+                    parseSakuraLineResult(rawResult, uncachedTexts.size)
+                } else {
+                    parseBatchResult(rawResult, uncachedTexts.size, strictGeneral = true)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                batchError = e
+                val kind = TranslationApiErrorPolicy.classify(e)
+                if (TranslationApiErrorPolicy.canSplitIntoFieldFallbacks(kind)) {
+                    break
+                }
+                val retryDelayMs = TranslationApiErrorPolicy.retryDelayMillisOrNull(
+                    error = e,
+                    attemptsUsed = batchAttemptsUsed,
+                    attemptLimit = attemptLimit,
+                    allowMultipleTransientRetries = false
+                ) ?: break
+                FgoLogger.warn(
+                    tag,
+                    "Batch API attempt $batchAttemptsUsed/$attemptLimit failed temporarily; " +
+                        "retrying same batch in ${retryDelayMs}ms: ${e.message}"
+                )
+                if (retryDelayMs > 0L) {
+                    retryDelayAction(retryDelayMs)
+                }
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
+        }
+        val translatedTexts = parsedBatchTexts ?: run {
+            val e = batchError ?: IllegalStateException("Batch API returned no response")
             FgoLogger.warn(tag, "Batch translation failed", e)
-            recordTranslationApiFailure(config, e, "batch")
-            val remainingAttempts = if (isRetryableTranslationFailure(e)) {
+            recordTranslationApiFailure(config, e, "batch", attemptsUsed = batchAttemptsUsed)
+            val kind = TranslationApiErrorPolicy.classify(e)
+            val remainingAttempts = if (TranslationApiErrorPolicy.canSplitIntoFieldFallbacks(kind)) {
                 attemptLimit - 1
             } else {
                 0
@@ -2073,7 +2302,9 @@ class Translator @Inject constructor(
                         translateAsChoices = translateAsChoices,
                         maxApiAttempts = remainingAttempts,
                         previousDialogueContexts = activePreviousDialogueContexts,
-                        forceFreshTranslation = forceFreshTranslation
+                        forceFreshTranslation = forceFreshTranslation,
+                        sceneDialogueContext = sceneDialogueContext,
+                        siblingChoiceContexts = siblingChoicesPerIndex[index]
                     )
                 }
             } else {
@@ -2323,14 +2554,18 @@ class Translator @Inject constructor(
                 dialogueResult = TranslateResult("", "none", true)
                 return@let
             }
-            if (!forceFreshTranslation && !EmphasisText.has(normalized) && !TextNormalizer.hasRubyAnnotations(normalized)) {
-                findTermTranslation(normalized, targetLanguage = config.targetLanguage, useTraditionalOverrides = usesTraditionalOverrides(config))?.let {
-                    FgoLogger.info(tag, "Term exact HIT dialogue")
-                    dialogueResult = TranslateResult(
-                        sanitizeExactGlossaryTranslation(normalized, it, config),
-                        "glossary",
-                        true
-                    ).withEnglishGlossaryPunctuation(normalized, config.targetLanguage)
+            val skipExactLookupForPlayerCollision = !useSakuraPrompt &&
+                matchesConfiguredPlayerNameOnly(normalized, playerName)
+            if (!skipExactLookupForPlayerCollision) {
+                if (!forceFreshTranslation && !EmphasisText.has(normalized) && !TextNormalizer.hasRubyAnnotations(normalized)) {
+                    findTermTranslation(normalized, targetLanguage = config.targetLanguage, useTraditionalOverrides = usesTraditionalOverrides(config))?.let {
+                        FgoLogger.info(tag, "Term exact HIT dialogue")
+                        dialogueResult = TranslateResult(
+                            sanitizeExactGlossaryTranslation(normalized, it, config),
+                            "glossary",
+                            true
+                        ).withEnglishGlossaryPunctuation(normalized, config.targetLanguage)
+                    }
                 }
             }
         }
@@ -2345,26 +2580,30 @@ class Translator @Inject constructor(
                 choiceResults[index] = TranslateResult("", "none", true)
                 return@forEachIndexed
             }
-            if (!forceFreshTranslation && !EmphasisText.has(normalized) && !TextNormalizer.hasRubyAnnotations(normalized)) {
-                findTermTranslation(normalized, targetLanguage = config.targetLanguage, useTraditionalOverrides = usesTraditionalOverrides(config))?.let {
-                    FgoLogger.info(tag, "Term exact HIT choice[$index]")
-                    choiceResults[index] = TranslateResult(
-                        sanitizeExactGlossaryTranslation(normalized, it, config),
-                        "glossary",
-                        true
-                    ).withEnglishGlossaryPunctuation(normalized, config.targetLanguage)
+            val skipExactLookupForPlayerCollision = !useSakuraPrompt &&
+                matchesConfiguredPlayerNameOnly(normalized, playerName)
+            if (!skipExactLookupForPlayerCollision) {
+                if (!forceFreshTranslation && !EmphasisText.has(normalized) && !TextNormalizer.hasRubyAnnotations(normalized)) {
+                    findTermTranslation(normalized, targetLanguage = config.targetLanguage, useTraditionalOverrides = usesTraditionalOverrides(config))?.let {
+                        FgoLogger.info(tag, "Term exact HIT choice[$index]")
+                        choiceResults[index] = TranslateResult(
+                            sanitizeExactGlossaryTranslation(normalized, it, config),
+                            "glossary",
+                            true
+                        ).withEnglishGlossaryPunctuation(normalized, config.targetLanguage)
+                    }
                 }
-            }
-            if (!forceFreshTranslation && choiceResults[index] == null && !EmphasisText.has(normalized) && !TextNormalizer.hasRubyAnnotations(normalized)) {
-                findCharacterNameTranslation(
-                    normalized,
-                    allowAmbiguousDialogueName = false,
-                    targetLanguage = config.targetLanguage,
-                    useTraditionalOverrides = usesTraditionalOverrides(config)
-                )?.let {
-                    FgoLogger.info(tag, "Character exact HIT choice[$index]")
-                    choiceResults[index] = TranslateResult(sanitizeCharacterNameResult(it), "character-db", true)
-                        .withEnglishGlossaryPunctuation(normalized, config.targetLanguage)
+                if (!forceFreshTranslation && choiceResults[index] == null && !EmphasisText.has(normalized) && !TextNormalizer.hasRubyAnnotations(normalized)) {
+                    findCharacterNameTranslation(
+                        normalized,
+                        allowAmbiguousDialogueName = false,
+                        targetLanguage = config.targetLanguage,
+                        useTraditionalOverrides = usesTraditionalOverrides(config)
+                    )?.let {
+                        FgoLogger.info(tag, "Character exact HIT choice[$index]")
+                        choiceResults[index] = TranslateResult(sanitizeCharacterNameResult(it), "character-db", true)
+                            .withEnglishGlossaryPunctuation(normalized, config.targetLanguage)
+                    }
                 }
             }
         }
@@ -2456,7 +2695,10 @@ class Translator @Inject constructor(
         val dialogueHash = dialogueKey?.hash
         val choiceKeys = normalizedChoices.mapIndexed { index, text ->
             text?.let {
-                cacheKey(
+                val siblingChoices = normalizedChoices.mapIndexedNotNull { otherIndex, otherText ->
+                    otherText.takeIf { otherIndex != index && !it.isNullOrBlank() }
+                }
+                cacheKeyWithChoiceSceneContext(
                     normalizedText = it,
                     choiceTexts = emptyList(),
                     config = config,
@@ -2466,7 +2708,13 @@ class Translator @Inject constructor(
                     glossaryFingerprint = glossaryFingerprintFor(it, config.targetLanguage),
                     generalSpeakerContext = currentSpeaker,
                     ocrCorrectionPolicy = glossaryOcrCachePolicy(nameCorrection, choiceCorrections[index]),
-                    punctuationSource = input.choices[index]
+                    punctuationSource = input.choices[index],
+                    choiceSceneContextPolicyKey = choiceSceneContextCacheVersion(
+                        general = !useSakuraPrompt,
+                        choiceBatch = true,
+                        sceneDialogue = normalizedDialogue,
+                        siblingChoices = siblingChoices
+                    )
                 )
             }
         }
@@ -2555,11 +2803,16 @@ class Translator @Inject constructor(
             ).forTargetLocale(config, input)
         }
 
+        val hasSameScreenChoiceContext = !useSakuraPrompt && (
+            normalizedDialogue != null ||
+                neededChoiceIndices.size < normalizedChoices.count { !it.isNullOrBlank() }
+            )
         if (!needsName &&
             !needsDialogue &&
             neededChoiceIndices.isNotEmpty() &&
             !requestVoiceHint &&
-            activePreviousDialogueContexts.isEmpty()
+            activePreviousDialogueContexts.isEmpty() &&
+            !hasSameScreenChoiceContext
         ) {
             FgoLogger.info(tag, "Scene choices-only path (${neededChoiceIndices.size})")
             val translatedChoices = translateBatchInternal(
@@ -2734,9 +2987,13 @@ class Translator @Inject constructor(
         }
 
         val uncachedName = if (needsName) nameForLlm else null
-        val sceneDialogueForApi = normalizedDialogue.takeIf { needsDialogue || requestVoiceHint }
+        val translateDialogueInScene = needsDialogue || requestVoiceHint
+        val sceneDialogueForApi = normalizedDialogue.takeIf { translateDialogueInScene || neededChoiceIndices.isNotEmpty() }
         val uncachedDialogue = normalizedDialogue.takeIf { needsDialogue }
         val uncachedChoices = neededChoiceIndices.mapNotNull { normalizedChoices[it] }
+        val cachedContextChoices = normalizedChoices.mapIndexedNotNull { index, text ->
+            text.takeIf { index !in neededChoiceIndices && !it.isNullOrBlank() }
+        }
         val combinedText = listOfNotNull(uncachedName, sceneDialogueForApi)
             .plus(uncachedChoices)
             .joinToString("\n")
@@ -2753,7 +3010,7 @@ class Translator @Inject constructor(
             FgoLogger.warn(tag, "Scene RAG term lookup failed, continuing without glossary", e)
             emptyList()
         }
-        val annotationRequest = (listOfNotNull(sceneDialogueForApi) + uncachedChoices).any(EmphasisText::has)
+        val annotationRequest = (listOfNotNull(sceneDialogueForApi.takeIf { translateDialogueInScene }) + uncachedChoices).any(EmphasisText::has)
         val protectedName = uncachedName?.let(::preparePromptText)?.copy(annotationRequest = annotationRequest)
         val protectedDialogue = sceneDialogueForApi?.let(::preparePromptText)?.copy(annotationRequest = annotationRequest)
         val protectedChoices = uncachedChoices.map { preparePromptText(it).copy(annotationRequest = annotationRequest) }
@@ -2767,23 +3024,24 @@ class Translator @Inject constructor(
         )
         val promptContext = promptBuilder.buildPromptContext(
             outputFormat = PromptOutputFormat.JSON_OBJECT,
-            sourceText = protectedDialogue?.text.orEmpty(),
+            sourceText = if (translateDialogueInScene) protectedDialogue?.text.orEmpty() else "",
             choiceTexts = protectedChoices.map { it.text },
             targetLanguage = config.targetLanguage,
             hasName = needsName,
             nameText = protectedName?.text,
-            isDialogue = sceneDialogueForApi != null,
+            isDialogue = translateDialogueInScene,
             requestVoiceHint = requestVoiceHint,
             playerName = playerName,
             playerGender = config.playerGender,
-            playerReferenceText = combinedText,
+            playerReferenceText = if (translateDialogueInScene || needsName) combinedText else uncachedChoices.joinToString("\n"),
             currentSpeaker = currentSpeaker,
-            currentSpeakerGender = currentSpeakerGender,
-            characterContextPrompt = if (sceneDialogueForApi != null) {
+            currentSpeakerGender = if (translateDialogueInScene) currentSpeakerGender else "",
+            characterContextPrompt = if (translateDialogueInScene) {
                 characterContextPrompt
             } else {
                 ""
-            }
+            },
+            isChoiceBatch = !needsName && !translateDialogueInScene && neededChoiceIndices.isNotEmpty()
         )
         val promptGlossaryEntries = TranslationGlossaryBuilder.build(
             sourceText = combinedText,
@@ -2814,7 +3072,8 @@ class Translator @Inject constructor(
                 previousDialogueContexts = activePreviousDialogueContexts,
                 currentSpeaker = currentSpeaker,
                 glossaryEntries = promptGlossaryEntries,
-                voiceHintContext = voiceHintContext
+                voiceHintContext = voiceHintContext,
+                contextChoices = cachedContextChoices
             )
         }
         val scenePromptKind = when {
@@ -2843,19 +3102,50 @@ class Translator @Inject constructor(
             else ->
                 SCENE_TRANSLATION_MAX_TOKENS
         }
-        val translatedScene = try {
-            val rawResult = callTranslationBackend(
-                config,
-                messages,
-                maxTokens = sceneMaxTokens,
-                promptKind = scenePromptKind
-            )
-            parseSceneResult(rawResult, needsName, needsDialogue, uncachedChoices.size, requestVoiceHint, voiceHintContext, strictGeneral = true)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            FgoLogger.warn(tag, "Structured scene translation failed, using field-scoped fallbacks", e)
-            recordTranslationApiFailure(config, e, "scene")
+        var sceneAttemptsUsed = 0
+        var sceneError: Exception? = null
+        var parsedScene: ParsedSceneResult? = null
+        while (parsedScene == null && sceneAttemptsUsed < MAX_TRANSLATION_API_ATTEMPTS) {
+            sceneAttemptsUsed++
+            try {
+                val rawResult = callTranslationBackend(
+                    config,
+                    messages,
+                    maxTokens = sceneMaxTokens,
+                    promptKind = scenePromptKind
+                )
+                parsedScene = parseSceneResult(
+                    rawResult, needsName, needsDialogue, uncachedChoices.size,
+                    requestVoiceHint, voiceHintContext, strictGeneral = true
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                sceneError = e
+                val kind = TranslationApiErrorPolicy.classify(e)
+                if (TranslationApiErrorPolicy.canSplitIntoFieldFallbacks(kind)) {
+                    break
+                }
+                val retryDelayMs = TranslationApiErrorPolicy.retryDelayMillisOrNull(
+                    error = e,
+                    attemptsUsed = sceneAttemptsUsed,
+                    attemptLimit = MAX_TRANSLATION_API_ATTEMPTS,
+                    allowMultipleTransientRetries = false
+                ) ?: break
+                FgoLogger.warn(
+                    tag,
+                    "Structured scene API attempt $sceneAttemptsUsed/$MAX_TRANSLATION_API_ATTEMPTS failed temporarily; " +
+                        "retrying same scene in ${retryDelayMs}ms: ${e.message}"
+                )
+                if (retryDelayMs > 0L) {
+                    retryDelayAction(retryDelayMs)
+                }
+            }
+        }
+        val translatedScene = parsedScene ?: run {
+            val e = sceneError ?: IllegalStateException("Structured scene API returned no response")
+            FgoLogger.warn(tag, "Structured scene translation failed", e)
+            recordTranslationApiFailure(config, e, "scene", attemptsUsed = sceneAttemptsUsed)
             if (!needsName && !needsDialogue && neededChoiceIndices.isEmpty()) {
                 return SceneTranslateResult(
                     name = nameResult,
@@ -2863,15 +3153,18 @@ class Translator @Inject constructor(
                     choices = choiceResults.map { it ?: TranslateResult("", "none", true) }
                 ).forTargetLocale(config, input)
             }
-            if (!isRetryableTranslationFailure(e)) {
+            val kind = TranslationApiErrorPolicy.classify(e)
+            if (!TranslationApiErrorPolicy.canSplitIntoFieldFallbacks(kind)) {
                 val failure = "[翻译失败：${formatUserFacingApiError(e)}]"
+                val authFailure = isCredentialFailure(e)
                 if (needsName) {
                     nameResult = TranslateResult(
                         "",
                         backend,
                         false,
                         trustedForContext = false,
-                        isFailure = true
+                        isFailure = true,
+                        isAuthFailure = authFailure
                     )
                 }
                 if (needsDialogue) {
@@ -2881,7 +3174,7 @@ class Translator @Inject constructor(
                         false,
                         trustedForContext = false,
                         isFailure = true,
-                        isAuthFailure = isCredentialFailure(e)
+                        isAuthFailure = authFailure
                     )
                 }
                 neededChoiceIndices.forEach { index ->
@@ -2890,7 +3183,8 @@ class Translator @Inject constructor(
                         backend,
                         false,
                         trustedForContext = false,
-                        isFailure = true
+                        isFailure = true,
+                        isAuthFailure = authFailure
                     )
                 }
                 return SceneTranslateResult(
@@ -2935,7 +3229,9 @@ class Translator @Inject constructor(
                     translateAsChoices = true,
                     previousDialogueContexts = activePreviousDialogueContexts,
                     maxApiAttempts = MAX_TRANSLATION_API_ATTEMPTS - 1,
-                    forceFreshTranslation = forceFreshTranslation
+                    forceFreshTranslation = forceFreshTranslation,
+                    sceneDialogueContext = normalizedDialogue,
+                    allChoiceContexts = normalizedChoices.filterNotNull()
                 )
                 fallbackChoices.forEachIndexed { fallbackIndex, result ->
                     val choiceIndex = neededChoiceIndices[fallbackIndex]
@@ -3098,6 +3394,9 @@ class Translator @Inject constructor(
             if (choiceSafety.status != TranslationSafetyStatus.OK) {
                 logUnsafeTranslationSafety("Structured scene choice[$originalIndex] needs repair", choiceSafety)
                 FgoLogger.warn(tag, "Structured scene choice[$originalIndex] returned unsafe Japanese; retrying single path")
+                val retrySiblingChoices = normalizedChoices.mapIndexedNotNull { otherIndex, otherText ->
+                    otherText.takeIf { otherIndex != originalIndex && !it.isNullOrBlank() }
+                }
                 val retryResult = translateInternal(
                     input.choices[originalIndex],
                     maxTokens = BATCH_TRANSLATION_MAX_TOKENS,
@@ -3106,7 +3405,9 @@ class Translator @Inject constructor(
                     currentSpeakerSourceName = currentSpeakerSourceName,
                     translateAsChoices = true,
                     maxApiAttempts = MAX_TRANSLATION_API_ATTEMPTS - 1,
-                    forceFreshTranslation = forceFreshTranslation
+                    forceFreshTranslation = forceFreshTranslation,
+                    sceneDialogueContext = normalizedDialogue,
+                    siblingChoiceContexts = retrySiblingChoices
                 )
                 choiceResults[originalIndex] = if (retryResult.translatedText.isNotBlank() &&
                     !retryResult.translatedText.isSceneContextErrorText()
@@ -5442,6 +5743,18 @@ class Translator @Inject constructor(
     private fun preparePromptText(sourceText: String): ProtectedText =
         ProtectedText(sourceText, emptyList())
 
+    private fun matchesConfiguredPlayerNameOnly(text: String, playerName: String): Boolean {
+        val normalizedPlayer = TextNormalizer.normalizeForTranslation(playerName)
+        if (normalizedPlayer.length < 2) return false
+        val strippedText = EmphasisText.plain(text)
+            .trim()
+            .trim('「', '」', '『', '』', '（', '）', '(', ')')
+            .trimEnd { it.isNameTrailingPunctuation() || it in setOf('…', '─', '—', '～', '~') }
+            .trim()
+        if (strippedText.isEmpty()) return false
+        return normalizeGlossaryCollisionKey(strippedText) == normalizeGlossaryCollisionKey(normalizedPlayer)
+    }
+
     private fun buildMatchedGlossaryEntries(
         sourceText: String,
         matchedTerms: List<TermEntity>,
@@ -5451,7 +5764,7 @@ class Translator @Inject constructor(
         useTraditionalOverrides: Boolean = false
     ): List<TranslationGlossaryEntry> {
         val cleanSourceText = EmphasisText.plain(sourceText)
-        val entries = buildList {
+        val rawEntries = buildList {
             matchedTerms.forEach { term ->
                 if (term.cnTerm.isBlank() && term.enTerm.isBlank()) return@forEach
                 val matchedForms = termProtectionCandidates(term)
@@ -5494,7 +5807,23 @@ class Translator @Inject constructor(
                     )
                 )
             }
-        }.distinctBy { normalizeForTermProtection(it.source) }
+        }
+        val entriesByKey = linkedMapOf<String, TranslationGlossaryEntry>()
+        for (entry in rawEntries) {
+            val key = normalizeForTermProtection(entry.source)
+            val existing = entriesByKey[key]
+            if (existing == null) {
+                entriesByKey[key] = entry
+            } else if (existing.target != entry.target &&
+                TranslationGlossaryBuilder.isProtectedPlayerNameEntry(entry)
+            ) {
+                entriesByKey[key] = existing.copy(
+                    collidingPlayerNameGender = existing.collidingPlayerNameGender
+                        ?: TranslationGlossaryBuilder.extractPlayerNameGenderNote(entry.note)
+                )
+            }
+        }
+        val entries = entriesByKey.values.toList()
 
         FgoLogger.debug(
             tag,
@@ -6102,6 +6431,23 @@ class Translator @Inject constructor(
         previousDialogueContexts, currentSpeaker, glossaryEntries, voiceHintContext
     )
 
+    private fun buildSceneUserPrompt(
+        name: String?,
+        dialogue: String?,
+        choices: List<String>,
+        requestVoiceHint: Boolean,
+        translateName: Boolean,
+        translateDialogue: Boolean,
+        previousDialogueContexts: List<SceneDialogueContext>,
+        currentSpeaker: String,
+        glossaryEntries: List<TranslationGlossaryEntry>,
+        voiceHintContext: VoiceHintContext?,
+        contextChoices: List<String>
+    ): String = buildGeneralSceneUserPrompt(
+        name, dialogue, choices, requestVoiceHint, translateName, translateDialogue,
+        previousDialogueContexts, currentSpeaker, glossaryEntries, voiceHintContext, contextChoices
+    )
+
     private fun buildDialogueWithVoiceHintUserPrompt(
         dialogue: String,
         voiceHintContext: VoiceHintContext,
@@ -6193,6 +6539,9 @@ class Translator @Inject constructor(
             val fields = GeneralTranslationResponseContract.parseScene(
                 obj, expectName, expectDialogue, expectedChoiceCount
             )
+            if (hasGeneralSceneExamplePlaceholder(fields)) {
+                throw IllegalArgumentException("Scene response copied example placeholder")
+            }
             return ParsedSceneResult(
                 fields.name, fields.dialogue, fields.choices,
                 if (expectVoiceHint) parseVoiceLineHint(obj["voice_hint"] ?: obj["voiceHint"], voiceHintContext) else null
@@ -6244,11 +6593,14 @@ class Translator @Inject constructor(
         currentSpeaker: String = "",
         translateAsChoices: Boolean = false,
         translateAsName: Boolean = false,
-        glossaryEntries: List<TranslationGlossaryEntry> = emptyList()
+        glossaryEntries: List<TranslationGlossaryEntry> = emptyList(),
+        sceneDialogueContext: String? = null,
+        siblingChoiceContexts: List<String> = emptyList()
     ): String {
         return buildGeneralSingleUserPrompt(
             promptBuilder, japaneseText, choiceTexts, previousDialogueContexts,
-            currentSpeaker, translateAsChoices, translateAsName, glossaryEntries
+            currentSpeaker, translateAsChoices, translateAsName, glossaryEntries,
+            sceneDialogueContext, siblingChoiceContexts
         )
     }
 
@@ -6257,10 +6609,13 @@ class Translator @Inject constructor(
         currentSpeaker: String = "",
         translateAsChoices: Boolean = false,
         glossaryEntries: List<TranslationGlossaryEntry> = emptyList(),
-        previousDialogueContexts: List<SceneDialogueContext> = emptyList()
+        previousDialogueContexts: List<SceneDialogueContext> = emptyList(),
+        sceneDialogueContext: String? = null,
+        siblingChoiceContexts: List<String> = emptyList()
     ): String {
         return buildGeneralBatchUserPrompt(
-            texts, currentSpeaker, translateAsChoices, glossaryEntries, previousDialogueContexts
+            texts, currentSpeaker, translateAsChoices, glossaryEntries, previousDialogueContexts,
+            sceneDialogueContext, siblingChoiceContexts
         )
     }
 
@@ -6286,7 +6641,7 @@ class Translator @Inject constructor(
         glossaryEntries: List<TranslationGlossaryEntry> = emptyList(),
         generalInitialMessages: List<ChatMessage>? = null,
         subtitleRowCount: Int = 0
-    ): TranslationRepairResult? {
+    ): TranslationRepairOutcome {
         val useSakuraPrompt = usesSakuraPrompt(config)
         val retryMessages = if (useSakuraPrompt) {
             val retryContext = promptBuilder.buildPromptContext(
@@ -6306,7 +6661,8 @@ class Translator @Inject constructor(
                 currentSpeaker = currentSpeaker,
                 currentSpeakerGender = currentSpeakerGender,
                 characterContextPrompt = characterContextPrompt,
-                isChoiceBatch = translateAsChoices
+                isChoiceBatch = translateAsChoices,
+                generalModel = false
             )
             val retryUserPrompt = if (cropMode) {
                 SakuraPromptBuilder.buildCropUserPrompt(
@@ -6353,13 +6709,13 @@ class Translator @Inject constructor(
             throw e
         } catch (e: Exception) {
             FgoLogger.warn(tag, "Strict retry API call failed: ${e.message}", e)
-            return null
+            return TranslationRepairOutcome.ApiFailure(e)
         }
 
         val retryRestored = restoreProtectedTranslation(
             retryRaw,
             protectedInput
-        ) ?: return null
+        ) ?: return TranslationRepairOutcome.Empty
         val retrySimplified = sanitizeModelTranslationForMode(
             normalizedText,
             retryRestored,
@@ -6368,7 +6724,7 @@ class Translator @Inject constructor(
             allowPlainLineResult = useSakuraPrompt,
             subtitleRowCount = subtitleRowCount
         )
-        if (retrySimplified.isBlank()) return null
+        if (retrySimplified.isBlank()) return TranslationRepairOutcome.Empty
         if (looksUntranslated(normalizedText, retrySimplified, playerName)) {
             logUntranslatedResult("Strict retry response", normalizedText, retrySimplified, playerName)
         }
@@ -6382,7 +6738,7 @@ class Translator @Inject constructor(
         } else {
             logUnsafeTranslationSafety("Strict retry produced unsafe result", retrySafety)
         }
-        return TranslationRepairResult(retrySimplified, retrySafety)
+        return TranslationRepairOutcome.Repaired(TranslationRepairResult(retrySimplified, retrySafety))
     }
 
     private fun logUntranslatedResult(
@@ -6423,7 +6779,13 @@ class Translator @Inject constructor(
 
         val jsonText = trimmed.substring(start, end + 1)
         val element = responseJson.parseToJsonElement(jsonText)
-        if (strictGeneral) return GeneralTranslationResponseContract.parseStrings(element, expectedCount)
+        if (strictGeneral) {
+            val parsed = GeneralTranslationResponseContract.parseStrings(element, expectedCount)
+            if (hasGeneralBatchExamplePlaceholder(parsed)) {
+                throw IllegalArgumentException("Batch response copied example placeholder")
+            }
+            return parsed
+        }
         val values = element
             .jsonArray
             .map { it.jsonPrimitive.content.trim() }
@@ -6644,12 +7006,15 @@ class Translator @Inject constructor(
         if (!response.status.isSuccess()) {
             val apiError = extractChatApiError(rawBody)
                 ?: "HTTP ${response.status.value}: ${apiResponseLogSample(rawBody, 240)}"
+            val retryAfterMillis = TranslationApiErrorPolicy.parseRetryAfterMillis(
+                response.headers[HttpHeaders.RetryAfter]
+            )
             FgoLogger.warn(
                 tag,
                 "Claude API error: status=${response.status.value}, " +
                     "message=$apiError, body=${apiResponseLogSample(rawBody)}"
             )
-            throw TranslationApiHttpException(response.status.value, apiError)
+            throw TranslationApiHttpException(response.status.value, apiError, retryAfterMillis)
         }
         FgoLogger.debug(
             tag,
@@ -6733,7 +7098,7 @@ class Translator @Inject constructor(
         useLocalTimeout: Boolean,
         sampling: EffectiveApiSampling
     ): String {
-        suspend fun executeRequest(requestSampling: EffectiveApiSampling): Pair<Int, String> {
+        suspend fun executeRequest(requestSampling: EffectiveApiSampling): Triple<Int, String, Long?> {
             val response = httpClient.post(apiBaseUrl) {
                 if (useLocalTimeout) {
                     timeout {
@@ -6770,7 +7135,10 @@ class Translator @Inject constructor(
                     }
                 )
             }
-            return response.status.value to response.bodyAsText()
+            val retryAfterMillis = TranslationApiErrorPolicy.parseRetryAfterMillis(
+                response.headers[HttpHeaders.RetryAfter]
+            )
+            return Triple(response.status.value, response.bodyAsText(), retryAfterMillis)
         }
 
         val alreadyUnsupported = rememberedUnsupportedSamplingParameters(
@@ -6779,7 +7147,7 @@ class Translator @Inject constructor(
             sampling = sampling
         )
         val initialSampling = sampling.without(alreadyUnsupported)
-        var (statusCode, rawBody) = executeRequest(initialSampling)
+        var (statusCode, rawBody, retryAfterMillis) = executeRequest(initialSampling)
         val rejectedParameters = if (allowSamplingRetry) {
             rejectedSamplingParameters(statusCode, rawBody, initialSampling)
         } else {
@@ -6804,6 +7172,7 @@ class Translator @Inject constructor(
             val fallbackResponse = executeRequest(fallbackSampling)
             statusCode = fallbackResponse.first
             rawBody = fallbackResponse.second
+            retryAfterMillis = fallbackResponse.third
         }
         if (statusCode !in 200..299) {
             val apiError = extractChatApiError(rawBody)
@@ -6814,7 +7183,7 @@ class Translator @Inject constructor(
                     "status=$statusCode, message=$apiError, " +
                     "body=${apiResponseLogSample(rawBody)}"
             )
-            throw TranslationApiHttpException(statusCode, apiError)
+            throw TranslationApiHttpException(statusCode, apiError, retryAfterMillis)
         }
         FgoLogger.debug(
             tag,
@@ -6968,6 +7337,38 @@ class Translator @Inject constructor(
         generalSpeakerGender: String = "",
         ocrCorrectionPolicy: String = "",
         punctuationSource: String = normalizedText
+    ): CacheKeyInfo = cacheKeyWithChoiceSceneContext(
+        normalizedText = normalizedText,
+        choiceTexts = choiceTexts,
+        config = config,
+        promptPolicyKey = promptPolicyKey,
+        sceneContextPolicyKey = sceneContextPolicyKey,
+        currentSpeaker = currentSpeaker,
+        characterContextCacheIdentity = characterContextCacheIdentity,
+        choiceBatch = choiceBatch,
+        glossaryFingerprint = glossaryFingerprint,
+        generalSpeakerContext = generalSpeakerContext,
+        generalSpeakerGender = generalSpeakerGender,
+        ocrCorrectionPolicy = ocrCorrectionPolicy,
+        punctuationSource = punctuationSource,
+        choiceSceneContextPolicyKey = ""
+    )
+
+    private fun cacheKeyWithChoiceSceneContext(
+        normalizedText: String,
+        choiceTexts: List<String>,
+        config: RuntimeConfig,
+        promptPolicyKey: String = "",
+        sceneContextPolicyKey: String = "",
+        currentSpeaker: String = "",
+        characterContextCacheIdentity: String = "",
+        choiceBatch: Boolean = false,
+        glossaryFingerprint: String,
+        generalSpeakerContext: String = "",
+        generalSpeakerGender: String = "",
+        ocrCorrectionPolicy: String = "",
+        punctuationSource: String = normalizedText,
+        choiceSceneContextPolicyKey: String = ""
     ): CacheKeyInfo {
         val promptVersion = translationPromptVersion(config)
         val backend = config.backend
@@ -6975,6 +7376,7 @@ class Translator @Inject constructor(
         val speakerIdentity = normalizeCurrentSpeakerContext(currentSpeaker)
         val playerIdentity = TextNormalizer.normalizeForTranslation(config.playerName)
         val genderIdentity = SettingsRepository.normalizePlayerGender(config.playerGender)
+        val general = !usesSakuraPrompt(config)
         val normalizedTargetLanguage = SettingsRepository.normalizeTargetLanguage(config.targetLanguage)
         val cacheLanguageNamespace = if (
             normalizedTargetLanguage == SettingsRepository.TARGET_LANGUAGE_ENGLISH
@@ -7006,7 +7408,7 @@ class Translator @Inject constructor(
             sceneContextPolicyKey,
             speakerIdentity,
             characterContextCacheIdentity,
-            if (choiceBatch) "choice-batch-v1" else "",
+            choiceCacheVersion(choiceBatch, general, genderIdentity),
             glossaryFingerprint,
             playerIdentity,
             genderIdentity,
@@ -7017,14 +7419,26 @@ class Translator @Inject constructor(
         if (cacheLanguageNamespace.isNotBlank()) {
             hashMaterial += cacheLanguageNamespace
         }
+        val playerCollisionCachePolicy = playerNameCollisionCacheVersion(
+            general = general,
+            playerName = playerIdentity,
+            sourceTexts = listOf(normalizedText) + choiceTexts,
+            glossaryFingerprint = glossaryFingerprint
+        )
+        if (playerCollisionCachePolicy.isNotEmpty()) {
+            hashMaterial += playerCollisionCachePolicy
+        }
+        if (choiceSceneContextPolicyKey.isNotEmpty()) {
+            hashMaterial += choiceSceneContextPolicyKey
+        }
         val effectiveHashMaterial = extendGeneralPromptCacheMaterial(
             hashMaterial,
-            general = !usesSakuraPrompt(config),
+            general = general,
             resolvedSpeaker = normalizeCurrentSpeakerContext(generalSpeakerContext),
             speakerGender = normalizeCharacterGender(generalSpeakerGender),
             targetLanguage = normalizedTargetLanguage,
             traditionalGlossaryIdentity = if (usesTraditionalGlossaryOverrides(
-                normalizedTargetLanguage, !usesSakuraPrompt(config))) traditionalGlossary().cacheIdentity else "",
+                normalizedTargetLanguage, general)) traditionalGlossary().cacheIdentity else "",
             referenceMarkSources = listOf(normalizedText) + choiceTexts
         )
         val finalHashMaterial = extendChinesePostprocessingCacheMaterial(

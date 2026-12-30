@@ -1,13 +1,17 @@
 package com.fgogotran.translation
 
+import com.fgogotran.text.EmphasisRange
+import com.fgogotran.text.EmphasisText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class GeneralTranslationResponseContractTest {
     private val hintContext = VoiceHintContext(
@@ -172,6 +176,135 @@ class GeneralTranslationResponseContractTest {
         }""")
         assertEquals("台詞。", GeneralTranslationResponseContract.parseScene(response, false, true, 0).dialogue)
         assertNull(parseVoiceLineHint(response["voice_hint"], hintContext))
+    }
+
+    @Test
+    fun `scene prompt example shape always satisfies the scene response contract`() {
+        val sampleChoices = listOf("そうしよう", "危なくないかな？", "もう少し様子を見よう")
+        for (name in listOf(null, "マシュ")) {
+            for (translateName in listOf(false, true)) {
+                for (dialogue in listOf(null, "待って！")) {
+                    for (translateDialogue in listOf(false, true)) {
+                        for (choiceCount in 0..3) {
+                            for (requestVoiceHint in listOf(false, true)) {
+                                val choices = sampleChoices.take(choiceCount)
+                                val prompt = buildGeneralSceneUserPrompt(
+                                    name = name,
+                                    dialogue = dialogue,
+                                    choices = choices,
+                                    requestVoiceHint = requestVoiceHint,
+                                    translateName = translateName,
+                                    translateDialogue = translateDialogue,
+                                    voiceHintContext = hintContext.takeIf { requestVoiceHint }
+                                )
+                                val exampleLine = prompt.lineSequence()
+                                    .single { it.startsWith("Example shape: ") }
+                                    .removePrefix("Example shape: ")
+                                val exampleObj = sceneObject(exampleLine)
+                                val expectName = translateName && name != null
+                                val expectDialogue = translateDialogue && dialogue != null
+                                val expectedKeys = if (requestVoiceHint) {
+                                    setOf("name", "dialogue", "choices", "voice_hint")
+                                } else {
+                                    setOf("name", "dialogue", "choices")
+                                }
+                                assertEquals(expectedKeys, exampleObj.keys)
+                                val parsed = GeneralTranslationResponseContract.parseScene(
+                                    exampleObj,
+                                    expectName = expectName,
+                                    expectDialogue = expectDialogue,
+                                    expectedChoiceCount = choiceCount
+                                )
+                                assertEquals(if (expectName) "translated name" else null, parsed.name)
+                                assertEquals(if (expectDialogue) "translated dialogue" else null, parsed.dialogue)
+                                assertEquals((1..choiceCount).map { "translated choice $it" }, parsed.choices)
+                                if (requestVoiceHint) {
+                                    assertNull(parseVoiceLineHint(exampleObj["voice_hint"], hintContext))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `placeholder guard catches copied example values without flagging normal translations`() {
+        assertTrue(hasGeneralSceneExamplePlaceholder(GeneralSceneTextFields("translated name", null, emptyList())))
+        assertTrue(hasGeneralSceneExamplePlaceholder(GeneralSceneTextFields(null, "Translated Dialogue", emptyList())))
+        assertTrue(hasGeneralSceneExamplePlaceholder(GeneralSceneTextFields(null, null, listOf("好", "translated choice 2"))))
+        assertFalse(hasGeneralSceneExamplePlaceholder(GeneralSceneTextFields("瑪修", "就這麼辦。", listOf("不會有危險吧？"))))
+        assertFalse(hasGeneralSceneExamplePlaceholder(GeneralSceneTextFields("Name", "A translated choice for now.", listOf("Choice 1"))))
+    }
+
+    @Test
+    fun `context-only dialogue and sibling choices preserve speaker isolation and exact choice count`() {
+        val prompt = buildGeneralSceneUserPrompt(
+            name = null,
+            dialogue = "接触を試みますか？",
+            choices = listOf("危なくないかな？"),
+            requestVoiceHint = false,
+            translateName = false,
+            translateDialogue = false,
+            currentSpeaker = "瑪修 (JP: マシュ)",
+            contextChoices = listOf("そうしよう")
+        )
+        assertTrue(prompt.contains("Scene speaker (reference only):"))
+        assertFalse(prompt.contains("Use this identity only for voice and register of the current dialogue"))
+        assertTrue(prompt.contains("Dialogue JP (context only):\n接触を試みますか？"))
+        assertTrue(prompt.contains("Other player choices on this screen (context only; do not translate):\n1. そうしよう"))
+        assertTrue(prompt.contains("Player choices JP (translate):\n1. 危なくないかな？"))
+        val exampleLine = prompt.lineSequence()
+            .single { it.startsWith("Example shape: ") }
+            .removePrefix("Example shape: ")
+        assertEquals(
+            GeneralSceneTextFields(null, null, listOf("translated choice 1")),
+            GeneralTranslationResponseContract.parseScene(sceneObject(exampleLine), false, false, 1)
+        )
+    }
+
+    @Test
+    fun `choice scene context cache key isolates dialogue and siblings only for general choices`() {
+        val base = choiceSceneContextCacheVersion(true, true, "接触を試みますか？", listOf("危なくないかな？"))
+        val withEmphasis = choiceSceneContextCacheVersion(
+            true,
+            true,
+            EmphasisText.encode("接触を試みますか？", listOf(EmphasisRange(0, 2))),
+            listOf("危なくないかな？")
+        )
+        val differentDialogue = choiceSceneContextCacheVersion(true, true, "引き返しますか？", listOf("危なくないかな？"))
+        val differentSibling = choiceSceneContextCacheVersion(true, true, "接触を試みますか？", listOf("ここで待つ"))
+
+        assertTrue(base.startsWith("choice-scene-ctx-v1:"))
+        assertEquals(base, withEmphasis)
+        assertTrue(base != differentDialogue)
+        assertTrue(base != differentSibling)
+        assertEquals("", choiceSceneContextCacheVersion(false, true, "接触を試みますか？", listOf("危なくないかな？")))
+        assertEquals("", choiceSceneContextCacheVersion(true, false, "接触を試みますか？", listOf("危なくないかな？")))
+        assertEquals("", choiceSceneContextCacheVersion(true, true, null, emptyList()))
+    }
+
+    @Test
+    fun `batch prompt example shape satisfies array contract and guards copied placeholders`() {
+        val sample = listOf("そうしよう", "危なくないかな？", "もう少し待つ", "了解")
+        for (asChoices in listOf(false, true)) {
+            for (count in 1..sample.size) {
+                val prompt = buildGeneralBatchUserPrompt(sample.take(count), translateAsChoices = asChoices)
+                val exampleLine = prompt.lineSequence()
+                    .single { it.startsWith("Example shape: ") }
+                    .removePrefix("Example shape: ")
+                val parsed = GeneralTranslationResponseContract.parseStrings(
+                    Json.parseToJsonElement(exampleLine),
+                    expectedCount = count
+                )
+                assertEquals((1..count).map { "translated item $it" }, parsed)
+                assertTrue(hasGeneralBatchExamplePlaceholder(parsed))
+            }
+        }
+        assertTrue(hasGeneralBatchExamplePlaceholder(listOf("好的", "Translated Item 2")))
+        assertFalse(hasGeneralBatchExamplePlaceholder(listOf("就這麼辦。", "不會有危險吧？")))
+        assertFalse(hasGeneralBatchExamplePlaceholder(listOf("I translated item 1 yesterday.")))
     }
 
     private fun parseScene(

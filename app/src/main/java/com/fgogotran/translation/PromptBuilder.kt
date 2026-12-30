@@ -95,6 +95,20 @@ internal fun StringBuilder.appendGeneralTranslationGlossarySection(
                 playerNames.joinToString("\n")
         )
     }
+    val collidingPlayerNames = TranslationGlossaryBuilder.collidingPlayerNameEntries(entries)
+    if (collidingPlayerNames.isNotEmpty()) {
+        appendPromptSectionText(
+            "Player-name collisions (decide from context):\n" +
+                collidingPlayerNames.joinToString("\n") { entry ->
+                    val role = listOf(entry.collidingPlayerNameGender.orEmpty(), "configured player name")
+                        .filter(String::isNotBlank)
+                        .joinToString("; ")
+                    "${entry.source} ($role): copy verbatim as ${entry.source} when addressing or " +
+                        "referring to the player/Master; use ${entry.target} when referring to the " +
+                        "FGO character/term."
+                }
+        )
+    }
 }
 
 internal fun renderNumberedPromptItems(items: List<String>): String = items
@@ -250,10 +264,10 @@ class PromptBuilder @Inject constructor() {
         private val namePluralZuCandidatePattern =
             Regex("""[\p{IsHan}\u3040-\u30FF\uFF66-\uFF9DA-Za-z0-9・ー]ズ(?![\u30A0-\u30FF\uFF66-\uFF9Dー])""")
         private val benefactiveAuxPattern = Regex(
-            """(?:て|で)(?:く(?:れ|ださ)|もら(?:う|っ|え)|いただ(?:く|い|け)|あげ|や(?:る|っ|ろ))"""
+            """(?:て|で)(?:く(?:れ|ださ)|もら(?:う|っ|え|い)|いただ(?:く|い|け|き)|あげ|や(?:る|っ|ろ))"""
         )
         private val passiveCausativeAuxPattern = Regex(
-            """(?:させられ|せられ|させ|され|られ)(?:る|た|て|ない|なかった|ず|そう|よう|ている|ていた|ます|ません)"""
+            """(?:させられ|せられ|させ|され|られ)(?:る|た|て|ない|なかった|ぬ|ん(?=[、,。．.…─—！？!?「」『』（）()\sぞよなねかだわ]|$)|ず|そう|よう|ま(?:す|せん|し)|れば|ろ|よ|つつ|ながら|(?=[、,。．.…─—！？!?「」『』（）()\s]|$))"""
         )
         /**
          * These blocks are intentionally assembled in a stable order and
@@ -495,7 +509,8 @@ class PromptBuilder @Inject constructor() {
         currentSpeakerGender: String = "",
         characterContextPrompt: String = "",
         isChoiceBatch: Boolean = false,
-        promptProfile: TranslationPromptProfile = TranslationPromptProfile.GENERAL
+        promptProfile: TranslationPromptProfile = TranslationPromptProfile.GENERAL,
+        generalModel: Boolean = true
     ): PromptContext {
         val isBattleSubtitle = promptProfile == TranslationPromptProfile.BATTLE_SUBTITLE
         val isSpokenSubtitle = promptProfile == TranslationPromptProfile.DIALOGUE_SUBTITLE
@@ -520,7 +535,8 @@ class PromptBuilder @Inject constructor() {
             playerRuleText.contains(cleanPlayerName)
         val relevantPlayerGender = SettingsRepository.normalizePlayerGender(playerGender)
             .takeIf {
-                !isBattleSubtitle && !isChoiceBatch &&
+                // A player choice excludes the scene speaker, but can still mention the Master.
+                !isBattleSubtitle && (!isChoiceBatch || generalModel) &&
                     (hasMasterWord || needsPlayerNameRule)
             }
             ?: SettingsRepository.DEFAULT_PLAYER_GENDER

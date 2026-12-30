@@ -59,16 +59,19 @@ class GlossaryOcrTranslationIntegrationTest {
     private val requests = mutableListOf<String>()
     private val answers = ArrayDeque<String>()
     private val rawAnswers = ArrayDeque<String>()
+    private val scriptedResponses = ArrayDeque<Triple<HttpStatusCode, String, String?>>()
+    private val recordedRetryDelays = mutableListOf<Long>()
     private var responseStatus = HttpStatusCode.OK
     private val sentRequests = mutableListOf<HttpRequestData>()
     private val nikitich = CharacterNameEntity(jpName = "ニキチッチ", cnName = "尼基季奇", enName = "Nikitich", gender = "女性")
     private val nobbu = CharacterNameEntity(jpName = "ノッブ", cnName = "阿信", enName = "Nobu")
     private val uOlga = CharacterNameEntity(jpName = "Ｕ－オルガマリー", cnName = "U－奥尔加玛丽", enName = "U-Olga Marie")
+    private val illya = CharacterNameEntity(jpName = "イリヤ", cnName = "伊莉雅", enName = "Illya", gender = "女性")
 
     @Before fun setup() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val local = dao(LocalGlossaryDao::class.java, emptyList<Any>())
-        val terms = dao(TermDao::class.java, listOf(nikitich, nobbu, uOlga))
+        val terms = dao(TermDao::class.java, listOf(nikitich, nobbu, uOlga, illya))
         settings = SettingsRepository(app, local)
         settings.saveApiSettings(settings.recommendedApiProfile("deepseek").copy(
             apiKey = "offline-fixture-only", model = "deepseek-chat"
@@ -86,6 +89,17 @@ class GlossaryOcrTranslationIntegrationTest {
             override suspend fun execute(data: HttpRequestData): HttpResponseData {
                 requests += (data.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()
                 sentRequests += data
+                val scripted = scriptedResponses.removeFirstOrNull()
+                if (scripted != null) {
+                    val headers = HeadersBuilder().apply {
+                        append(HttpHeaders.ContentType, "application/json")
+                        scripted.third?.let { append(HttpHeaders.RetryAfter, it) }
+                    }.build()
+                    return HttpResponseData(
+                        scripted.first, GMTDate(), headers,
+                        HttpProtocolVersion.HTTP_1_1, ByteReadChannel(scripted.second), callContext()
+                    )
+                }
                 check(answers.isNotEmpty() || rawAnswers.isNotEmpty()) { "Unexpected API request: ${requests.last()}" }
                 val response = rawAnswers.removeFirstOrNull()
                     ?: """{"choices":[{"message":{"content":${Json.encodeToString(answers.removeFirst())}},"finish_reason":"stop"}]}"""
@@ -97,9 +111,15 @@ class GlossaryOcrTranslationIntegrationTest {
         val field = Translator::class.java.getDeclaredField("httpClient").apply { isAccessible = true }
         (field.get(translator) as HttpClient).close()
         field.set(translator, client)
+        translator.retryDelayAction = { recordedRetryDelays += it }
     }
 
-    @After fun close() {
+    @After fun close() = runBlocking {
+        if (::settings.isInitialized) {
+            settings.setPlayerProfile("", SettingsRepository.DEFAULT_PLAYER_GENDER)
+            settings.setTargetLanguage("zh-Hans")
+            settings.setCacheEnabled(true)
+        }
         if (::translator.isInitialized) (Translator::class.java.getDeclaredField("httpClient")
             .apply { isAccessible = true }.get(translator) as HttpClient).close()
         if (::db.isInitialized) db.close()
@@ -399,6 +419,314 @@ class GlossaryOcrTranslationIntegrationTest {
         assertEquals("二キチッチはお茶を飲む。", input.dialogue)
     }
 
+    @Test(timeout = 30_000) fun choiceTitleTracksPlayerAcrossBatchSceneRepairAndCache() = runBlocking {
+        val choices = listOf("マスターとして頑張る", "もう少し考える")
+        val batch = SceneTranslateInput(null, null, choices)
+        settings.setCacheEnabled(true)
+        for (target in listOf("zh-Hans", "zh-Hant", "en")) {
+            settings.setTargetLanguage(target)
+            val english = target == "en"
+            val first = if (english) "I will do my best as Master." else "我会尽御主的本分。"
+            val second = if (english) "Give me a moment." else "再想一下。"
+            val scene = batch.copy(previousDialogueContexts = listOf(
+                SceneDialogueContext(null, null, "どうしますか？",
+                    if (english) "What will you do?" else "怎么办？", target, "previous")
+            ))
+            for (gender in listOf("female", "male")) {
+                settings.setPlayerProfile("九条京香", gender)
+                val before = requests.size
+                answers += Json.encodeToString(listOf(first, second))
+                val fresh = translator.translateScene(batch)
+                assertTrue(fresh.choices.all { !it.cached && !it.isFailure })
+                assertTrue(translator.translateScene(batch).choices.all { it.cached })
+                assertEquals(before + 1, requests.size)
+
+                // Echoing Japanese in one field forces the real single-choice repair path.
+                answers += Json.encodeToString(mapOf("choices" to listOf(choices.first(), second)))
+                answers += first
+                val repaired = translator.translateScene(scene)
+                assertEquals(fresh.choices.map { it.translatedText }, repaired.choices.map { it.translatedText })
+                assertEquals(before + 3, requests.size)
+                val prompts = requests.drop(before).map { body ->
+                    Json.parseToJsonElement(body).jsonObject.getValue("messages").jsonArray.last()
+                        .jsonObject.getValue("content").jsonPrimitive.content
+                }
+                assertContains(prompts[0], "Current Japanese rows:")
+                assertContains(prompts[1], "Current scene:")
+                assertContains(prompts[2], "Current Japanese:")
+                val expected = if (english) "Master #$gender;" else
+                    if (gender == "female") "御主 #女性；" else "御主 #男性；"
+                prompts.forEach { assertContains(it, "マスター->$expected") }
+            }
+        }
+    }
+
+    @Test(timeout = 30_000) fun sceneExampleMatchesRequestedFieldsAndRejectsCopiedPlaceholder() = runBlocking {
+        settings.setTargetLanguage("zh-Hant")
+        val scene = SceneTranslateInput(
+            name = null,
+            dialogue = null,
+            choices = listOf("そうしよう", "危なくないかな？"),
+            previousDialogueContexts = listOf(
+                SceneDialogueContext(null, null, "接触を試みますか？", "要試著接觸嗎？", "zh-Hant", "previous")
+            )
+        )
+        val before = requests.size
+        answers += """{"name":null,"dialogue":null,"choices":["translated choice 1","translated choice 2"]}"""
+        answers += """["就這麼辦。", "不會有危險吧？"]"""
+
+        val result = translator.translateScene(scene)
+        assertEquals(listOf("就這麼辦。", "不會有危險吧？"), result.choices.map { it.translatedText })
+        assertTrue(result.choices.all { !it.isFailure })
+        assertEquals(before + 2, requests.size)
+        val firstPrompt = Json.parseToJsonElement(requests[before]).jsonObject
+            .getValue("messages").jsonArray.last()
+            .jsonObject.getValue("content").jsonPrimitive.content
+        assertContains(
+            firstPrompt,
+            """Example shape: {"name":null,"dialogue":null,"choices":["translated choice 1","translated choice 2"]}"""
+        )
+    }
+
+    @Test(timeout = 30_000) fun collidingPlayerNameReachesGeneralPromptAndBypassesBlindDialogueShortcut() = runBlocking {
+        settings.setPlayerProfile("イリヤ", "female")
+        for (target in listOf("zh-Hans", "zh-Hant", "en")) {
+            settings.setTargetLanguage(target)
+            val english = target == "en"
+            val official = if (english) "Illya" else "伊莉雅"
+            val reply = when (target) {
+                "en" -> "イリヤ, you decide."
+                "zh-Hant" -> "イリヤ，由你決定。"
+                else -> "イリヤ，由你决定。"
+            }
+
+            val before = requests.size
+            answers += reply
+            val dialogue = translator.translate("イリヤ、君が決めてくれ。")
+            assertFalse(dialogue.isFailure)
+            assertEquals(reply, dialogue.translatedText)
+            assertEquals(before + 1, requests.size, "Preserving colliding player name must not trigger kana-leak retry")
+            val userPrompt = Json.parseToJsonElement(requests[before]).jsonObject
+                .getValue("messages").jsonArray.last()
+                .jsonObject.getValue("content").jsonPrimitive.content
+            assertContains(userPrompt, "イリヤ->$official")
+            assertContains(userPrompt, "Player-name collisions (decide from context):")
+            assertContains(userPrompt, "copy verbatim as イリヤ when addressing or referring to the player/Master")
+            assertFalse(userPrompt.contains("Protected player names"))
+
+            // Bare colliding dialogue bypasses blind exact-DB shortcut so LLM can use context.
+            val beforeBare = requests.size
+            val bareReply = if (english) "イリヤ!" else "イリヤ！"
+            answers += bareReply
+            val bare = translator.translate("イリヤ！")
+            assertEquals(bareReply, bare.translatedText)
+            assertEquals(beforeBare + 1, requests.size)
+
+            // Speaker name-box still resolves official character name directly from character DB.
+            val beforeNameBox = requests.size
+            answers += if (english) "Hello." else "你好。"
+            val scene = translator.translateScene(SceneTranslateInput("イリヤ", "こんにちは。", emptyList()))
+            assertEquals(official, scene.name?.translatedText)
+            assertEquals("character-db", scene.name?.backend)
+            assertEquals(beforeNameBox + 1, requests.size)
+        }
+    }
+
+    @Test(timeout = 30_000) fun choiceSceneKeepsCachedDialogueSiblingContextAndScopedCache() = runBlocking {
+        settings.setTargetLanguage("zh-Hant")
+        settings.setCacheEnabled(true)
+
+        // Frame 1: dialogue appears and gets cached.
+        val beforeFrame1 = requests.size
+        answers += "要試著接觸嗎？"
+        val frame1 = translator.translateScene(SceneTranslateInput("ニキチッチ", "接触を試みますか？", emptyList()))
+        assertEquals("要試著接觸嗎？", frame1.dialogue?.translatedText)
+        assertFalse(frame1.dialogue!!.cached)
+        assertEquals(beforeFrame1 + 1, requests.size)
+
+        // Frame 2: choices appear over the same cached dialogue; choice 1 echoes JP to test repair context too.
+        val frame2Input = SceneTranslateInput("ニキチッチ", "接触を試みますか？", listOf("そうしよう", "危なくないかな？"))
+        val beforeFrame2 = requests.size
+        answers += """{"name":null,"dialogue":null,"choices":["就這麼辦。","危なくないかな？"]}"""
+        answers += "不會有危險吧？"
+        val frame2 = translator.translateScene(frame2Input)
+        assertTrue(frame2.dialogue!!.cached)
+        assertEquals(listOf("就這麼辦。", "不會有危險吧？"), frame2.choices.map { it.translatedText })
+        assertEquals(beforeFrame2 + 2, requests.size)
+
+        val sceneReqMessages = Json.parseToJsonElement(requests[beforeFrame2]).jsonObject.getValue("messages").jsonArray
+        val sceneSystemPrompt = sceneReqMessages[0].jsonObject.getValue("content").jsonPrimitive.content
+        val sceneUserPrompt = sceneReqMessages.last().jsonObject.getValue("content").jsonPrimitive.content
+        assertFalse(sceneSystemPrompt.contains("Current speaker gender"), "NPC speaker gender must not leak to choice-only prompt")
+        assertContains(sceneUserPrompt, "Scene speaker (reference only):")
+        assertContains(sceneUserPrompt, "Dialogue JP (context only):\n接触を試みますか？")
+        assertContains(sceneUserPrompt, "Player choices JP (translate):\n1. そうしよう\n2. 危なくないかな？")
+
+        val repairUserPrompt = Json.parseToJsonElement(requests[beforeFrame2 + 1]).jsonObject
+            .getValue("messages").jsonArray.last().jsonObject.getValue("content").jsonPrimitive.content
+        assertContains(repairUserPrompt, "Current scene (context only; do not translate):")
+        assertContains(repairUserPrompt, "Dialogue JP:\n接触を試みますか？")
+        assertContains(repairUserPrompt, "Other player choices JP:\n1. そうしよう")
+        assertContains(repairUserPrompt, "Current Japanese:\n危なくないかな？")
+
+        // Repeat Frame 2: dialogue and BOTH choices (including the repaired one) must hit cache.
+        val repeatFrame2 = translator.translateScene(frame2Input)
+        assertTrue(repeatFrame2.dialogue!!.cached)
+        assertTrue(repeatFrame2.choices.all { it.cached })
+        assertEquals(listOf("就這麼辦。", "不會有危險吧？"), repeatFrame2.choices.map { it.translatedText })
+        assertEquals(beforeFrame2 + 2, requests.size)
+
+        // Partial choice cache hit: evict only choice 2 so choice 1 stays cached and becomes context-only.
+        db.openHelper.writableDatabase.execSQL("DELETE FROM translation_cache WHERE jp_text = ?", arrayOf("危なくないかな？"))
+        val memCacheField = Translator::class.java.getDeclaredField("memoryTranslationCache").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        (memCacheField.get(translator) as MutableMap<String, *>).clear()
+        val beforePartial = requests.size
+        answers += """{"name":null,"dialogue":null,"choices":["不會太危險嗎？"]}"""
+        val partial = translator.translateScene(frame2Input)
+        assertTrue(partial.dialogue!!.cached)
+        assertTrue(partial.choices[0].cached)
+        assertFalse(partial.choices[1].cached)
+        assertEquals(listOf("就這麼辦。", "不會太危險嗎？"), partial.choices.map { it.translatedText })
+        assertEquals(beforePartial + 1, requests.size)
+        val partialUserPrompt = Json.parseToJsonElement(requests[beforePartial]).jsonObject
+            .getValue("messages").jsonArray.last().jsonObject.getValue("content").jsonPrimitive.content
+        assertContains(partialUserPrompt, "Dialogue JP (context only):\n接触を試みますか？")
+        assertContains(partialUserPrompt, "Other player choices on this screen (context only; do not translate):\n1. そうしよう")
+        assertContains(partialUserPrompt, """Example shape: {"name":null,"dialogue":null,"choices":["translated choice 1"]}""")
+
+        // Frame 3: different on-screen dialogue with the same short choice "そうしよう" must NOT reuse Frame 2's cache.
+        val beforeFrame3 = requests.size
+        answers += """{"name":null,"dialogue":"要撤退嗎？","choices":["好，就撤退吧。","再觀察一下。"]}"""
+        val frame3 = translator.translateScene(
+            SceneTranslateInput("ニキチッチ", "引き返しますか？", listOf("そうしよう", "もう少し待つ"))
+        )
+        assertFalse(frame3.choices[0].cached)
+        assertEquals("好，就撤退吧。", frame3.choices[0].translatedText)
+        assertEquals(beforeFrame3 + 1, requests.size)
+    }
+
+    @Test(timeout = 30_000) fun authAndQuotaFailuresStopImmediatelyWithIsAuthFailureAcrossSingleBatchAndScene() = runBlocking {
+        settings.setCacheEnabled(false)
+        for (status in listOf(401, 402, 403)) {
+            val httpStatus = HttpStatusCode.fromValue(status)
+            val body = """{"error":{"message":"auth-$status"}}"""
+
+            val beforeSingle = requests.size
+            scriptedResponses += Triple(httpStatus, body, null)
+            val single = translator.translate("準備はいいですか？")
+            assertTrue(single.isFailure)
+            assertTrue(single.isAuthFailure, "single HTTP $status must flag isAuthFailure")
+            assertEquals(beforeSingle + 1, requests.size, "single HTTP $status must not retry")
+
+            val beforeBatch = requests.size
+            scriptedResponses += Triple(httpStatus, body, null)
+            val batch = translator.translateBatch(listOf("そうしよう", "もう少し待つ"), translateAsChoices = true)
+            assertTrue(batch.all { it.isFailure && it.isAuthFailure })
+            assertEquals(beforeBatch + 1, requests.size, "batch HTTP $status must not retry or fan out")
+
+            val beforeScene = requests.size
+            scriptedResponses += Triple(httpStatus, body, null)
+            val scene = translator.translateScene(
+                SceneTranslateInput(null, "接触を試みますか？", listOf("そうしよう", "危なくないかな？"))
+            )
+            assertTrue(scene.dialogue!!.isFailure && scene.dialogue!!.isAuthFailure)
+            assertTrue(scene.choices.all { it.isFailure && it.isAuthFailure })
+            assertEquals(beforeScene + 1, requests.size, "scene HTTP $status must not retry or fan out")
+        }
+    }
+
+    @Test(timeout = 30_000) fun rateLimitAndServerErrorsUseBoundedBackoffWithoutBatchOrSceneFanOut() = runBlocking {
+        settings.setCacheEnabled(false)
+
+        // 1) 429 with short Retry-After on 3 choices: retries the SAME batch once after 2000ms and recovers.
+        recordedRetryDelays.clear()
+        val beforeRecover = requests.size
+        scriptedResponses += Triple(HttpStatusCode.TooManyRequests, """{"error":{"message":"rate limited"}}""", "2")
+        answers += """["好，就這麼辦。","再想想。","先撤退。"]"""
+        val recovered = translator.translateBatch(
+            listOf("そうしよう", "もう少し考える", "撤退しよう"),
+            translateAsChoices = true
+        )
+        assertEquals(listOf("好，就这么办。", "再想想。", "先撤退。"), recovered.map { it.translatedText })
+        assertEquals(beforeRecover + 2, requests.size)
+        assertEquals(listOf(2_000L), recordedRetryDelays)
+
+        // 2) 429 with long Retry-After (30s) on 3 choices: fails fast in 1 request, never 7 requests or 30s block.
+        recordedRetryDelays.clear()
+        val beforeLongWait = requests.size
+        scriptedResponses += Triple(HttpStatusCode.TooManyRequests, """{"error":{"message":"wait 30s"}}""", "30")
+        val longWait = translator.translateBatch(
+            listOf("そうしよう", "もう少し考える", "撤退しよう"),
+            translateAsChoices = true
+        )
+        assertTrue(longWait.all { it.isFailure && !it.isAuthFailure })
+        assertEquals(beforeLongWait + 1, requests.size)
+        assertTrue(recordedRetryDelays.isEmpty())
+
+        // 3) Persistent 503 on 3 choices: retries same batch at most once (2 calls total, NOT 7).
+        recordedRetryDelays.clear()
+        val before503 = requests.size
+        scriptedResponses += Triple(HttpStatusCode.ServiceUnavailable, """{"error":{"message":"down-1"}}""", null)
+        scriptedResponses += Triple(HttpStatusCode.ServiceUnavailable, """{"error":{"message":"down-2"}}""", null)
+        val serverDown = translator.translateBatch(
+            listOf("そうしよう", "もう少し考える", "撤退しよう"),
+            translateAsChoices = true
+        )
+        assertTrue(serverDown.all { it.isFailure })
+        assertEquals(before503 + 2, requests.size)
+        assertEquals(listOf(400L), recordedRetryDelays)
+
+        // 4) Strict repair stops immediately on HTTP 401 instead of firing attempt 3.
+        recordedRetryDelays.clear()
+        val beforeRepair = requests.size
+        scriptedResponses += Triple(
+            HttpStatusCode.OK,
+            """{"choices":[{"message":{"content":"このまま進むしかない。"},"finish_reason":"stop"}]}""",
+            null
+        )
+        scriptedResponses += Triple(HttpStatusCode.Unauthorized, """{"error":{"message":"bad key during repair"}}""", null)
+        val repaired = translator.translate("このまま進むしかない。")
+        assertFalse(repaired.trustedForContext)
+        assertEquals(beforeRepair + 2, requests.size, "repair must stop immediately on HTTP 401")
+        assertTrue(recordedRetryDelays.isEmpty())
+
+        // 5) Format error on structured scene STILL splits into field-scoped fallbacks and recovers.
+        recordedRetryDelays.clear()
+        val beforeFormat = requests.size
+        answers += """{"name":null,"dialogue":"接触を試みますか？","choices":[]}""" // wrong choice count -> FORMAT_OR_CONTRACT
+        answers += "要试着接触吗？"
+        answers += """["就这么办。","不会有危险吧？"]"""
+        val formatRecovered = translator.translateScene(
+            SceneTranslateInput(null, "接触を試みますか？", listOf("そうしよう", "危なくないかな？"))
+        )
+        assertEquals("要试着接触吗？", formatRecovered.dialogue?.translatedText)
+        assertEquals(listOf("就这么办。", "不会有危险吧？"), formatRecovered.choices.map { it.translatedText })
+        assertEquals(beforeFormat + 3, requests.size)
+        assertTrue(recordedRetryDelays.isEmpty())
+    }
+
+    @Test(timeout = 30_000) fun batchChoicePromptIncludesDynamicExampleAndRejectsCopiedPlaceholder() = runBlocking {
+        settings.setTargetLanguage("zh-Hant")
+        settings.setCacheEnabled(false)
+        val before = requests.size
+        answers += """["translated item 1","translated item 2"]"""
+        answers += "作為御主好好努力"
+        answers += "再多想想"
+
+        val result = translator.translateBatch(
+            listOf("マスターとして頑張る", "もう少し考える"),
+            translateAsChoices = true
+        )
+        assertEquals(listOf("作為御主好好努力", "再多想想"), result.map { it.translatedText })
+        assertTrue(result.all { !it.isFailure })
+        assertEquals(before + 3, requests.size)
+        val batchUserPrompt = Json.parseToJsonElement(requests[before]).jsonObject
+            .getValue("messages").jsonArray.last()
+            .jsonObject.getValue("content").jsonPrimitive.content
+        assertContains(batchUserPrompt, """Example shape: ["translated item 1","translated item 2"]""")
+    }
+
     @Test(timeout = 30_000) fun singleAndBatchRequestsUseCorrectedSourceAndCorrectedCacheOnRepeat() = runBlocking {
         answers += "尼基季奇喝茶。"
         val first = translator.translate("二キチッチはお茶を飲む。")
@@ -528,6 +856,7 @@ class GlossaryOcrTranslationIntegrationTest {
     private fun <T : Any> dao(type: Class<T>, names: List<Any>): T = requireNotNull(type.cast(Proxy.newProxyInstance(
         type.classLoader, arrayOf(type)
     ) { _, method, _ -> when (method.name) {
+        "deleteCharacterName", "upsertCharacterName" -> Unit
         "getAllCharacterNames" -> names
         "getAllTerms" -> emptyList<TermEntity>()
         else -> error("Unexpected DAO call ${method.name}")

@@ -63,6 +63,28 @@ private fun buildGeneralCurrentSpeakerContext(
     }
 }
 
+private fun StringBuilder.appendGeneralChoiceSceneContext(
+    sceneDialogueContext: String?,
+    siblingChoiceContexts: List<String>
+) {
+    val cleanDialogue = sceneDialogueContext?.trim().orEmpty()
+    val cleanSiblings = siblingChoiceContexts.map(String::trim).filter(String::isNotBlank)
+    if (cleanDialogue.isEmpty() && cleanSiblings.isEmpty()) return
+    appendPromptSectionText(
+        buildString {
+            appendLine("Current scene (context only; do not translate):")
+            if (cleanDialogue.isNotEmpty()) {
+                appendLine("Dialogue JP:")
+                appendLine(cleanDialogue)
+            }
+            if (cleanSiblings.isNotEmpty()) {
+                appendLine("Other player choices JP:")
+                append(renderNumberedPromptItems(cleanSiblings))
+            }
+        }.trim()
+    )
+}
+
 internal fun buildGeneralSingleUserPrompt(
     promptBuilder: PromptBuilder,
     japaneseText: String,
@@ -71,13 +93,18 @@ internal fun buildGeneralSingleUserPrompt(
     currentSpeaker: String = "",
     translateAsChoices: Boolean = false,
     translateAsName: Boolean = false,
-    glossaryEntries: List<TranslationGlossaryEntry> = emptyList()
+    glossaryEntries: List<TranslationGlossaryEntry> = emptyList(),
+    sceneDialogueContext: String? = null,
+    siblingChoiceContexts: List<String> = emptyList()
 ): String {
     val basePrompt = if (translateAsName || translateAsChoices) {
         buildString {
             appendGeneralTranslationGlossarySection(glossaryEntries)
             appendGeneralReferenceMarkSection(listOf(japaneseText))
             appendGeneralEmphasisSection(listOf(japaneseText))
+            if (translateAsChoices) {
+                appendGeneralChoiceSceneContext(sceneDialogueContext, siblingChoiceContexts)
+            }
             appendPromptSection("current_japanese", japaneseText)
         }
     } else {
@@ -97,12 +124,33 @@ internal fun buildGeneralSingleUserPrompt(
     }
 }
 
+private const val BATCH_EXAMPLE_ITEM_PREFIX = "translated item "
+private val BATCH_EXAMPLE_ITEM_PATTERN =
+    Regex("""^translated item [1-9]\d*$""", RegexOption.IGNORE_CASE)
+
+internal fun buildGeneralBatchResponseExample(itemCount: Int): String {
+    require(itemCount >= 0) { "Batch example item count must not be negative" }
+    return buildString {
+        append('[')
+        for (index in 1..itemCount) {
+            if (index > 1) append(',')
+            append("\"$BATCH_EXAMPLE_ITEM_PREFIX$index\"")
+        }
+        append(']')
+    }
+}
+
+internal fun hasGeneralBatchExamplePlaceholder(items: List<String>): Boolean =
+    items.any(BATCH_EXAMPLE_ITEM_PATTERN::matches)
+
 internal fun buildGeneralBatchUserPrompt(
     texts: List<String>,
     currentSpeaker: String = "",
     translateAsChoices: Boolean = false,
     glossaryEntries: List<TranslationGlossaryEntry> = emptyList(),
-    previousDialogueContexts: List<SceneDialogueContext> = emptyList()
+    previousDialogueContexts: List<SceneDialogueContext> = emptyList(),
+    sceneDialogueContext: String? = null,
+    siblingChoiceContexts: List<String> = emptyList()
 ): String = buildString {
     appendGeneralTranslationGlossarySection(glossaryEntries)
     appendGeneralReferenceMarkSection(texts)
@@ -115,11 +163,20 @@ internal fun buildGeneralBatchUserPrompt(
         )
     )
     appendPromptSectionText(buildGeneralPreviousSceneContextPrompt(previousDialogueContexts))
+    if (translateAsChoices) {
+        appendGeneralChoiceSceneContext(sceneDialogueContext, siblingChoiceContexts)
+    }
     appendPromptSection("current_japanese_rows", renderNumberedPromptItems(texts))
     appendPromptSection(
         "required_output",
-        "Return a JSON array of exactly ${texts.size} nonempty translated strings, one per input item, " +
-            "in the same order${if (translateAsChoices) "; treat every item as a player choice" else ""}."
+        buildString {
+            appendLine(
+                "Return a JSON array of exactly ${texts.size} nonempty translated strings, one per input item, " +
+                    "in the same order${if (translateAsChoices) "; treat every item as a player choice" else ""}."
+            )
+            append("Example shape: ")
+            append(buildGeneralBatchResponseExample(texts.size))
+        }
     )
 }
 

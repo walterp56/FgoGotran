@@ -3908,8 +3908,11 @@ class FgoAccessibilityService : AccessibilityService() {
                 } else {
                     FgoLogger.debug(tag, "Story pack miss; using the API fallback")
                     val dialogue = result.dialogue
-                    if (dialogue == null || dialogue.isFailure || dialogue.translatedText.isBlank()) {
-                        val failure = storyApiFallbackGuard.onFallbackFailure(dialogue?.isAuthFailure == true)
+                    val choiceAuthFailure = result.choices.any { it.isAuthFailure }
+                    if (dialogue == null || dialogue.isFailure || dialogue.translatedText.isBlank() || choiceAuthFailure) {
+                        val failure = storyApiFallbackGuard.onFallbackFailure(
+                            dialogue?.isAuthFailure == true || choiceAuthFailure
+                        )
                         // The unpacked warning replaces this one on the line that enters the
                         // warning state; it is the more actionable message.
                         if (enteredUnpacked || failure == null) null else warningMessage(failure, result)

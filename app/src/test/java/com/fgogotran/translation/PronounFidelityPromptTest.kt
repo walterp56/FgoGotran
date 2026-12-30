@@ -207,6 +207,72 @@ class PronounFidelityPromptTest {
     }
 
     @Test
+    fun `passive causative and benefactive continuative polite and literary inflections trigger direction rule`() {
+        val positives = listOf(
+            "わたしはフォウさんにここまで誘導され、\nお休み中の先輩を発見したんです。",
+            "誘導され、到着した。",
+            "誘導されて、到着した。",
+            "先輩は気に入られたようです。",
+            "助けられ、生き延びた。",
+            "食べさせ、休ませた。",
+            "誘導され……",
+            "誘導〈ゆうどう〉され、到着した。",
+            "誘導されました。",
+            "助けられました。",
+            "食べさせました。",
+            "許されぬ罪だ。",
+            "好きにはさせん！",
+            "止められんぞ！",
+            "見させろ！",
+            "召喚されよ！",
+            "発見されれば終わりだ。",
+            "誘導されつつ進んだ。",
+            "見られながら戦う。",
+            "助けてもらいました。",
+            "教えていただきました。",
+            "手伝ってもらい、助かった。"
+        )
+        val negatives = listOf(
+            "お疲れ、先輩。",
+            "お任せ、先輩。",
+            "お知らせ、ありがとうございます。",
+            "されど、我は行く。",
+            "別れ、そして出会い。",
+            "それ、本当ですか？",
+            "マスター、カルデアに戻りましょう。"
+        )
+
+        for (target in generalTargets.keys) {
+            for (source in positives) {
+                val context = promptBuilder.buildPromptContext(
+                    outputFormat = PromptOutputFormat.PLAIN_TEXT,
+                    sourceText = source,
+                    targetLanguage = target
+                )
+                assertTrue(context.hasBenefactivePassiveCausative, "$target positive: $source")
+                assertTrue(
+                    promptBuilder.buildSystemPrompt(context)
+                        .contains("preserve action direction and possession from Japanese syntax"),
+                    "$target prompt positive: $source"
+                )
+            }
+            for (source in negatives) {
+                val context = promptBuilder.buildPromptContext(
+                    outputFormat = PromptOutputFormat.PLAIN_TEXT,
+                    sourceText = source,
+                    targetLanguage = target
+                )
+                assertFalse(context.hasBenefactivePassiveCausative, "$target negative: $source")
+                assertFalse(
+                    promptBuilder.buildSystemPrompt(context)
+                        .contains("preserve action direction and possession from Japanese syntax"),
+                    "$target prompt negative: $source"
+                )
+            }
+        }
+    }
+
+    @Test
     fun `previous bilingual context includes trusted JP and CN pairs`() {
         val prompt = buildPreviousSceneBilingualContextPrompt(
             listOf(
