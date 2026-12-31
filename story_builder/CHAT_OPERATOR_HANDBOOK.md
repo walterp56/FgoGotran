@@ -10,11 +10,21 @@ event, main-story, interlude, or chocolate servant name
   → assistant identifies the chapter and checks its release scope
   → verify Atlas completeness; if an open section is missing scripts:
       ask `approve mumu gap-fill` → capture and verify the missing bodies
-  → approve tsv → prepare and validate TSV
-  → approve translation → translate, review and report verified range
-  → approve db → update catalog, build and verify locally, then stop
-  → approve publish only for an explicitly requested publication
+  → HARD STOP → `approve tsv` → prepare/refresh and validate TSV
+  → HARD STOP → `approve translation` → translate, Pass-2 edit, verify, propose status/range
+  → HARD STOP → `approve db` → title-proposal, update catalog, build & verify locally, then STOP
 ```
+
+There are **only three** Story Library approval gates (`approve tsv`,
+`approve translation`, `approve db`), plus the conditional `approve mumu gap-fill`
+when Atlas is missing an open-section body. Agents never publish or upload
+Story Library packs — the owner handles CDN/S3 publication manually after local
+DB verification.
+
+Each gate is enforced at the CLI layer (`story_builder/story-gate.mjs`, stored
+in `story_builder/work/<chapter-id>/gates.json`). Never run
+`story-gate.mjs approve` before the user explicitly replies with that exact gate
+word in chat.
 
 ## Three mandatory gates plus a conditional gap-fill gate
 
@@ -77,8 +87,9 @@ Assistant:
    - If `next_gate` is `wait_for_release` (future placeholders only) or
      `blocked_bundle_mapping`, explain the blocker and stop.
    - The gap approval is only for the listed capture scope. It does not grant
-     `approve tsv`, translation, DB, or publication approval.
-5. If the match is clear, asks:
+     `approve tsv`, `approve translation`, or `approve db`.
+5. **HARD STOP** — if the match is clear, do **not** run `prepare`, `refresh`,
+   `sheet-init`, or `title-proposal.mjs`. Stop and ask:
 
 ```text
 Reply `approve tsv` to prepare the TSV.
@@ -89,16 +100,20 @@ chooses an ID.
 
 On `approve tsv`, assistant:
 
-- run the normal prepare; verified bodies under `work/gap-fill/<chapter-id>/`
+- first records the user's approval:
+  `node story_builder/story-gate.mjs approve <chapter-id> tsv`
+  (on a day-by-day refresh, approving `tsv` automatically resets downstream
+  `translation` and `db` gates so fresh approval is required at each gate)
+- runs the normal prepare; verified bodies under `work/gap-fill/<chapter-id>/`
   are used automatically when Atlas cannot supply a missing body. Report local
   provenance and any Atlas/local conflict. Do not hand-stage files from a
   download directory.
-- for an existing daily pack, run
+- for an existing daily pack, runs
   `node story_builder/story-library.mjs refresh <chapter-id>` (automatically
   snapshots the prior TSV/inventory, diffs added/changed/removed entries, and
   preserves accepted translations) as described in
   [section 10](NEW_CHAPTER_RUNBOOK.md#10-day-by-day-re-release)
-- for a new pack, run `story-library.mjs prepare <event-id>` for an event,
+- for a new pack, runs `story-library.mjs prepare <event-id>` for an event,
   `story-library.mjs prepare --war <war-id>` for Main Story,
   `story-library.mjs prepare --interlude <quest-id>` for an interlude, or
   `story-library.mjs prepare --chocolate <servant-id>` for a chocolate chapter
@@ -108,7 +123,8 @@ On `approve tsv`, assistant:
   `<servant> — <chapter>`; the title proposal gate rejects a bare chapter title
 - validates the TSV, source inventory, and script count
 - reports entries, scripts, coverage placeholders, and any source anomaly
-- stops and asks:
+- **HARD STOP** — do **not** run `title-proposal.mjs`, `sheet-init`, or any
+  translation command. Stop and ask:
 
 ```text
 Reply `approve translation` to start translation.
@@ -117,6 +133,9 @@ Reply `approve translation` to start translation.
 ### Gate 2 — Translation (quality first, quota-safe sequential waves)
 
 On `approve translation`, assistant:
+
+0. Records the user's approval:
+   `node story_builder/story-gate.mjs approve <chapter-id> translation`
 
 1. **Stage 0 (Official Atlas pre-fill — Option A)**: runs
    `story-translation.mjs official-prefill <chapter-id> all`. Any locale with
@@ -170,49 +189,55 @@ On `approve translation`, assistant:
      and 2–4 `review-*.json` packets per wave — zero Pass-1 chat history) to
      perform a surgical edit pass and emit `qa-patch.json` (empty `fixes: []`
      allowed when clean).
-   - Applies fixes via `qa-apply <chapter-id> <locale> <qa-patch.json> --qa-model "<label>" --qa-harness "<label>"`
-     (records `qa-review.json`), and verifies all three locales in one shot with
+   - Applies fixes via `qa-apply <chapter-id> <locale> <qa-patch.json> --qa-model "<versioned-label>" --qa-harness "<label>"`
+     (records `qa-review.json` and warns if `chapter-sheet.json` changed after
+     `review-export`), and verifies all three locales in one shot with
      `story-translation.mjs check <chapter-id> all`.
    - *(Optional quota-saving fallback on 5h-capped plans only: use
      `qa-extract <chapter-id> <locale> --new-only` for high-risk-only review.)*
-5. Runs `apply` for each complete locale (**always** passing `--model "<label>"`
-   and `--harness "<label>"`), generates a standardized JSON summary via
+5. Runs `apply` for each complete locale (**always** passing a versioned
+   `--model "<label>"` such as `DeepSeek-V4.1-Flash` and `--harness "<label>"`),
+   generates a standardized JSON summary via
    `story-translation.mjs report <chapter-id>` (which also verifies all three
    locales recorded `qa-review.json`), and reports `status`.
 
 For each locale, report the last continuous section verified in the approved
 scope, including choices and required speaker names. Use the earliest cutoff
 shared by all three locales. A gap in Section 3 leaves the label at Section 2.
-If the range is unknown, report the missing evidence. Once the approved
-translation scope passes all checks, stop and ask:
+If the range is unknown, report the missing evidence. Also explicitly state the
+proposed catalog status (`progressing` vs `finished`) so the user can confirm
+it before DB packaging. **HARD STOP** — do **not** run `title-proposal.mjs`,
+edit `catalog.tsv`, or build the DB until the user replies:
 
 ```text
-Reply `approve db` to build the chapter database.
+Reply `approve db` to build the chapter database (confirm `progressing` vs `finished` if applicable).
 ```
 
-### Gate 3 — Build DB
+### Gate 3 — Build DB (final agent stage)
 
-On `approve db`, the coordinator follows
-[sections 7–8](NEW_CHAPTER_RUNBOOK.md#7-build-and-package-the-one-db).
+On `approve db`, the coordinator first records the user's approval:
+`node story_builder/story-gate.mjs approve <chapter-id> db`
+and then follows [sections 7–8](NEW_CHAPTER_RUNBOOK.md#7-build-and-package-the-one-db).
 
 1. Confirm the intended chapter, previous version and digest against the
    published catalog. Choose a new immutable version for a new DB. Preserve
    existing titles and the `latest` flag unless a change is in scope.
-2. Create a missing row with `title-proposal.mjs`. For a new daily release,
-   pass `--status progressing --latest true` to both `check` and `apply`.
+2. Create a missing row with `title-proposal.mjs` (never before `approve db`).
+   For a new daily release, pass `--status progressing --latest true` to both
+   `check` and `apply`.
 3. Only the coordinator may run `catalog-progress.mjs show`, `check` and
    `apply` to set the verified cutoff or mark a confirmed final release.
    Follow the [version and fingerprint rules](README.md#day-by-day-progress).
    Never hand-edit the TSV or infer finality from coverage.
-4. Build and verify the DB. Package with the same version used for progress.
-   Check the actual generated chapter manifest and menu for the same version,
-   hash, status and four labels. Compare unrelated chapters with the baseline.
-5. Report the validated result below. Stop on any mismatch and report the
-   blocking item. Leave both the announcement source and its release copy
-   untouched unless the user explicitly authorizes an announcement update.
-   Publication requires separate authorization. If authorized,
-   use [the staged files](README.md#verifying-the-staged-output) and recheck
-   the exact chapter, version and hash. Never rebuild the same version.
+4. Build and verify the DB. Package locally with the same version used for
+   progress. Check the actual generated chapter manifest and menu for the same
+   version, hash, status and four labels. Compare unrelated chapters with the
+   baseline.
+5. Report the validated local result below and **STOP**. Stop on any mismatch
+   and report the blocking item. Leave both the announcement source and its
+   release copy untouched unless the user explicitly authorizes an announcement
+   update. **Never upload to S3/CDN** — the owner handles CDN/S3 publication
+   manually.
 
 For an approved correction to an existing version's title or range, use
 [the metadata-only path](NEW_CHAPTER_RUNBOOK.md#8-catalog-and-user-owned-announcements).
@@ -222,15 +247,16 @@ Skip DB creation. Report the unchanged pack digest and exact menu diff.
 
 | User reply | Meaning |
 |---|---|
-| `approve tsv` | Prepare TSV |
+| `approve tsv` | Prepare/refresh TSV |
 | `approve mumu gap-fill` | Approve one scoped, single-use MuMu root read from the gap plan just shown |
-| `approve translation` | Start translation and finish the clean batches |
-| `approve db` | Build/package the DB |
-| `approve publish` | Explicit publication authorization |
+| `approve translation` | Start translation, Pass-2 review, and apply to TSV |
+| `approve db` | Update catalog titles/progress, build and locally verify the DB, then stop |
 | `revise: ...` | Fix the named issue and stop again |
 | `stop` | Abort and leave current files untouched |
 
 Anything that is not an approval word is treated as discussion, not permission.
+Only these approval words exist; CDN/S3 publication is always handled manually
+by the owner.
 
 ## Assistant report format
 
@@ -265,12 +291,19 @@ CN / TW / EN: <filled rows per locale>, choices and names <result>
 DB: <path>, <bytes>, SHA-256 <digest>
 Checks: DB <result>, gzip <result>, catalog and progress <result>
 Other chapters: <comparison> · Announcements: unchanged
-Publication: not uploaded
-Next: reply `approve publish` or stop here
+Publication: local staging verified only (owner handles CDN/S3 upload manually)
+Next: workflow complete — stopped here
 ```
 
 ## Hard rules
 
+- Only three Story Library approval gates exist (`approve tsv`,
+  `approve translation`, `approve db`), plus conditional `approve mumu gap-fill`.
+  Never call `story-gate.mjs approve` before the user sends that exact gate word
+  in chat.
+- Never run `title-proposal.mjs` or edit `catalog.tsv` before `approve db`.
+- Never upload or publish Story Library packs to S3/CDN; stop after local DB
+  verification so the owner can handle publication manually.
 - Never retranslate `event-80639` as part of this flow.
 - Never apply old response files after a policy change.
 - Never run `gap-fill approve`/`capture` or `adb root` before the user explicitly
@@ -283,7 +316,6 @@ Next: reply `approve publish` or stop here
 - Do not change the App/API prompt as part of story translation.
 - Do not edit `story_builder/announcements.json` without explicit user
   authorization (leave both the source and release copy untouched by default).
-- Do not publish without a separate `approve publish`.
 
 ## What the assistant must not make the user do
 
@@ -362,12 +394,14 @@ Follow `story_builder/CHAT_OPERATOR_HANDBOOK.md` and
 `story_builder/NEW_CHAPTER_RUNBOOK.md`.
 
 I will give you an event, main-story, interlude, or chocolate servant name. You run all commands and report in chat.
-Stop at these gates and do not continue until I answer with the exact word:
+Stop at these three gates (HARD STOP) and do not continue or call `story-gate.mjs approve` until I answer with the exact word:
 - `approve tsv`
 - `approve translation`
 - `approve db`
 
+Never run `title-proposal.mjs` or edit `catalog.tsv` before `approve db`.
+Stop after local DB verification following `approve db` (I handle CDN/S3 publication manually).
 Never retranslate event-80639. Do not edit `story_builder/announcements.json`
 unless I explicitly ask for an announcement update.
-Never publish without `approve publish`. Keep story content out of chat and out of Git.
+Keep story content out of chat and out of Git.
 ```

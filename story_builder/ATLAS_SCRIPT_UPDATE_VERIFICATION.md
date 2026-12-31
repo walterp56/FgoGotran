@@ -48,4 +48,4 @@ node story_builder/gap-fill.mjs plan <chapter-id>
 1. **Manifest completeness:** `verify-atlas` proves Atlas has bodies for every script it currently lists, not that Atlas has already ingested a brand-new quest. Cross-check expected sections against official announcements/schedules on day-by-day updates.
 2. **Non-empty != guaranteed untruncated:** `scriptSizeBytes > 0` and non-empty raw text catch missing/empty files; for high-stakes chapters, review entry counts and opening/closing rows.
 3. **Per-chapter scope:** Events may span multiple wars; verify the canonical `<chapter-id>` resolved by `story-library.mjs lookup`.
-4. **Re-verify before publish:** If Atlas `DataVer` updates during translation, run `story-library.mjs refresh <chapter-id>` to reconcile changes safely while preserving accepted translations.
+4. **Re-verify before DB build:** If Atlas `DataVer` updates during translation, run `story-library.mjs refresh <chapter-id>` to reconcile changes safely while preserving accepted translations.

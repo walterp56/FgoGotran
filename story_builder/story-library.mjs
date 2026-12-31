@@ -8,6 +8,7 @@ import { dialogueSizeOf, stripDialogueMarker } from './lib/dialogue-size.mjs';
 import { extractRawScriptMeta } from './lib/fgo-script-meta.mjs';
 import { approxS2T } from './lib/glossary-matcher.mjs';
 import { loadGapFillSources } from './lib/gap-fill.mjs';
+import { requireGate } from './lib/workflow-gates.mjs';
 
 const atlas = 'https://api.atlasacademy.io';
 const atlasEventIndex = atlas + '/export/JP/nice_event.json';
@@ -1452,6 +1453,8 @@ async function main(argv) {
   if (action === 'refresh') {
     if (rest.length < 1 || rest.length > 2) throw new Error(usage);
     const work = resolve(rest[1] ?? defaultWork);
+    const parsedRefresh = parseChapterArg(rest[0]);
+    requireGate(work, parsedRefresh.chapterId, 'tsv', 'story-library.mjs refresh');
     const report = await refreshChapter(rest[0], { work });
     console.log(JSON.stringify(report, null, 2));
     return;
@@ -1506,6 +1509,7 @@ async function main(argv) {
   });
 
   if (action === 'prepare') {
+    requireGate(work, chapterId, 'tsv', 'story-library.mjs prepare');
     const completed = await completedPreparation(work, chapterId);
     if (completed) {
       console.log(JSON.stringify({ ...paths(), ...completed }));

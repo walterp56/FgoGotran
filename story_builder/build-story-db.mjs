@@ -30,6 +30,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { parseTsv, readCatalog } from './lib/story-catalog.mjs';
 import { dialogueSizeOf, stripDialogueMarker } from './lib/dialogue-size.mjs';
 import { hasChoiceCommand } from './japanese-script.mjs';
+import { requireGate } from './lib/workflow-gates.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '..');
@@ -233,6 +234,9 @@ async function main(argv) {
   const chapterId = positional[0];
   if (!/^[a-z0-9][a-z0-9-]*$/i.test(chapterId ?? '')) throw new Error(usage);
   const work = resolve(positional[1] ?? defaultWork);
+  if (!check) {
+    requireGate(work, chapterId, 'db', 'build-story-db.mjs');
+  }
   const dir = join(work, chapterId);
   const tsvPath = join(dir, chapterId + '.tsv');
   const inventoryPath = join(dir, 'source-inventory.json');

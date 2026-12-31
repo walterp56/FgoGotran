@@ -14,12 +14,14 @@ the assigned batch JSON file(s). The coordinator owns the full spec
 - **Do NOT** run shell scripts to pretty-print/unpack batches, do NOT read
   `story_builder/*.mjs` or `app/src/**`, and do NOT read other chapters or old
   responses.
-- **One clean pass per batch (process multi-batch waves one batch at a time)**:
-  read `batch-001.json` → analyze scene, branches, speakers, tone, and terms
-  internally → write valid UTF-8 (no BOM) `responses/batch-001.json` **before**
-  reading `batch-002.json` and writing `responses/batch-002.json`. Do **not**
-  read all assigned batches first to emit a single giant 130+ row response
-  (keeps quality sharp and prevents mid-stream transport timeouts).
+- **Strict sequential per-batch writing (one batch at a time, never batched in
+  one turn)**: read `batch-001.json` → analyze scene, branches, speakers, tone,
+  and terms internally → **write and flush** valid UTF-8 (no BOM)
+  `responses/batch-001.json` **before** opening or reading `batch-002.json` and
+  writing `responses/batch-002.json`. Never read multiple assigned batches
+  upfront and write `batch-001.json` + `batch-002.json` simultaneously in the
+  same turn (writing sequentially keeps per-batch attention sharp, ensures
+  `scene_recap` continuity, and prevents mid-stream transport timeouts).
 - If the coordinator runs `check` and returns specific errors, patch only those
   `entry_id`s rather than re-translating the whole batch.
 

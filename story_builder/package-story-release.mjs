@@ -27,6 +27,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { isDeepStrictEqual } from 'node:util';
 import { loadCatalog, validTranslatedThrough } from './lib/story-catalog.mjs';
+import { requireGate } from './lib/workflow-gates.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '..');
@@ -839,10 +840,11 @@ async function main(argv) {
 
   const chapterId = positional[0];
   if (!/^[a-z0-9][a-z0-9-]*$/i.test(chapterId ?? '')) throw new Error(usage);
+  const work = resolve(positional[1] && !positional[1].startsWith('--') ? positional[1] : defaultWork);
+  requireGate(work, chapterId, 'db', 'package-story-release.mjs');
   const row = catalog.get(chapterId);
   if (!row) throw new Error('catalog.tsv has no row for ' + chapterId);
 
-  const work = resolve(positional[1] && !positional[1].startsWith('--') ? positional[1] : defaultWork);
   const dbPath = join(work, chapterId, chapterId + '.db');
   if (!(await exists(dbPath))) {
     throw new Error('missing chapter database ' + dbPath + '; run build-story-db.mjs first');

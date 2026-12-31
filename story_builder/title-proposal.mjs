@@ -13,12 +13,13 @@
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CATALOG_COLUMNS, STATUSES, catalogCell, catalogTable, commitCatalog, parseTsv, readCatalog, replaceCatalogCells,
 } from './lib/story-catalog.mjs';
 import { approxS2T } from './lib/glossary-matcher.mjs';
+import { requireGate } from './lib/workflow-gates.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const catalogPath = join(scriptDir, 'catalog.tsv');
@@ -84,16 +85,16 @@ function readTitles(path) {
   };
 }
 
-function readInventory(chapterId, root = scriptDir) {
+function readInventory(chapterId, root = scriptDir, workRoot = join(root, 'work')) {
   try {
-    return JSON.parse(readFileSync(join(root, 'work', chapterId, 'source-inventory.json'), 'utf8'));
+    return JSON.parse(readFileSync(join(workRoot, chapterId, 'source-inventory.json'), 'utf8'));
   } catch {
     return null;
   }
 }
 
-function servantNamesForChapter(chapterId, root = scriptDir) {
-  const inventory = readInventory(chapterId, root);
+function servantNamesForChapter(chapterId, root = scriptDir, workRoot = join(root, 'work')) {
+  const inventory = readInventory(chapterId, root, workRoot);
   return inventory?.servant?.names ?? null;
 }
 
@@ -102,17 +103,17 @@ function withoutServantPrefix(value, servantName) {
   return value.startsWith(prefix) ? value.slice(prefix.length) : value;
 }
 
-export function buildContext(chapterId, root = scriptDir) {
+export function buildContext(chapterId, root = scriptDir, workRoot = join(root, 'work')) {
   const catalog = parseCatalog(readFileSync(join(root, 'catalog.tsv'), 'utf8'));
   const existingRow = findOptionalChapterRow(catalog, chapterId);
-  const chapterDir = join(root, 'work', chapterId);
+  const chapterDir = join(workRoot, chapterId);
   const table = readTitles(join(chapterDir, chapterId + '.tsv'));
   const dialogs = table.rows
     .filter((entry) => entry.type !== 'choice')
     .map((entry) => clean(entry.jp_dialog))
     .filter(Boolean);
   const names = [...new Set(table.rows.map((entry) => clean(entry.jp_name)).filter(Boolean))];
-  const inventory = readInventory(chapterId, root);
+  const inventory = readInventory(chapterId, root, workRoot);
   const servant = inventory?.servant?.names ? inventory.servant : null;
   const isInterlude = chapterId.startsWith('interlude-');
   const isChocolate = chapterId.startsWith('chocolate-');
@@ -333,19 +334,30 @@ function main(argv) {
   const [command, chapterId, proposalPath, ...rest] = argv;
   if (!command || !chapterId) throw new Error(usage);
   if (command === 'context') {
-    const context = buildContext(chapterId);
-    process.stdout.write(JSON.stringify(context, null, argv.includes('--pretty') ? 2 : 0) + '\n');
+    const { values } = parseArgs({
+      args: argv.slice(2),
+      options: { pretty: { type: 'boolean' }, work: { type: 'string' } },
+    });
+    const effectiveWork = values.work ? resolve(values.work) : workDir;
+    requireGate(effectiveWork, chapterId, 'db', 'title-proposal.mjs context');
+    const context = buildContext(chapterId, scriptDir, effectiveWork);
+    process.stdout.write(JSON.stringify(context, null, values.pretty ? 2 : 0) + '\n');
     return;
   }
   if (command !== 'check' && command !== 'apply') throw new Error(usage);
   if (!proposalPath) throw new Error(usage);
-  const { values } = parseArgs({ args: rest, options: { status: { type: 'string' }, latest: { type: 'string' } } });
+  const { values } = parseArgs({
+    args: rest,
+    options: { status: { type: 'string' }, latest: { type: 'string' }, work: { type: 'string' } },
+  });
   if (values.latest !== undefined && !['true', 'false'].includes(values.latest)) throw new Error(usage);
+  const effectiveWork = values.work ? resolve(values.work) : workDir;
+  requireGate(effectiveWork, chapterId, 'db', 'title-proposal.mjs ' + command);
   const proposal = readProposal(proposalPath);
   const problems = validateProposal(
     proposal,
     chapterId,
-    servantNamesForChapter(chapterId)
+    servantNamesForChapter(chapterId, scriptDir, effectiveWork)
   );
   if (problems.length) {
     process.stderr.write(problems.join('\n') + '\n');
@@ -355,7 +367,7 @@ function main(argv) {
   const text = readFileSync(catalogPath, 'utf8');
   const result = applyProposal(text, proposal, {
     category: defaultCategoryForChapter(chapterId),
-    inventory: readInventory(chapterId),
+    inventory: readInventory(chapterId, scriptDir, effectiveWork),
     status: values.status,
     latest: values.latest === undefined ? undefined : values.latest === 'true',
   });

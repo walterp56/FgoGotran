@@ -80,6 +80,7 @@ If the venv is elsewhere, pass `--python <python.exe>` or set
 4. **Prepare normally.** After the user says `approve tsv`:
 
    ```powershell
+   node story_builder/story-gate.mjs approve event-80646 tsv
    node story_builder/story-library.mjs prepare 80646
    ```
 

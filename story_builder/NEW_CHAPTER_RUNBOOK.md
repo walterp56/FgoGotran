@@ -14,8 +14,9 @@ git log -3 --oneline
 ```
 
 Keep existing edits separate from the translation run. Record HEAD, changed
-paths, approved chapter ID, current version and DB hash. Do not commit or
-publish without authorization. On a daily update, begin with the baseline
+paths, approved chapter ID, current version and DB hash. Do not commit without
+authorization, and never upload or publish Story Library packs (the owner
+handles CDN/S3 publication manually). On a daily update, begin with the baseline
 checks in [section 10](#10-day-by-day-re-release) before preparing the TSV.
 
 Before `prepare`, verify the chapter's Atlas script completeness with
@@ -303,7 +304,8 @@ node story_builder/story-translation.mjs status <chapter-id>
 
 The chapter ID is `event-<event-id>` for an event, `main-<war-id>` for Main
 Story, `interlude-<quest-id>` for an interlude, or `chocolate-<servantId>` for
-one servant's chocolate chapter, matching the work folder. After `approve db`,
+one servant's chocolate chapter, matching the work folder. After `approve db`
+(recorded via `node story_builder/story-gate.mjs approve <chapter-id> db`),
 the coordinator chooses a new immutable version above the previous release.
 Compare the local catalog and the live CDN first. If the same version has
 different digests, or a newer published pack supersedes the working baseline,
@@ -345,12 +347,10 @@ node story_builder/package-story-release.mjs --compress-existing
 
 That mode does not bump `contentVersion` and leaves `dbUrl`/`dbSha256` unchanged.
 
-Both Node and PowerShell keep prior local releases. The PowerShell publisher
-also retains remote versions by default. If publication is separately
-approved, use [the matching staged command](README.md#verifying-the-staged-output)
-with `-UseStaged` to upload the validated pack files, chapter manifest and
-finally the shared menu. Recheck the reviewed version and SHA-256 before upload. Verify the live version, SHA-256, status and section labels
-before reporting success. Never infer publication from a local build.
+Both Node and PowerShell keep prior local releases. Agents stop here after
+verifying the locally staged DB, chapter manifest, and catalog; CDN/S3 upload
+and publication are handled manually by the owner. Never infer publication
+from a local build.
 
 ## 8. Catalog (and user-owned announcements)
 
@@ -361,7 +361,8 @@ For `progressing`, compare each localized label to the verified range.
 For `finished`, require the whole chapter and no `translatedThrough`.
 Verify that other published chapters remain available. Report local DB
 checks separately from checks of remote metadata. If the live catalog is
-unavailable or malformed, stop publication. Only use `--offline` for
+unavailable or malformed, stop and report the mismatch before handing off local
+staged files to the owner. Only use `--offline` for
 isolated testing with a separate output root.
 
 For an approved correction to a title or cutoff on an existing version,
@@ -442,7 +443,9 @@ game has released every quest.
    chapter sheet and ledger. If prior work is missing, stop before
    preparation and recover that baseline. The CDN pack alone cannot
    supply the editable translation history.
-3. After `approve tsv`, run the built-in delta refresh command:
+3. After `approve tsv`, record the gate (`node story_builder/story-gate.mjs approve <chapter-id> tsv`,
+   which automatically resets downstream `translation` and `db` gates for this
+   update cycle) and run the built-in delta refresh command:
 
    ```sh
    node story_builder/story-library.mjs refresh <chapter-id>
@@ -456,7 +459,9 @@ game has released every quest.
    the updated TSV/inventory/validation plus `refresh-report.json`, and
    refreshes locale manifests. Review any removed or changed JP rows before
    proceeding.
-4. After `approve translation`, translate only added or changed rows. Verify
+4. After `approve translation`, record the gate
+   (`node story_builder/story-gate.mjs approve <chapter-id> translation`) and
+   translate only added or changed rows. Verify
    the last continuous section shared by CN, TW and EN, starting with the
    prologue. Check choices and required names. A gap in any locale prevents
    advancing beyond that point. Keep the previous cutoff if still valid.
@@ -465,9 +470,12 @@ game has released every quest.
    Once all locales and the release scope are verified, propose
    `--status finished` to clear the five progress fields in step 6.
    Do not infer this change from the word “Finale”.
-6. After `approve db`, apply the decision with the progress tool and run
-   sections 7–8. For an unknown or withdrawn range, use `--clear` with
-   the exact version. Prefer correcting an erroneous label when possible.
+6. After `approve db`, record the gate
+   (`node story_builder/story-gate.mjs approve <chapter-id> db`), apply the
+   decision with the progress tool, run sections 7–8, and stop after local DB
+   verification (owner handles CDN/S3 publication manually). For an unknown or
+   withdrawn range, use `--clear` with the exact version. Prefer correcting an
+   erroneous label when possible.
    The menu can omit a withdrawn label while the active card still displays
    the same version's previously saved range. Record the decision and
    comparison privately.
@@ -497,7 +505,8 @@ replacement is no longer acceptable.
 - Do not retranslate `event-80639` as part of this run.
 - Do not apply old response files.
 - Do not modify Japanese columns, row order, `entry_id`, or `type`.
-- Do not publish story content to the repo.
+- Do not publish story content to the repo, and do not upload/publish Story
+  Library packs to S3/CDN (the owner handles publication manually).
 - Do not add a full-book Series Bible.
 - Do not change the App API prompt or `PromptBuilder.kt` for this workflow.
 - Do not edit `story_builder/announcements.json` unless explicitly authorized by

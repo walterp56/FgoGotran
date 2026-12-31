@@ -30,6 +30,7 @@ import {
   validateSheetAdvisory,
 } from './lib/chapter-sheet.mjs';
 import { prefillOfficialLocale } from './lib/official-prefill.mjs';
+import { requireGate } from './lib/workflow-gates.mjs';
 
 // Translation handoff for the Story Library TSV.
 //
@@ -1630,6 +1631,27 @@ export async function qaExtract(eventId, locale, work, flags = {}) {
  * independent editor subagents. Preserves scene reading order and embeds the
  * relevant `chapter_sheet` slice plus any deterministic QA risk flags per row.
  */
+async function fileSha256OrNull(filePath) {
+  try {
+    return sha256(await readFile(filePath, 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function isUnversionedModelLabel(model) {
+  const trimmed = String(model ?? '').trim();
+  if (!trimmed) return false;
+  if (/^(?:official|atlas)\b/i.test(trimmed)) return false;
+  return !/\d/.test(trimmed);
+}
+
+/**
+ * Full-scene Pass-2 review export for independent editor subagents.
+ * Preserves scene reading order and embeds the relevant `chapter_sheet` slice
+ * plus any deterministic QA risk flags per row.
+ */
 export async function reviewExport(eventId, locale, work, flags = {}) {
   const config = LOCALES[locale];
   const book = await readChapter(work, eventId);
@@ -1638,6 +1660,7 @@ export async function reviewExport(eventId, locale, work, flags = {}) {
   const responsesDir = join(dir, 'responses');
   const reviewDir = join(dir, 'review');
   const sheet = await loadChapterSheet(book.paths.sheet);
+  const sheetSha256 = await fileSha256OrNull(book.paths.sheet);
   const existingResp = await loadExistingResponses(responsesDir);
   const qaSummary = await qaExtract(eventId, locale, work, { ...flags, spotRate: 0.0001 });
   const qaDoc = JSON.parse(await readFile(qaSummary.qa_candidates_path, 'utf8'));
@@ -1757,11 +1780,27 @@ export async function reviewExport(eventId, locale, work, flags = {}) {
     totalFlaggedRows += flaggedInPacket;
   }
 
+  const reviewMetaPath = join(reviewDir, 'review-meta.json');
+  const reviewMeta = {
+    schema_version: 1,
+    chapter_id: book.paths.id,
+    locale,
+    exported_at_utc: new Date().toISOString(),
+    sheet_sha256: sheetSha256,
+    packet_count: packets.length,
+    new_only: newOnly,
+  };
+  const metaTmp = reviewMetaPath + '.tmp-' + process.pid;
+  await writeFile(metaTmp, json(reviewMeta), 'utf8');
+  await rename(metaTmp, reviewMetaPath);
+
   return {
     chapter_id: book.paths.id,
     locale,
     new_only: newOnly,
     review_dir: reviewDir,
+    review_meta_path: reviewMetaPath,
+    sheet_sha256: sheetSha256,
     packet_count: packets.length,
     skipped_already_applied_packets: skippedPackets,
     total_rows: totalExportedRows,
@@ -1828,6 +1867,28 @@ async function qaApply(eventId, locale, patchPath, work, flags = {}) {
   }
   const qaModel = flags.qaModel || patch.qa_model || '';
   const qaHarness = flags.qaHarness || patch.qa_harness || '';
+  let reviewMeta = null;
+  try {
+    reviewMeta = JSON.parse(await readFile(join(dir, 'review', 'review-meta.json'), 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const currentSheetSha256 = await fileSha256OrNull(book.paths.sheet);
+  const sheetChangedSinceReview = Boolean(
+    reviewMeta && (reviewMeta.sheet_sha256 ?? null) !== currentSheetSha256
+  );
+  const sheetChangeWarning = sheetChangedSinceReview
+    ? `chapter-sheet.json changed after review-export for ${book.paths.id}/${locale}; re-run review-export so Pass-2 covers the latest sheet rules.`
+    : '';
+  if (sheetChangeWarning) {
+    console.error(`[story-translation] Warning: ${sheetChangeWarning}`);
+  }
+  const qaModelVersionWarning = isUnversionedModelLabel(qaModel)
+    ? `QA model label "${qaModel}" has no version number; prefer a versioned label (e.g. DeepSeek-V4.1-Flash).`
+    : '';
+  if (qaModelVersionWarning) {
+    console.error(`[story-translation] Advisory: ${qaModelVersionWarning}`);
+  }
   const qaReviewPath = join(dir, 'qa-review.json');
   const qaReview = {
     schema_version: 1,
@@ -1839,6 +1900,8 @@ async function qaApply(eventId, locale, patchPath, work, flags = {}) {
     candidate_count: candidateCount,
     patched_rows: patched,
     touched_files: touchedFiles,
+    sheet_sha256: currentSheetSha256,
+    sheet_changed_since_review: sheetChangedSinceReview,
     check_ok: checkReport.ok,
     error_count: checkReport.error_count,
     warning_count: checkReport.warning_count,
@@ -1856,6 +1919,9 @@ async function qaApply(eventId, locale, patchPath, work, flags = {}) {
     qa_model: qaModel,
     qa_harness: qaHarness,
     qa_review_path: qaReviewPath,
+    sheet_changed_since_review: sheetChangedSinceReview,
+    ...(sheetChangeWarning ? { sheet_change_warning: sheetChangeWarning } : {}),
+    ...(qaModelVersionWarning ? { qa_model_version_warning: qaModelVersionWarning } : {}),
     check_ok: checkReport.ok,
     error_count: checkReport.error_count,
     warning_count: checkReport.warning_count,
@@ -2016,6 +2082,12 @@ async function applyResponses(eventId, locale, input, work, flags) {
   if (missingProvenance.length) {
     console.error(`[story-translation] Warning: applying ${book.paths.id}/${locale} without ${missingProvenance.map((k) => '--' + k).join(' and ')}; pass --model and --harness for provenance tracking.`);
   }
+  const modelVersionWarning = isUnversionedModelLabel(state.model)
+    ? `Model label "${state.model}" has no version number; prefer a versioned label (e.g. DeepSeek-V4.1-Flash) for clean provenance.`
+    : '';
+  if (modelVersionWarning) {
+    console.error(`[story-translation] Advisory: ${modelVersionWarning}`);
+  }
   state.source_tsv_sha256 = sha256(nextTsv);
   for (const [entryId, { translation }] of chosen) {
     state.entries[entryId] = {
@@ -2075,6 +2147,7 @@ async function applyResponses(eventId, locale, input, work, flags) {
     ...(missingProvenance.length
       ? { provenance_warning: `Missing ${missingProvenance.join(', ')}; pass --model and --harness.` }
       : {}),
+    ...(modelVersionWarning ? { model_version_warning: modelVersionWarning } : {}),
     warnings: warnings.slice(0, 20),
     warning_count: warnings.length,
     pending,
@@ -2142,6 +2215,7 @@ async function reportStatus(eventId, work) {
           qa_harness: qaReview.qa_harness ?? '',
           candidate_count: qaReview.candidate_count ?? null,
           patched_rows: qaReview.patched_rows ?? 0,
+          sheet_changed_since_review: Boolean(qaReview.sheet_changed_since_review),
         },
       } : {}),
     };
@@ -2194,11 +2268,22 @@ async function buildStandardReport(eventId, work, flags = {}) {
       if (missing.length) {
         provenanceWarnings.push(`${loc}: missing applied ${missing.join(', ')}`);
       }
+      if (isUnversionedModelLabel(locStatus.applied.model)) {
+        provenanceWarnings.push(`${loc}: applied model "${locStatus.applied.model}" lacks a version number; prefer a versioned label (e.g. DeepSeek-V4.1-Flash)`);
+      }
       if (!locStatus.qa) {
         provenanceWarnings.push(`${loc}: no qa-review.json recorded (run Pass-2 review / qa-apply)`);
-      } else if (locStatus.qa.qa_model && locStatus.applied.model &&
-        locStatus.qa.qa_model.toLowerCase() === locStatus.applied.model.toLowerCase()) {
-        provenanceWarnings.push(`${loc}: qa_model matches applied model (${locStatus.applied.model}); ensure Pass-2 ran in a clean independent window`);
+      } else {
+        if (isUnversionedModelLabel(locStatus.qa.qa_model)) {
+          provenanceWarnings.push(`${loc}: qa_model "${locStatus.qa.qa_model}" lacks a version number; prefer a versioned label (e.g. DeepSeek-V4.1-Flash)`);
+        }
+        if (locStatus.qa.sheet_changed_since_review) {
+          provenanceWarnings.push(`${loc}: chapter-sheet.json changed after review-export; re-run review-export so Pass-2 covers the latest sheet rules`);
+        }
+        if (locStatus.qa.qa_model && locStatus.applied.model &&
+          locStatus.qa.qa_model.toLowerCase() === locStatus.applied.model.toLowerCase()) {
+          provenanceWarnings.push(`${loc}: qa_model matches applied model (${locStatus.applied.model}); ensure Pass-2 ran in a clean independent window`);
+        }
       }
     }
     locales[loc] = { ...locStatus, check: checkSummary };
@@ -2304,6 +2389,7 @@ async function main(argv) {
   if (action === 'sheet-init') {
     if (positional.length < 1 || positional.length > 2) throw new Error(usage);
     const work = resolve(positional[1] ?? defaultWork);
+    requireGate(work, chapterKey(positional[0]), 'translation', 'story-translation.mjs sheet-init');
     console.log(JSON.stringify(await initChapterSheet(positional[0], work, flags), null, 2));
     return;
   }
@@ -2313,6 +2399,9 @@ async function main(argv) {
     const isLocaleArg = maybeLocale === 'all' || Boolean(LOCALES[maybeLocale]);
     const localeArg = isLocaleArg ? maybeLocale : 'all';
     const work = resolve((isLocaleArg ? positional[2] : positional[1]) ?? defaultWork);
+    if (!flags.dryRun) {
+      requireGate(work, chapterKey(positional[0]), 'translation', 'story-translation.mjs official-prefill');
+    }
     console.log(JSON.stringify(await runOfficialPrefill(positional[0], localeArg, work, flags), null, 2));
     return;
   }
@@ -2366,18 +2455,21 @@ async function main(argv) {
   if (action === 'export') {
     if (positional.length > 3) throw new Error(usage);
     const work = resolve(positional[2] ?? defaultWork);
+    requireGate(work, chapterKey(positional[0]), 'translation', 'story-translation.mjs export');
     console.log(JSON.stringify(await exportBatches(positional[0], locale, work, flags), null, 2));
     return;
   }
   if (action === 'next-wave') {
     if (positional.length > 3) throw new Error(usage);
     const work = resolve(positional[2] ?? defaultWork);
+    requireGate(work, chapterKey(positional[0]), 'translation', 'story-translation.mjs next-wave');
     console.log(JSON.stringify(await nextWave(positional[0], locale, work, flags), null, 2));
     return;
   }
   if (action === 'propagate-repeats') {
     if (positional.length > 3) throw new Error(usage);
     const work = resolve(positional[2] ?? defaultWork);
+    requireGate(work, chapterKey(positional[0]), 'translation', 'story-translation.mjs propagate-repeats');
     console.log(JSON.stringify(await propagateRepeats(positional[0], locale, work), null, 2));
     return;
   }
@@ -2390,12 +2482,14 @@ async function main(argv) {
   if (action === 'review-export') {
     if (positional.length > 3) throw new Error(usage);
     const work = resolve(positional[2] ?? defaultWork);
+    requireGate(work, chapterKey(positional[0]), 'translation', 'story-translation.mjs review-export');
     console.log(JSON.stringify(await reviewExport(positional[0], locale, work, flags), null, 2));
     return;
   }
   if (action === 'qa-apply') {
     if (positional.length < 3 || positional.length > 4) throw new Error(usage);
     const work = resolve(positional[3] ?? defaultWork);
+    requireGate(work, chapterKey(positional[0]), 'translation', 'story-translation.mjs qa-apply');
     const report = await qaApply(positional[0], locale, resolve(positional[2]), work, flags);
     console.log(JSON.stringify(report, null, 2));
     if (!report.check_ok) process.exitCode = 1;
@@ -2404,6 +2498,7 @@ async function main(argv) {
   if (action === 'apply') {
     if (positional.length < 3 || positional.length > 4) throw new Error(usage);
     const work = resolve(positional[3] ?? defaultWork);
+    requireGate(work, chapterKey(positional[0]), 'translation', 'story-translation.mjs apply');
     const report = await applyResponses(positional[0], locale, resolve(positional[2]), work, flags);
     console.log(JSON.stringify(report, null, 2));
     return;

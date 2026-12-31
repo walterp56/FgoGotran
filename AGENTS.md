@@ -4,10 +4,12 @@
   paths, and current implementation before proposing a change.
 - Audit, review, investigate, “don't code/write,” and Release Phase 1 are
   read-only. Give the plan and evidence in chat. An unambiguous fix or update
-  request authorizes scoped local edits. Respect any explicit approval gate.
-  Approval covers the named work and actions. Ask before expanding that scope.
-  Push, publication, device writes, and host-permission changes need explicit
-  authorization. Reuse authorization already given for the exact action.
+  request authorizes scoped local edits, except where an explicit workflow gate
+  applies (see Story Library mandatory stop gates below). Respect any explicit
+  approval gate. Approval covers the named work and actions. Ask before
+  expanding that scope. Push, publication, device writes, and host-permission
+  changes need explicit authorization. Reuse authorization already given for the
+  exact action.
 - Identify the original symptom and the behavior to preserve. Reproduce at the
   normal entry point where possible. Trace the first wrong value, make the
   smallest authorized change, and rerun the original case plus one relevant
@@ -23,6 +25,28 @@
 
 ## Load when relevant
 
+- Story Library mandatory stop gates (**overrides the general scoped-edit rule**)
+  — Naming a chapter (`event:`, `main story:`, `interlude:`, `chocolate:`) or
+  asking to translate/update a chapter authorizes **read-only lookup and Atlas
+  completeness preflight ONLY** (`story-library.mjs lookup`, `verify-atlas`,
+  `gap-fill.mjs plan`). Only **three** Story Library approval gates exist (plus
+  the conditional `approve mumu gap-fill` when an open-section body is missing
+  on Atlas):
+  1. `approve tsv` → record `node story_builder/story-gate.mjs approve <chapter-id> tsv`,
+     run `prepare` / `refresh` and validate, then **HARD STOP**.
+  2. `approve translation` → record `node story_builder/story-gate.mjs approve <chapter-id> translation`,
+     run `official-prefill`, lock `chapter-sheet.json`, translate in isolated
+     per-locale waves, run 100% Pass-2 `review-export` + `qa-apply`, `apply`
+     (with versioned `--model` and `--harness`), and `report`; propose
+     `progressing` vs `finished` status and verified range, then **HARD STOP**.
+  3. `approve db` → record `node story_builder/story-gate.mjs approve <chapter-id> db`,
+     run `title-proposal.mjs` (never before `approve db`), `catalog-progress.mjs`,
+     `build-story-db.mjs`, and local `package-story-release.mjs` + `--check`,
+     then **STOP**.
+  Never call `story-gate.mjs approve` before the user sends that exact gate
+  word in chat. Only those three gates exist — the owner handles Story Library
+  CDN/S3 publication manually; agents never upload Story Library packs or edit
+  `story_builder/announcements.json` unless explicitly authorized.
 - Execution environments (Windows-host vs WSL2) — **Windows-host only**
   (Codex / DeepSeek Harness on Windows): `.\scripts\run-app-qa.ps1 -Run`,
   `story_builder/gap-fill.mjs capture` (MuMu ADB), and PowerShell `.ps1`

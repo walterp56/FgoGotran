@@ -488,38 +488,37 @@ For local PowerShell preparation, use
 `./scripts/release-story.ps1 -ChapterId <chapter-id> -Version <new-version>`
 or `./scripts/release-story.ps1 -CatalogMetadataOnly -ChapterId <chapter-id>`.
 These commands prepare new output. Use `-UseStaged` below to check
-already reviewed files. An upload requires separate authorization.
+already reviewed files locally without uploading.
 For local checks, call the PowerShell script directly without an S3 destination.
-The `.bat` wrapper can automatically publish when `FGOGOTRAN_S3_URI` is set.
+The `.bat` wrapper is for owner-driven manual uploads when `FGOGOTRAN_S3_URI` is set;
+agents stop after local staged verification and never upload to S3/CDN.
 Omit the minimum app version override to keep the existing
 minimum. A section label alone requires no schema or minimum version change.
 
 ### Verifying the staged output
 
 After `approve db`, keep the verified version immutable. Run only the
-matching command below from PowerShell. The chapter's `--version` and the
-`-Version` used to verify staged files must match. `-SkipBuild` skips DB
-construction but still invokes the packager. Use `-UseStaged` to avoid
-repackaging.
+matching local verification command below from PowerShell (without `-S3Uri`).
+The chapter's `--version` and the `-Version` used to verify staged files must
+match. `-SkipBuild` skips DB construction but still invokes the packager. Use
+`-UseStaged` to avoid repackaging.
 
 ```powershell
-# Approved chapter pack
+# Approved chapter pack (local verification only)
 ./scripts/release-story.ps1 -UseStaged -ChapterId <chapter-id> -Version <verified-version>
 
-# Approved single-chapter menu correction
+# Approved single-chapter menu correction (local verification only)
 ./scripts/release-story.ps1 -UseStaged -CatalogMetadataOnly -ChapterId <chapter-id>
 
-# Explicitly requested board and catalog update
+# Explicitly requested board and catalog update (local verification only)
 ./scripts/release-story.ps1 -UseStaged -CatalogOnly
 ```
 
-Compare the file list and hashes to the reviewed output. If the owner has
-also authorized publication, append `-S3Uri <approved-destination>` and,
-where applicable, `-CloudFrontDistributionId <distribution-id>` to the
-matching staged command. If anything changed, stop before uploading and
-recheck the diff. An interrupted or unverified upload must be reconciled
-against the live menu and immutable files before retrying. Never delete
-the previous version as a recovery step.
+Compare the file list and hashes to the reviewed output, then stop. CDN/S3
+upload and CloudFront invalidation are handled manually by the owner (agents
+never pass `-S3Uri` or publish Story Library packs). If anything changed in the
+local staged files, stop and recheck the diff. Never delete a previous version
+as a recovery step.
 
 Output mirrors the terminology DB release:
 
@@ -758,13 +757,15 @@ accept. Android device latency is still to be measured.
    correct output for the expected lines, zero wrong matches, and zero
    translation-provider requests. Use a synthetic choice fixture if the live
    section has no choices.
-3. **Delivery.** Start with a local pack. For an approved public release,
-   confirm redistribution rights, upload the immutable pack first, and publish
-   the catalog last. A staged chapter update reports coverage of unlocked,
-   reviewed sections by locale.
+3. **Delivery.** Agents build and verify the local pack and stop after
+   `approve db`. CDN/S3 upload and publication are handled manually by the owner
+   (immutable pack first, catalog last, after confirming redistribution rights).
+   A staged chapter update reports coverage of unlocked, reviewed sections by
+   locale.
    [CDN release pattern](../term_builder/README.md#cdn-release-package) ·
    [FGO scenario guidelines](https://static.fate-go.jp/guidelines/)
 
-This document describes the working Story Library pipeline. Preparation,
-translation, database build, packaging, and publication are separate operations;
-publication still requires confirmed redistribution rights and an approved release.
+This document describes the working Story Library pipeline. Preparation
+(`approve tsv`), translation (`approve translation`), and local database
+build/packaging (`approve db`) are separate gated operations enforced via
+`story-gate.mjs`; CDN/S3 publication is manual by the owner.
