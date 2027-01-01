@@ -14,9 +14,14 @@ function boundaryAfter(text, index) {
   return /^(ながら|ならば|である|だった|自身|自ら|には|にも|では|から|まで|より|こそ|しか|だけ|さえ|って|とて|なら|です|じゃ|たち|達|めら|など|なんて|ら|等|は|が|の|を|に|へ|で|と|も|だ|め)/.test(text.slice(index));
 }
 
-function isStandalone(text, start, end, kind) {
+const YO_VERB_AFTER = /^(?:っ[てた]|り|る|れ|ら|す|計|分|裕|暇|韻|波|命|生|熱|力|地|白|剰|談)/;
+
+function isStandalone(text, start, end, kind, source = '') {
   const previous = text[start - 1];
   if (previous !== undefined && /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uff66-\uff9dA-Za-z0-9]/.test(previous)) return false;
+  // `余っていた` / `余った` / `余り` / `余る` is the verb 余る (be left over),
+  // NOT the archaic first-person pronoun `余`.
+  if (source === '余' && YO_VERB_AFTER.test(text.slice(end))) return false;
   if (!boundaryAfter(text, end)) return false;
   // `卿` is also a historical title in names. The shared app detector applies
   // the same standalone rule there; keep the data policy aligned.
@@ -55,8 +60,16 @@ export function personMappingsFor(text, locale) {
       let start = text.indexOf(source);
       while (start >= 0) {
         const end = start + source.length;
-        const accepted = rule.detection === 'substring' ||
-          isStandalone(text, start, end, rule.detection);
+        // Skip `手前〈てめえ〉` (humble/rough self-reference "my own", NOT hostile
+        // second-person `てめえ -> 你这混蛋`).
+        const isSelfTemeeRuby =
+          rule.policyId === 'second_person.temee' &&
+          start >= 3 &&
+          text.slice(start - 3, start) === '手前〈';
+        const accepted = !isSelfTemeeRuby && (
+          rule.detection === 'substring' ||
+          isStandalone(text, start, end, rule.detection, source)
+        );
         if (accepted && !seen.has(source)) {
           seen.add(source);
           found.push({

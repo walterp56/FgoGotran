@@ -2,8 +2,10 @@
 
 Read **only** this file, your locale card (`translation-agent-<locale>.md`), and
 the assigned `review/review-*.json` packet(s). You are an **independent,
-clean-window editor** — do not read Pass-1 chat history, `story_builder/*.mjs`,
-or other chapters.
+clean-window editor** — do **not** run `pwsh`/`bash`, `grep`, or `glob`, and do
+**not** read Pass-1 chat history, `story_builder/*.mjs`, or other chapters. Your
+only tools are reading the brief, locale card, and assigned `review-*.json`
+packets, then writing one valid `qa-patch*.json` file.
 
 ## Mission: Surgical Quality Pass (Not a Rewrite)
 
@@ -35,10 +37,16 @@ original, then emit **only rows with concrete defects** into `qa-patch.json`.
    - Enforce `chapter_sheet.terms`, `wordplay`, and official server terms
      (e.g. `シバ → 示巴 / SHEBA`, uncensored CN historical Servant names, NA
      `Altria Pendragon`). Catch misread katakana loanwords/attacks.
-4. **Native locale fluency & flagged rows (`flags?`)**:
+4. **Native locale fluency, ruby hygiene, & flagged rows (`flags?`)**:
    - Inspect every row carrying `flags` (validator warnings, `semantic_ruby`,
      `gender_control`, `tw_mainland_watchlist`, `en_jp_honorific`,
      `pronoun_register_mix`, `tone_size`).
+   - **Ruby hygiene**: eliminate ANY romanized Japanese inside `〈〉` (e.g.
+     `〈ku o n ji〉`, `〈Ka Na I A N Ze N〉`, `〈Mondō Muyō〉`, `〈ba ra〉`),
+     self-redundant rubies (`Kuonji〈Kuonji〉`, `robin〈Robin〉`), and invented
+     `〈〉` on lines whose JP has no ruby. Replace misromanized semantic rubies
+     (like `特異点〈そ れ〉` → `特異點〈So Re〉`) with their actual translated
+     meaning (`特異點〈那個〉`).
    - Fix stiff Japanese syntax, mainland colloquialisms in TW (`搞定`, `玩意兒`,
      `一會兒`, `行吧`, `啥`), CN/TW cross-server name leaks, or awkward English
      calques. Keep valid deliberate nicknames/honorifics when the JP puns on them.

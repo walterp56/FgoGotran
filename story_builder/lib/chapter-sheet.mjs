@@ -13,7 +13,13 @@ import { classifyRubySpans, genderControlTokens } from './fgo-script-meta.mjs';
 import { approxS2T } from './glossary-matcher.mjs';
 
 const KATAKANA_PROPER = /[ァ-ヴー]{3,}(?:[・＝=][ァ-ヴーA-Za-z0-9]{2,})*/g;
+const QUOTED_CHAPTER_TERM = /『([^『』「」。！？\r\n]{2,12})』/g;
 const HONORIFIC_AFTER_NAME = /([^\s「」『』（）()、。！？…―\n]{2,12})(さん|くん|クン|ちゃん|チャン|殿|様|さま)/g;
+const COMPOUND_TERM_SUFFIXES = {
+  '魔術': /^[師協礼回刻戦]/,
+};
+const WORDPLAY_POLICY_SUMMARY =
+  'For spaced_hiragana: if reading is only phonetic emphasis of the kanji, set decision: "drop" (NEVER write romaji inside 〈〉); for true double-meaning or foreign_or_mixed, lock target wording in cn/tw/en.';
 const COMMON_KATAKANA_STOP = new Set([
   'マスター', 'サーヴァント', 'カルデア', 'シミュレーター', 'クラス', 'スキル',
   'バトル', 'ダメージ', 'エネルギー', 'システム', 'データ', 'ポイント',
@@ -59,7 +65,9 @@ export function scaffoldChapterSheet({
   const speakerCounts = new Map();
   const genderControlCounts = new Map();
   const semanticRubyCounts = new Map();
+  const semanticRubyKinds = new Map();
   const katakanaCounts = new Map();
+  const quotedTermCounts = new Map();
   const honorificRefs = new Map();
   const speakerAddressesMaster = new Map();
   const MASTER_ADDRESS_RE = /(?:あなた|アナタ|貴方|貴女|マスター|\[%1\]|先輩|キミ|君|お前|おまえ|お主|汝)/;
@@ -109,6 +117,7 @@ export function scaffoldChapterSheet({
     const { semantic } = classifyRubySpans(fullText);
     for (const item of semantic) {
       semanticRubyCounts.set(item.full, (semanticRubyCounts.get(item.full) ?? 0) + 1);
+      if (!semanticRubyKinds.has(item.full)) semanticRubyKinds.set(item.full, item.kind);
     }
 
     for (const match of jpDialog.matchAll(KATAKANA_PROPER)) {
@@ -118,6 +127,15 @@ export function scaffoldChapterSheet({
       if (glossaryIndex.overrideBySource.has(word)) continue;
       if (glossaryIndex.termCandidates.some((t) => t.needles.includes(word))) continue;
       katakanaCounts.set(word, (katakanaCounts.get(word) ?? 0) + 1);
+    }
+
+    for (const match of jpDialog.matchAll(QUOTED_CHAPTER_TERM)) {
+      const term = match[1].trim();
+      if (!term || /[〈〉、，…―\[\]]/.test(term)) continue;
+      if (glossaryIndex.namesByExact.has(term)) continue;
+      if (glossaryIndex.overrideBySource.has(term)) continue;
+      if (glossaryIndex.termCandidates.some((t) => t.needles.includes(term))) continue;
+      quotedTermCounts.set(term, (quotedTermCounts.get(term) ?? 0) + 1);
     }
 
     for (const match of jpDialog.matchAll(HONORIFIC_AFTER_NAME)) {
@@ -236,24 +254,33 @@ export function scaffoldChapterSheet({
       };
     });
 
-  // Non-trivial semantic/foreign ruby candidates.
+  // Non-trivial semantic/foreign/spaced ruby candidates (compact schema without
+  // repeating verbose boilerplate notes on every row).
   const wordplay = [...semanticRubyCounts.entries()]
     .sort((a, b) => b[1] - a[1])
     .map(([jp, count]) => ({
       jp,
       count,
+      kind: semanticRubyKinds.get(jp) ?? 'foreign_or_mixed',
       cn: '',
       tw: '',
       en: '',
-      note: 'semantic/foreign/spaced ruby — decide whether to keep 〈〉 and lock wording',
     }));
 
-  // Recurring unmatched katakana proper-noun candidates.
-  const unmatched_candidates = [...katakanaCounts.entries()]
-    .filter(([, count]) => count >= 2)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 40)
-    .map(([jp, count]) => ({ jp, count }));
+  // Recurring unmatched katakana and bracketed (`『…』`) chapter term candidates
+  // to lock into `terms` before Wave 1 so long chapters never drift mid-run.
+  const candidateMap = new Map();
+  for (const [jp, count] of katakanaCounts.entries()) {
+    if (count >= 2) candidateMap.set(jp, { jp, count, kind: 'katakana' });
+  }
+  for (const [jp, count] of quotedTermCounts.entries()) {
+    if (count >= 3 && !candidateMap.has(jp)) {
+      candidateMap.set(jp, { jp, count, kind: 'quoted' });
+    }
+  }
+  const unmatched_candidates = [...candidateMap.values()]
+    .sort((a, b) => b.count - a.count || a.jp.localeCompare(b.jp))
+    .slice(0, 40);
 
   // Non-spoiler cast hints from [charaSet] headers (or inventory.script_cast).
   const cast_hints = {};
@@ -286,6 +313,7 @@ export function scaffoldChapterSheet({
     addresses,
     gender_controls,
     terms: [],
+    wordplay_policy: WORDPLAY_POLICY_SUMMARY,
     wordplay,
     punctuation: [],
     ...(unmatched_candidates.length ? { unmatched_candidates } : {}),
@@ -358,12 +386,23 @@ export function sheetSliceForBatch(sheet, { speakers, text, scriptId, locale }) 
     }));
 
   const wordplay = (sheet.wordplay ?? [])
-    .filter((w) => w?.jp && text.includes(w.jp) && (w[locale] || w.decision))
-    .map((w) => ({
-      jp: w.jp,
-      target: w[locale] || w.decision,
-      ...(w.note ? { note: w.note } : {}),
-    }));
+    .filter((w) => {
+      if (!w?.jp || !text.includes(w.jp)) return false;
+      if (w[locale] && String(w[locale]).trim()) return true;
+      const dec = String(w.decision ?? '').trim();
+      // Skip verbose generic boilerplate decisions that do not lock a concrete target.
+      if (!dec) return false;
+      if (dec.length > 80 && !w.cn && !w.tw && !w.en) return false;
+      return true;
+    })
+    .map((w) => {
+      const target = (w[locale] && String(w[locale]).trim()) || String(w.decision ?? '').trim();
+      return {
+        jp: w.jp,
+        target,
+        ...(!w[locale] && w.note ? { note: w.note } : {}),
+      };
+    });
 
   const punctuation = (sheet.punctuation ?? []).filter(Boolean);
   const cast_hint = hasMystery && scriptId && sheet.cast_hints?.[scriptId]
@@ -400,6 +439,49 @@ export function validateRowAgainstSheet(sheet, jpName, targetName, locale) {
   return errors;
 }
 
+function sourceContainsStandaloneSheetTerm(sourceText, jp, allSheetTerms) {
+  const suffixBlock = COMPOUND_TERM_SUFFIXES[jp];
+  const longerTerms = allSheetTerms.filter((t) => t.length > jp.length && t.includes(jp));
+  let pos = sourceText.indexOf(jp);
+  while (pos >= 0) {
+    const after = sourceText.slice(pos + jp.length);
+    const blockedBySuffix = Boolean(suffixBlock && suffixBlock.test(after));
+    const insideLonger = longerTerms.some((longer) => {
+      const offset = longer.indexOf(jp);
+      const start = pos - offset;
+      return start >= 0 && sourceText.slice(start, start + longer.length) === longer;
+    });
+    if (!blockedBySuffix && !insideLonger) return true;
+    pos = sourceText.indexOf(jp, pos + 1);
+  }
+  return false;
+}
+
+function englishTermMatchesTarget(targetLower, alt) {
+  const low = alt.toLowerCase();
+  if (targetLower.includes(low)) return true;
+  // Accept standard English plural inflections (e.g. Singularity -> Singularities,
+  // Servant -> Servants, Command Spell -> Command Spells, Box -> Boxes).
+  if (/[bcdfghjklmnpqrstvwxz]y$/i.test(low)) {
+    if (targetLower.includes(low.slice(0, -1) + 'ies')) return true;
+  } else if (/(?:s|x|z|ch|sh)$/i.test(low)) {
+    if (targetLower.includes(low + 'es')) return true;
+  } else if (/[a-z]$/i.test(low)) {
+    if (targetLower.includes(low + 's')) return true;
+  }
+  return false;
+}
+
+function normalizeGenderControlToken(token, locale) {
+  const m = /^\[&([^:\]]*):([^\]]*)\]$/.exec(String(token ?? ''));
+  if (!m) return String(token ?? '').toLowerCase();
+  const normSide = (side) => {
+    const s = side.trim().toLowerCase();
+    return locale === 'en' ? s.replace(/^-+/, '') : s;
+  };
+  return `[&${normSide(m[1])}:${normSide(m[2])}]`;
+}
+
 /**
  * Advisory compliance check against locked `chapter-sheet.json` terms and
  * gender controls (emits warnings for QA review without false-blocking edge phrasing).
@@ -408,22 +490,32 @@ export function validateSheetAdvisory(sheet, sourceText, targetText, locale) {
   const warnings = [];
   if (!sheet || typeof sheet !== 'object') return warnings;
   const targetLower = String(targetText ?? '').toLowerCase();
+  const allSheetTerms = (sheet.terms ?? [])
+    .map((t) => String(t?.jp ?? '').trim())
+    .filter((jp) => jp.length >= 2);
 
   for (const term of sheet.terms ?? []) {
     const jp = String(term?.jp ?? '').trim();
     const rawTarget = String(term?.[locale] ?? '').trim();
     if (jp.length < 2 || !rawTarget) continue;
     if (!sourceText.includes(jp)) continue;
+    if (!sourceContainsStandaloneSheetTerm(sourceText, jp, allSheetTerms)) continue;
     // Allow slash-separated alternatives (e.g. `御主酱／你` or `A / B`) and strip parenthetical notes.
     const alts = rawTarget
       .replace(/[（(][^）)]*[）)]/g, '')
       .split(/[/／|]/)
       .map((s) => s.trim())
       .filter(Boolean);
-    if (alts.length && !alts.some((alt) => targetLower.includes(alt.toLowerCase()))) {
+    const matched = alts.some((alt) =>
+      locale === 'en' ? englishTermMatchesTarget(targetLower, alt) : targetLower.includes(alt.toLowerCase())
+    );
+    if (alts.length && !matched) {
       warnings.push(`sheet-term-missed: ${jp} -> ${rawTarget}`);
     }
   }
+
+  const targetGenderControls = (String(targetText ?? '').match(/\[&[^:\]]*:[^\]]*\]/g) ?? [])
+    .map((tok) => normalizeGenderControlToken(tok, locale));
 
   for (const gc of sheet.gender_controls ?? []) {
     const token = String(gc?.token ?? '').trim();
@@ -432,7 +524,12 @@ export function validateSheetAdvisory(sheet, sourceText, targetText, locale) {
     // Extract exact `[&...]` lock token(s) from the sheet value (supports e.g. `[&he:she] (or [&He:She])`).
     const lockedTokens = rawTarget.match(/\[&[^:\]]*:[^\]]*\]/g);
     if (!lockedTokens?.length) continue;
-    if (!lockedTokens.some((tok) => targetLower.includes(tok.toLowerCase()))) {
+    const matched = lockedTokens.some((tok) => {
+      if (targetLower.includes(tok.toLowerCase())) return true;
+      const normLocked = normalizeGenderControlToken(tok, locale);
+      return targetGenderControls.includes(normLocked);
+    });
+    if (!matched) {
       warnings.push(`sheet-gender-control-drift: ${token} -> ${lockedTokens.join(' / ')}`);
     }
   }

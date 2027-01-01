@@ -14,6 +14,7 @@ import {
   GENDER_CONTROL_SHAPE,
   classifyRubySpans,
   extractRawScriptMeta,
+  findRomajiRubyProblems,
   genderControlTokens,
   isValidGenderControl,
   sceneCutEntryOffsets,
@@ -97,16 +98,26 @@ const TW_MAINLAND_LEXICON_WATCH = [
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const json = (value) => JSON.stringify(value, null, 2) + '\n';
+
+async function writeFileAtomic(filePath, content) {
+  await mkdir(dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  await writeFile(tmp, content, 'utf8');
+  await rename(tmp, filePath);
+}
+
 const usage =
   'Usage: node story-translation.mjs sheet-init <chapter-id> [work-dir] [--force]\n' +
-  '       node story-translation.mjs official-prefill <chapter-id> [cn|tw|en|all] [work-dir] [--refresh] [--dry-run]\n' +
+  '       node story-translation.mjs official-prefill <chapter-id> [cn|tw|en|all] [work-dir] [--refresh] [--dry-run] [--hybrid]\n' +
   '       node story-translation.mjs export <chapter-id> <cn|tw|en> [work-dir] [--pretty] [--compact] [--max-rows N]\n' +
   '       node story-translation.mjs next-wave <chapter-id> <cn|tw|en> [work-dir] [--size N] [--max-rows N]\n' +
+  '       node story-translation.mjs wave-status <chapter-id> [cn|tw|en|all] [work-dir]\n' +
   '       node story-translation.mjs propagate-repeats <chapter-id> <cn|tw|en> [work-dir]\n' +
   '       node story-translation.mjs check <chapter-id> <cn|tw|en|all> [response-file-or-dir] [work-dir]\n' +
   '       node story-translation.mjs qa-extract <chapter-id> <cn|tw|en> [work-dir] [--spot-rate 0.03] [--new-only]\n' +
   '       node story-translation.mjs review-export <chapter-id> <cn|tw|en> [work-dir] [--max-rows N] [--new-only]\n' +
-  '       node story-translation.mjs qa-apply <chapter-id> <cn|tw|en> <qa-patch.json> [work-dir] [--qa-model <label>] [--qa-harness <label>]\n' +
+  '       node story-translation.mjs qa-merge <chapter-id> <cn|tw|en> [work-dir] [--out <file>]\n' +
+  '       node story-translation.mjs qa-apply <chapter-id> <cn|tw|en> <qa-patch.json> [work-dir] [--qa-model <label>] [--qa-harness <label>] [--force]\n' +
   '       node story-translation.mjs apply <chapter-id> <cn|tw|en> <response-file-or-dir> [work-dir] [--allow-partial] [--replace] [--model <label>] [--harness <label>] [--strict-provenance]\n' +
   '       node story-translation.mjs report <chapter-id> [work-dir] [--out <file>]\n' +
   '       node story-translation.mjs status <chapter-id> [work-dir]';
@@ -211,6 +222,23 @@ async function readChapter(work, eventId) {
 
 // ─── Glossary, Sheet, and Raw FGO Stage Metadata ─────────────────────────────
 
+function isCleanLedgerProposal(source, target, category = '') {
+  if (!source || !target) return { ok: false, reason: 'empty' };
+  // Never store ruby `〈…〉` annotations in the rolling terms ledger — doing so
+  // injects `〈…〉` into non-ruby lines (`dialog-invented-ruby`) and propagates
+  // per-line wordplay across unrelated batches.
+  if (/[〈〉]/.test(source) || /[〈〉]/.test(target)) {
+    return { ok: false, reason: 'ruby' };
+  }
+  // Reject very short generic 1-2 char proposals (e.g. 除霊, 旧館, 悪霊) unless
+  // they are an explicit character/place or a katakana proper noun (e.g. シバ, ベオ).
+  const cat = String(category ?? '').trim().toLowerCase();
+  if (source.length <= 2 && cat !== 'character' && cat !== 'place' && !/^[ァ-ヴー]{2,}$/.test(source)) {
+    return { ok: false, reason: 'short' };
+  }
+  return { ok: true, reason: '' };
+}
+
 async function loadGlossary(overlayPath, sheet = null, extraOverlay = []) {
   const terms = await readOptionalTsv(join(repoRoot, 'term_builder', 'term.tsv'));
   const names = await readOptionalTsv(join(repoRoot, 'term_builder', 'character_names.tsv'));
@@ -238,12 +266,14 @@ async function loadGlossary(overlayPath, sheet = null, extraOverlay = []) {
   for (const entry of extraOverlay) {
     const src = entry?.source?.trim();
     const tgt = entry?.target?.trim();
+    const cat = entry?.category?.trim() ?? '';
     if (!src || !tgt || seenSources.has(src)) continue;
+    if (!isCleanLedgerProposal(src, tgt, cat).ok) continue;
     seenSources.add(src);
     mergedOverlay.push({
       source: src,
       target: tgt,
-      category: entry.category?.trim() ?? '',
+      category: cat,
       note: entry.note?.trim() ?? '',
     });
   }
@@ -297,6 +327,7 @@ async function loadExistingResponses(responsesDir) {
   const byEntry = new Map();
   const proposals = [];
   const recapsByBatch = new Map();
+  const corruptFiles = [];
   let files = [];
   try {
     files = (await readdir(responsesDir))
@@ -304,7 +335,7 @@ async function loadExistingResponses(responsesDir) {
       .sort()
       .map((name) => join(responsesDir, name));
   } catch (error) {
-    if (error.code === 'ENOENT') return { byEntry, proposals, recapsByBatch, files: [] };
+    if (error.code === 'ENOENT') return { byEntry, proposals, recapsByBatch, files: [], corruptFiles };
     throw error;
   }
   for (const file of files) {
@@ -334,11 +365,12 @@ async function loadExistingResponses(responsesDir) {
       if (typeof payload?.scene_recap === 'string' && payload.scene_recap.trim()) {
         recapsByBatch.set(batchLabel(file), payload.scene_recap.trim());
       }
-    } catch {
-      // Ignore corrupt/in-progress file here; `check` reports it loudly.
+    } catch (error) {
+      // Track corrupt/in-progress file instead of crashing; `check`/`wave-status` report it loudly.
+      corruptFiles.push({ file: batchLabel(file), error: error.message });
     }
   }
-  return { byEntry, proposals, recapsByBatch, files };
+  return { byEntry, proposals, recapsByBatch, files, corruptFiles };
 }
 
 /**
@@ -409,8 +441,7 @@ async function initChapterSheet(eventId, work, flags) {
     rawMetaByScript,
     glossaryIndex: glossary.index,
   });
-  await mkdir(book.paths.translation, { recursive: true });
-  await writeFile(book.paths.sheet, json(sheet), 'utf8');
+  await writeFileAtomic(book.paths.sheet, json(sheet));
   return {
     created: true,
     chapter_id: book.paths.id,
@@ -621,7 +652,8 @@ async function exportBatches(eventId, locale, work, flags) {
       const size = dialogueSizeOf(row[JP_DIALOG] ?? '');
       if (size === 'large' || size === 'xlarge') meta.tone = 'shout';
       else if (size === 'small') meta.tone = 'whisper';
-      if (semantic.length) meta.ruby_keep = semantic.map((s) => s.full);
+      const activeSemantic = semantic.filter((s) => !isRubyDroppedBySheet(s, sheet, locale));
+      if (activeSemantic.length) meta.ruby_keep = activeSemantic.map((s) => s.full);
       const rep = repeatMap.get(index);
       if (rep) meta.repeat_of = rep;
 
@@ -736,10 +768,10 @@ async function exportBatches(eventId, locale, work, flags) {
       : flags.pretty
         ? json(body)
         : formatReadableBatch(body);
-    await writeFile(join(dir, name), serialized, 'utf8');
+    await writeFileAtomic(join(dir, name), serialized);
   }
   manifest.batches = names;
-  await writeFile(join(dir, 'manifest.json'), json(manifest), 'utf8');
+  await writeFileAtomic(join(dir, 'manifest.json'), json(manifest));
   return {
     story_library_id: book.paths.id,
     locale,
@@ -787,7 +819,8 @@ async function propagateRepeats(eventId, locale, work) {
     const raw = JSON.parse(await readFile(repeatsPath, 'utf8'));
     if (Array.isArray(raw?.translations)) existingRepeats = raw.translations;
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    // Rebuild cleanly if missing or truncated after a mid-write crash/sleep.
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
   }
   const repeatsById = new Map(existingRepeats.map((t) => [t.entry_id, t]));
 
@@ -807,7 +840,6 @@ async function propagateRepeats(eventId, locale, work) {
   }
 
   if (repeatsById.size > 0 && added > 0) {
-    await mkdir(responsesDir, { recursive: true });
     const payload = {
       event_id: numericEventId(eventId),
       chapter_id: book.paths.id,
@@ -816,7 +848,7 @@ async function propagateRepeats(eventId, locale, work) {
       translations: [...repeatsById.values()],
       term_proposals: [],
     };
-    await writeFile(repeatsPath, json(payload), 'utf8');
+    await writeFileAtomic(repeatsPath, json(payload));
   }
 
   return {
@@ -943,6 +975,14 @@ export function visibleControlText(value) {
 // Japanese plural suffix (`ら`/`ラ`/`等`/`たち`/`タチ`/`達`), keeping singular
 // enforcement strict.
 const PLURAL_PERSON_ALTERNATIVES = {
+  'first_person.atashi': {
+    cn: ['我们', '咱们'],
+    tw: ['我們', '咱們'],
+  },
+  'first_person.ateshi': {
+    cn: ['我们', '咱们'],
+    tw: ['我們', '咱們'],
+  },
   'second_person.kisama': {
     cn: ['你们这些家伙', '你们这帮家伙', '你们这群家伙', '你们几个家伙'],
     tw: ['你們這些傢伙', '你們這幫傢伙', '你們這群傢伙', '你們幾個傢伙'],
@@ -983,6 +1023,9 @@ function isRubyDroppedBySheet(span, sheet, locale) {
     if (!jp.endsWith(readingTag)) continue;
     if (jp !== span.full && !span.full.endsWith(jp) && !jp.endsWith(span.full)) continue;
     if (item.keep_ruby === false) return true;
+    if (typeof item.decision === 'string' && /^(?:drop|omit|none)$/i.test(item.decision.trim())) {
+      return true;
+    }
     const target = item[locale];
     if (typeof target === 'string' && target.trim() !== '' && !target.includes('〈')) {
       return true;
@@ -1105,6 +1148,15 @@ export function validateTranslation(row, config, translation, glossaryIndex, she
         stats.furiganaDropped += Math.max(1, ordinary.length + (semantic.length - requiredSemantic.length));
       }
     }
+    if (open > 0) {
+      const rubyIssues = findRomajiRubyProblems(source[field], target[field], locale);
+      for (const span of rubyIssues.romaji) {
+        errors.push(`${field}-romaji-in-ruby: ${span}`);
+      }
+      for (const span of rubyIssues.redundant) {
+        warnings.push(`${field}-self-redundant-ruby: ${span}`);
+      }
+    }
     const markOpen = countMatches(target[field], /⟦/g);
     const markClose = countMatches(target[field], /⟧/g);
     if (markOpen !== markClose) errors.push(field + '-unbalanced-emphasis');
@@ -1193,18 +1245,31 @@ async function readResponses(input) {
     : [input];
   const translations = [];
   const proposals = [];
+  const corruptFiles = [];
   for (const file of files) {
-    const payload = JSON.parse(await readFile(file, 'utf8'));
+    let payload;
+    try {
+      payload = JSON.parse(await readFile(file, 'utf8'));
+    } catch (error) {
+      corruptFiles.push({ file: batchLabel(file), error: error.message });
+      continue;
+    }
     const isAutoRepeat =
       batchLabel(file) === 'repeats.json' ||
       payload?.provenance?.source === 'exact_repeat_propagation';
     const items = Array.isArray(payload)
       ? payload
-      : payload.translations ?? payload.entries ?? [payload];
-    if (!Array.isArray(items)) throw new Error('Response file has no translations array: ' + file);
+      : payload?.translations ?? payload?.entries ?? [payload];
+    if (!Array.isArray(items)) {
+      corruptFiles.push({ file: batchLabel(file), error: 'Response file has no translations array' });
+      continue;
+    }
+    let badItem = false;
     for (const item of items) {
       if (!item || typeof item !== 'object' || typeof item.entry_id !== 'string') {
-        throw new Error('Response item without entry_id in ' + file);
+        corruptFiles.push({ file: batchLabel(file), error: 'Response item without entry_id' });
+        badItem = true;
+        break;
       }
       translations.push({
         ...item,
@@ -1213,21 +1278,24 @@ async function readResponses(input) {
         is_auto_repeat: isAutoRepeat,
       });
     }
+    if (badItem) continue;
     if (payload.term_proposals !== undefined) {
       if (!Array.isArray(payload.term_proposals)) {
-        throw new Error('term_proposals must be an array in ' + file);
+        corruptFiles.push({ file: batchLabel(file), error: 'term_proposals must be an array' });
+        continue;
       }
       for (const proposal of payload.term_proposals) {
         if (!proposal || typeof proposal !== 'object' ||
           typeof proposal.source !== 'string' || !proposal.source.trim() ||
           typeof proposal.target !== 'string' || !proposal.target.trim()) {
-          throw new Error('term_proposals entries need nonempty "source" and "target" strings in ' + file);
+          corruptFiles.push({ file: batchLabel(file), error: 'term_proposals entries need nonempty "source" and "target" strings' });
+          break;
         }
         proposals.push({ ...proposal, response_file: file });
       }
     }
   }
-  return { translations, proposals };
+  return { translations, proposals, corruptFiles };
 }
 
 function batchLabel(file) {
@@ -1240,9 +1308,16 @@ async function collectResponses(book, config, input, locale) {
   const sheet = await loadChapterSheet(book.paths.sheet);
   const glossary = await loadGlossary(join(book.paths.translation, locale, 'terms.json'), sheet);
   const byEntry = new Map(book.entries.map((entry, index) => [entry.entry_id, { entry, index }]));
-  const { translations: responses, proposals } = await readResponses(input);
+  const { translations: responses, proposals, corruptFiles } = await readResponses(input);
   const errors = [];
   const warnings = [];
+  for (const corrupt of corruptFiles) {
+    errors.push({
+      entry_id: null,
+      problems: [`corrupt-response-json: ${corrupt.error}`],
+      batch: corrupt.file,
+    });
+  }
   const chosen = new Map();
   const seenExplicit = new Set();
   let furiganaDropped = 0;
@@ -1290,7 +1365,7 @@ async function collectResponses(book, config, input, locale) {
       (!!row[JP_NAME].trim() && !row[config.name].trim()))
     .map(({ index }) => book.entries[index].entry_id);
   const missing = required.filter((entryId) => !chosen.has(entryId));
-  return { chosen, errors, warnings, missing, proposals, responses, furiganaDropped, semanticRubyDropped };
+  return { chosen, errors, warnings, missing, proposals, responses, corruptFiles, furiganaDropped, semanticRubyDropped };
 }
 
 // Check a response set without touching the TSV: per-entry validation, coverage,
@@ -1396,6 +1471,7 @@ async function checkResponses(eventId, locale, input, work) {
     missing_from_required: collected.missing.length,
     error_count: errors.length,
     warning_count: warnings.length,
+    ...(collected.corruptFiles.length ? { corrupt_files: collected.corruptFiles } : {}),
     furigana_dropped_count: collected.furiganaDropped,
     semantic_ruby_dropped_count: collected.semanticRubyDropped,
     duplicate_jp_drift_count: duplicateJpDrifts.length,
@@ -1429,16 +1505,20 @@ async function runOfficialPrefill(eventId, localeArg, work, flags) {
       validateRow: (row, item) => validateTranslation(row, config, item, glossary.index, sheet),
       refresh: flags.refresh,
       dryRun: flags.dryRun,
+      hybrid: flags.hybrid,
     });
   }
   const officialReady = Object.entries(results).filter(([, r]) => r.ok).map(([l]) => l);
   const officialWithFixups = Object.entries(results).filter(([, r]) => r.usable_with_fixups).map(([l]) => l);
+  const officialHybrid = Object.entries(results).filter(([, r]) => r.hybrid_applied).map(([l]) => l);
   const needsAi = Object.entries(results).filter(([, r]) => !r.ok && !r.usable_with_fixups).map(([l]) => l);
   return {
     chapter_id: book.paths.id,
     dry_run: flags.dryRun,
+    hybrid: flags.hybrid,
     official_ready: officialReady,
     official_with_fixups: officialWithFixups,
+    ...(officialHybrid.length ? { official_hybrid: officialHybrid } : {}),
     needs_ai_translation: needsAi,
     locales: results,
   };
@@ -1556,7 +1636,8 @@ export async function qaExtract(eventId, locale, work, flags = {}) {
     if (pronounMixEntryIds.has(entryId)) addReason(reasons, 'pronoun_register_mix');
     if (genderControlTokens(sourceText).length) addReason(reasons, 'gender_control');
     const { semantic } = classifyRubySpans(sourceText);
-    if (semantic.length) addReason(reasons, 'semantic_ruby');
+    const activeSemantic = semantic.filter((s) => !isRubyDroppedBySheet(s, sheet, locale));
+    if (activeSemantic.length) addReason(reasons, 'semantic_ruby');
     if (wordplayEntryIds.has(entryId) || wordplayJpNeedles.some((needle) => jpDialog.includes(needle))) {
       addReason(reasons, 'sheet_wordplay');
     }
@@ -1612,7 +1693,7 @@ export async function qaExtract(eventId, locale, work, flags = {}) {
     instructions: 'Review each candidate for FGO voice, honorifics, semantic ruby, [&male:female], and locale fit. Write ONLY changed rows to qa-patch.json as {"locale":"' + locale + '","fixes":[{"entry_id":"...","name":"...","dialog":"...","reason":"..."}]}.',
     candidates,
   };
-  await writeFile(outPath, json(payload), 'utf8');
+  await writeFileAtomic(outPath, json(payload));
   return {
     chapter_id: book.paths.id,
     locale,
@@ -1768,7 +1849,7 @@ export async function reviewExport(eventId, locale, work, flags = {}) {
       ...(prevContext.length ? { previous_context: prevContext } : {}),
       entries: packetRows,
     };
-    await writeFile(filePath, formatReadableBatch(body), 'utf8');
+    await writeFileAtomic(filePath, formatReadableBatch(body));
     packets.push({
       review_file: filePath,
       script,
@@ -1809,8 +1890,170 @@ export async function reviewExport(eventId, locale, work, flags = {}) {
   };
 }
 
+async function qaMerge(eventId, locale, work, flags = {}) {
+  const book = await readChapter(work, eventId);
+  const reviewDir = join(book.paths.translation, locale, 'review');
+  const entries = (await readdir(reviewDir))
+    .filter((name) => /^qa-patch-.+\.json$/i.test(name) && name !== 'qa-patch-merged.json')
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+  const mergedById = new Map();
+  const corruptFiles = [];
+  let rawCount = 0;
+  let duplicateCount = 0;
+  for (const name of entries) {
+    const filePath = join(reviewDir, name);
+    let doc;
+    try {
+      doc = JSON.parse(await readFile(filePath, 'utf8'));
+    } catch (error) {
+      corruptFiles.push({ file: name, error: error.message });
+      continue;
+    }
+    if (doc.locale && doc.locale !== locale) {
+      throw new Error(`QA patch ${name} locale ${doc.locale} != ${locale}`);
+    }
+    const fixes = doc.fixes ?? doc.translations ?? [];
+    if (!Array.isArray(fixes)) {
+      corruptFiles.push({ file: name, error: 'missing "fixes" or "translations" array' });
+      continue;
+    }
+    for (const fix of fixes) {
+      if (!fix?.entry_id || typeof fix.dialog !== 'string') {
+        corruptFiles.push({ file: name, error: 'fix missing "entry_id" or "dialog"' });
+        break;
+      }
+      rawCount++;
+      if (mergedById.has(fix.entry_id)) duplicateCount++;
+      mergedById.set(fix.entry_id, fix);
+    }
+  }
+  if (corruptFiles.length) {
+    return {
+      ok: false,
+      chapter_id: book.paths.id,
+      locale,
+      corrupt_files: corruptFiles,
+      message: 'One or more QA patch files are corrupt or incomplete; re-run those review waves before qa-merge.',
+    };
+  }
+
+  const outPath = flags.out ? resolve(flags.out) : join(reviewDir, 'qa-patch-merged.json');
+  const payload = {
+    schema_version: 1,
+    chapter_id: book.paths.id,
+    locale,
+    merged_at_utc: new Date().toISOString(),
+    wave_files: entries,
+    fixes: [...mergedById.values()],
+  };
+  await mkdir(dirname(outPath), { recursive: true });
+  const tmp = outPath + '.tmp-' + process.pid;
+  await writeFile(tmp, json(payload), 'utf8');
+  await rename(tmp, outPath);
+
+  return {
+    ok: true,
+    chapter_id: book.paths.id,
+    locale,
+    wave_files: entries.length,
+    raw_fixes: rawCount,
+    total_fixes: mergedById.size,
+    deduplicated_count: duplicateCount,
+    merged_path: outPath,
+  };
+}
+
+async function waveStatus(eventId, localeArg, work) {
+  const book = await readChapter(work, eventId);
+  const targets = localeArg === 'all' ? ['cn', 'tw', 'en'] : [localeArg];
+  const locales = {};
+
+  for (const loc of targets) {
+    const dir = join(book.paths.translation, loc);
+    const respDir = join(dir, 'responses');
+    const reviewDir = join(dir, 'review');
+
+    let exportedBatches = [];
+    try {
+      exportedBatches = (await readdir(dir))
+        .filter((n) => /^batch-\d+\.json$/i.test(n))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+
+    let completedBatches = [];
+    try {
+      completedBatches = (await readdir(respDir))
+        .filter((n) => /^batch-\d+\.json$/i.test(n))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+    const completedSet = new Set(completedBatches);
+    const missingBatches = exportedBatches.filter((n) => !completedSet.has(n));
+
+    let reviewPackets = 0;
+    let qaPatchWaves = 0;
+    try {
+      const rFiles = await readdir(reviewDir);
+      reviewPackets = rFiles.filter((n) => /^review-\d+\.json$/i.test(n)).length;
+      qaPatchWaves = rFiles.filter((n) => /^qa-patch-.+\.json$/i.test(n) && n !== 'qa-patch-merged.json').length;
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+
+    let checkSummary = { ok: null, error_count: 0, warning_count: 0, missing_from_required: book.chapter.rows.length, error_batches: [] };
+    if (completedBatches.length > 0) {
+      try {
+        const chk = await checkResponses(eventId, loc, respDir, work);
+        const byBatch = new Map();
+        for (const err of chk.errors ?? []) {
+          const b = err.batch ?? '(unknown)';
+          const bucket = byBatch.get(b) ?? { batch: b, error_count: 0, samples: [] };
+          bucket.error_count++;
+          if (bucket.samples.length < 5) {
+            bucket.samples.push({ entry_id: err.entry_id, problems: err.problems });
+          }
+          byBatch.set(b, bucket);
+        }
+        checkSummary = {
+          ok: chk.ok,
+          error_count: chk.error_count,
+          warning_count: chk.warning_count,
+          missing_from_required: chk.missing_from_required,
+          ...(chk.corrupt_files?.length ? { corrupt_files: chk.corrupt_files } : {}),
+          error_batches: [...byBatch.values()].slice(0, 15),
+        };
+      } catch (e) {
+        if (e.code !== 'ENOENT') throw e;
+      }
+    }
+
+    const qaReview = await readQaReview(dir);
+    locales[loc] = {
+      exported_batches: exportedBatches.length,
+      completed_batches: completedBatches.length,
+      missing_batches_count: missingBatches.length,
+      missing_batches_sample: missingBatches.slice(0, 16),
+      ...checkSummary,
+      review_packets: reviewPackets,
+      qa_patch_waves: qaPatchWaves,
+      qa_review_ok: qaReview ? Boolean(qaReview.check_ok) : null,
+    };
+  }
+
+  return {
+    chapter_id: book.paths.id,
+    total_rows: book.chapter.rows.length,
+    locales,
+  };
+}
+
 async function qaApply(eventId, locale, patchPath, work, flags = {}) {
   const book = await readChapter(work, eventId);
+  const config = LOCALES[locale];
   const dir = join(book.paths.translation, locale);
   const responsesDir = join(dir, 'responses');
   const patch = JSON.parse(await readFile(patchPath, 'utf8'));
@@ -1828,11 +2071,20 @@ async function qaApply(eventId, locale, patchPath, work, flags = {}) {
     fixById.set(fix.entry_id, fix);
   }
 
+  const sheet = await loadChapterSheet(book.paths.sheet);
+  const glossary = await loadGlossary(join(dir, 'terms.json'), sheet);
+  const rowIndexById = new Map(book.entries.map((e, i) => [e.entry_id, i]));
+
   const files = (await readdir(responsesDir))
     .filter((name) => name.endsWith('.json'))
     .sort()
     .map((name) => join(responsesDir, name));
 
+  // Pre-validate every candidate fix in memory before modifying any response
+  // file on disk so a broken Pass-2 edit never corrupts staged responses or
+  // leaves qa-review.json stuck at check_ok: false.
+  const plannedWrites = [];
+  const rejectedFixes = [];
   let patched = 0;
   const touchedFiles = [];
   for (const file of files) {
@@ -1843,6 +2095,22 @@ async function qaApply(eventId, locale, patchPath, work, flags = {}) {
     for (const item of items) {
       const fix = fixById.get(item.entry_id);
       if (!fix) continue;
+      const candidate = {
+        ...item,
+        name: fix.name !== undefined ? fix.name : item.name,
+        dialog: fix.dialog,
+      };
+      const rowIdx = rowIndexById.get(item.entry_id);
+      if (rowIdx !== undefined && !flags.force) {
+        const res = validateTranslation(book.chapter.rows[rowIdx], config, candidate, glossary.index, sheet);
+        if (res.errors.length) {
+          rejectedFixes.push({
+            entry_id: item.entry_id,
+            batch: batchLabel(file),
+            errors: res.errors,
+          });
+        }
+      }
       if (fix.name !== undefined) item.name = fix.name;
       item.dialog = fix.dialog;
       changed = true;
@@ -1850,11 +2118,29 @@ async function qaApply(eventId, locale, patchPath, work, flags = {}) {
       fixById.delete(item.entry_id);
     }
     if (changed) {
-      const tmp = file + '.tmp-' + process.pid;
-      await writeFile(tmp, json(payload), 'utf8');
-      await rename(tmp, file);
+      plannedWrites.push({ file, payload });
       touchedFiles.push(batchLabel(file));
     }
+  }
+
+  if (rejectedFixes.length > 0 && !flags.force) {
+    return {
+      applied: false,
+      check_ok: false,
+      chapter_id: book.paths.id,
+      locale,
+      rejected_fix_count: rejectedFixes.length,
+      rejected_fixes: rejectedFixes.slice(0, 30),
+      error_count: rejectedFixes.length,
+      warning_count: 0,
+      message: 'QA patch rejected before writing: fix the validation errors in the patch and re-run qa-apply (or pass --force to write anyway).',
+    };
+  }
+
+  for (const { file, payload } of plannedWrites) {
+    const tmp = file + '.tmp-' + process.pid;
+    await writeFile(tmp, json(payload), 'utf8');
+    await rename(tmp, file);
   }
   const checkReport = await checkResponses(eventId, locale, responsesDir, work);
 
@@ -1911,6 +2197,7 @@ async function qaApply(eventId, locale, patchPath, work, flags = {}) {
   await rename(qaTmp, qaReviewPath);
 
   return {
+    applied: true,
     chapter_id: book.paths.id,
     locale,
     patched_rows: patched,
@@ -1925,6 +2212,7 @@ async function qaApply(eventId, locale, patchPath, work, flags = {}) {
     check_ok: checkReport.ok,
     error_count: checkReport.error_count,
     warning_count: checkReport.warning_count,
+    ...(checkReport.error_count ? { errors: checkReport.errors.slice(0, 20) } : {}),
   };
 }
 
@@ -1971,9 +2259,18 @@ async function updateLedger(dir, proposals) {
   const conflicts = [];
   let added = 0;
   let known = 0;
+  let skippedRuby = 0;
+  let skippedShort = 0;
   for (const proposal of proposals) {
     const source = proposal.source.trim();
     const target = proposal.target.trim();
+    const category = proposal.category?.trim() ?? '';
+    const cleanliness = isCleanLedgerProposal(source, target, category);
+    if (!cleanliness.ok) {
+      if (cleanliness.reason === 'ruby') skippedRuby++;
+      else if (cleanliness.reason === 'short') skippedShort++;
+      continue;
+    }
     const existing = bySource.get(source);
     if (existing) {
       if (existing.target === target) known++;
@@ -1983,7 +2280,7 @@ async function updateLedger(dir, proposals) {
     const entry = {
       source,
       target,
-      category: proposal.category?.trim() ?? '',
+      category,
       note: proposal.note?.trim() ?? '',
     };
     ledger.push(entry);
@@ -1994,7 +2291,13 @@ async function updateLedger(dir, proposals) {
   const temporary = ledgerPath + '.tmp-' + process.pid;
   await writeFile(temporary, json(ledger));
   await rename(temporary, ledgerPath);
-  return { added, known, conflicts: conflicts.slice(0, 20) };
+  return {
+    added,
+    known,
+    skipped_ruby: skippedRuby,
+    skipped_short: skippedShort,
+    conflicts: conflicts.slice(0, 20),
+  };
 }
 
 async function applyResponses(eventId, locale, input, work, flags) {
@@ -2334,6 +2637,7 @@ function parseArgs(argv) {
     force: false,
     refresh: false,
     dryRun: false,
+    hybrid: false,
     strictProvenance: false,
     newOnly: false,
     model: '',
@@ -2354,6 +2658,7 @@ function parseArgs(argv) {
     else if (value === '--force') flags.force = true;
     else if (value === '--refresh') flags.refresh = true;
     else if (value === '--dry-run') flags.dryRun = true;
+    else if (value === '--hybrid') flags.hybrid = true;
     else if (value === '--strict-provenance') flags.strictProvenance = true;
     else if (value === '--new-only') flags.newOnly = true;
     else if (value === '--model') flags.model = argv[++index] ?? '';
@@ -2378,6 +2683,15 @@ async function main(argv) {
     if (positional.length < 1 || positional.length > 2) throw new Error(usage);
     const work = resolve(positional[1] ?? defaultWork);
     console.log(JSON.stringify(await reportStatus(positional[0], work), null, 2));
+    return;
+  }
+  if (action === 'wave-status') {
+    if (positional.length < 1 || positional.length > 3) throw new Error(usage);
+    const maybeLocale = positional[1];
+    const isLocaleArg = maybeLocale === 'all' || Boolean(LOCALES[maybeLocale]);
+    const localeArg = isLocaleArg ? maybeLocale : 'all';
+    const work = resolve((isLocaleArg ? positional[2] : positional[1]) ?? defaultWork);
+    console.log(JSON.stringify(await waveStatus(positional[0], localeArg, work), null, 2));
     return;
   }
   if (action === 'report') {
@@ -2484,6 +2798,15 @@ async function main(argv) {
     const work = resolve(positional[2] ?? defaultWork);
     requireGate(work, chapterKey(positional[0]), 'translation', 'story-translation.mjs review-export');
     console.log(JSON.stringify(await reviewExport(positional[0], locale, work, flags), null, 2));
+    return;
+  }
+  if (action === 'qa-merge') {
+    if (positional.length > 3) throw new Error(usage);
+    const work = resolve(positional[2] ?? defaultWork);
+    requireGate(work, chapterKey(positional[0]), 'translation', 'story-translation.mjs qa-merge');
+    const report = await qaMerge(positional[0], locale, work, flags);
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.ok) process.exitCode = 1;
     return;
   }
   if (action === 'qa-apply') {

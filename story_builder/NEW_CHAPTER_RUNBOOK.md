@@ -157,6 +157,9 @@ locale policy, and stages `responses/official-<locale>.json` at zero AI cost):
 
 ```powershell
 node story_builder/story-translation.mjs official-prefill <chapter-id> all
+# For older/rerun chapters with partial official alignment (hybrid_eligible: true),
+# stage 100%-clean official scripts and send only divergent scripts to AI:
+node story_builder/story-translation.mjs official-prefill <chapter-id> all --hybrid
 ```
 
 Only locales listed in `needs_ai_translation` need full AI translation. For any
@@ -172,11 +175,15 @@ node story_builder/story-translation.mjs sheet-init <chapter-id>
 This writes `story_builder/work/<chapter-id>/translation/chapter-sheet.json`
 pre-filled with every speaker, explicit gender (`unknown` / `性別不明` flagged
 `no_gendered_honorific: true`), `[charaSet]` cast hints for `？？？`, all
-`[&male:female]` patterns, semantic rubies, and repeated-script counts. Review
-and lock every `TODO_DECIDE` / `TODO_LOCK` item (names, speaker→addressee pairs,
-`[&male:female]` pairs, wordplay) and set `"status": "locked"` **before**
-running `next-wave` / `export` so every exported batch embeds the locked sheet.
-`check` enforces locked speaker names.
+`[&male:female]` patterns, recurring `unmatched_candidates` (katakana and
+quoted `『…』` chapter terms), semantic/spaced rubies, and repeated-script
+counts. Review and lock every `TODO_DECIDE` / `TODO_LOCK` item (names,
+speaker→addressee pairs, `[&male:female]` pairs, top chapter `terms` from
+`unmatched_candidates`, and `wordplay` — setting `"decision": "drop"` on pure
+phonetic `spaced_hiragana` emphasis rubies so workers never emit Romaji inside
+`〈〉`), then set `"status": "locked"` **before** running `next-wave` / `export`
+so every exported batch embeds the locked sheet. `check` enforces locked speaker
+names and rejects `romaji-in-ruby`.
 
 ## 3. Sequential wave-relay export (Stage 2 — 5h-quota safe & lean coordinator)
 
@@ -187,10 +194,14 @@ pools).
 
 Coordinator anti-bloat discipline:
 
-- Do **not** run manual `Import-Csv` / `Get-Content` / TSV dump or ad-hoc
-  `node -e` inspection scripts after `prepare`, `sheet-init`, or `qa-extract` —
-  their JSON reports (`validation.json`, `chapter-sheet.json`,
-  `qa-candidates.json`) already contain everything needed.
+- Do **not** run manual `Import-Csv` / `Get-Content` / `foreach` / `Select-String`
+  or ad-hoc `node -e` inspection/merge scripts — use built-in
+  `story-translation.mjs wave-status <chapter-id> all` and
+  `story-translation.mjs qa-merge <chapter-id> <locale>`.
+- **Long chapters (>12 batches)**: rotate to a fresh Coordinator window per
+  locale or every ~15–20 waves (resuming cleanly from disk via `wave-status`) so
+  Coordinator context stays under 80K instead of ballooning past 500K+. Keep
+  concurrent child subagents **≤ 4** and use long wait timeouts (`600s`).
 - **Always isolate each locale (`cn`, `tw`, `en`) in its own clean worker
   subagent or fresh window — even for short chapters (≤120 rows).** Translating
   `tw` in the same session right after `cn` causes S2T phrasing drift and
@@ -198,9 +209,10 @@ Coordinator anti-bloat discipline:
 - **Short chapters (≤2 batches / ≤170 rows)**: assign all 1–2 batches to each
   locale's isolated worker in **one** turn (skip the separate pilot round-trip).
   **Medium/large chapters (≥3 batches)**: after Pilot Batch 1 passes `check`,
-  dispatch the **entire remaining wave** (`batch-002`..`batch-008`) to the
-  worker in **one** turn and run `check` **once** after the whole wave finishes
-  — never babysit 1 batch per `send_message` / `check` round-trip.
+  dispatch **2–4 batches per fresh worker wave** in **one** turn and run
+  `wave-status` / `check` **once** after the wave finishes. For 1–3 row
+  mechanical fixes (e.g. stray simplified chars in TW), patch directly instead
+  of waking a heavy worker subagent via `send_message`.
 
 ```powershell
 # Rolls completed term_proposals into terms.json, propagates exact repeats,
@@ -232,15 +244,20 @@ Assigned wave batches:
 - Output: story_builder/work/<chapter-id>/translation/<locale>/responses/batch-XXX.json
 
 Strict rules:
-- Translate directly and write valid UTF-8 (no BOM) response JSON per batch.
-- Do NOT write pretty-print/unpack scripts, do NOT read story_builder/*.mjs or
-  app/src/**, and do NOT read other chapters or old responses.
-- Preserve [%N], [&male:female] (including empty-side forms), semantic ruby
-  (meta.ruby_keep), emphasis ⟦⟧, [line N] bars, and 1-to-1 box alignment.
+- Translate directly and write valid UTF-8 (no BOM) response JSON sequentially
+  one batch at a time (`batch-001.json` written before reading `batch-002.json`).
+- Do NOT run `pwsh`/`bash`, `grep`, `glob`, or `check`, do NOT write
+  pretty-print/unpack scripts, do NOT read `story_builder/*.mjs` or `app/src/**`,
+  and do NOT read other chapters or old responses.
+- Preserve [%N], [&male:female] (including empty-side forms), true semantic/foreign
+  ruby, emphasis ⟦⟧, [line N] bars, and 1-to-1 box alignment. Drop `〈〉` on
+  phonetic spaced-hiragana emphasis — NEVER write Romaji inside `〈〉` or
+  self-redundant `X〈X〉`.
 - Use meta cues (branch, scene_cut, tone, ruby_keep, repeat_of) for quality only;
   never copy metadata into target text.
 - Never add gendered honorifics (先生/小姐/女士, Mr./Ms.) to gender: unknown / 性別不明 names.
-- Record new proper nouns/terms in term_proposals. Return a short summary only (no dialogue text).
+- Record new proper nouns/terms in term_proposals (never `〈〉` rubies or generic
+  1–2 char nouns). Return a short summary only (no dialogue text).
 ```
 
 For a **pilot**, translate batch 1 only, run `check`, and inspect before running
@@ -259,18 +276,21 @@ node story_builder/story-translation.mjs check <chapter-id> all
 ```
 
 Once all batches for an AI-translated locale pass `check` with 0 errors, run the
-focused Stage-3 QA pass on the ~5%–15% highest-risk rows (warnings,
-`[&male:female]`, semantic ruby, `chapter-sheet` wordplay, `tone_size`
-shouts/whispers, `long_em_dash`, `first_second_person` hits, TW mainland
-watchlist, and spot checks) — ideally using a second strong model for
-cross-model review:
+100% full-scene Pass-2 independent editor review (default on DSH) using
+`review-export` → clean editor subagents → `qa-merge` → `qa-apply`:
 
 ```powershell
-node story_builder/story-translation.mjs qa-extract <chapter-id> cn
-# Reviewer writes only changed rows to work/<chapter-id>/translation/cn/qa-patch.json
+node story_builder/story-translation.mjs review-export <chapter-id> cn
+# Clean Pass-2 editor wave subagents write work/<chapter-id>/translation/cn/review/qa-patch-*.json
+node story_builder/story-translation.mjs qa-merge <chapter-id> cn
 node story_builder/story-translation.mjs qa-apply <chapter-id> cn `
-  story_builder/work/<chapter-id>/translation/cn/qa-patch.json
+  story_builder/work/<chapter-id>/translation/cn/review/qa-patch-merged.json `
+  --qa-model "<versioned-label>" --qa-harness "<label>"
 ```
+
+(`qa-apply` pre-validates every fix atomically before writing so broken Pass-2
+edits cannot corrupt staged responses or `qa-review.json`. On 5h-capped plans,
+you may fall back to `qa-extract <chapter-id> <locale>` for high-risk-only QA.)
 
 Repeat for `tw` and `en` (skip `qa-extract` for locales cleanly filled by
 `official-prefill`). Review candidates in **every** AI-translated locale (do not

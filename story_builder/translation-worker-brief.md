@@ -7,13 +7,16 @@ the assigned batch JSON file(s). The coordinator owns the full spec
 
 ## Strict low-step discipline (quality first, zero quota waste)
 
-- **Translate directly — never run exploration or helper scripts.** Batch files
+- **Translate directly — ZERO shell/search/inspection tools.** Batch files
   are already line-per-row readable JSON (`readable-v2`) with your `glossary`,
   relevant `chapter_sheet` locks, `character_context`, and translated
   `previous_context` pre-injected.
-- **Do NOT** run shell scripts to pretty-print/unpack batches, do NOT read
-  `story_builder/*.mjs` or `app/src/**`, and do NOT read other chapters or old
-  responses.
+- **Do NOT** run `pwsh`/`bash`/`node`, `grep`, `glob`, or `story-translation.mjs check`
+  inside a worker subagent; do NOT read `story_builder/*.mjs` or `app/src/**`,
+  and do NOT read other chapters or old responses. Your ONLY tools are reading
+  the 2 brief/locale cards + your assigned `batch-*.json` files and writing the
+  matching `responses/batch-*.json` files. The coordinator owns `check` and
+  `wave-status`.
 - **Strict sequential per-batch writing (one batch at a time, never batched in
   one turn)**: read `batch-001.json` → analyze scene, branches, speakers, tone,
   and terms internally → **write and flush** valid UTF-8 (no BOM)
@@ -87,9 +90,11 @@ the assigned batch JSON file(s). The coordinator owns the full spec
   duplicate or invented IDs, no trailing/leading whitespace, no notes inside
   `name`/`dialog`.
 - `name` is non-empty **iff** `jp_name` is non-empty; choices never get a name.
-- Record every new or newly decided proper noun, NP/skill, or recurring wordplay
-  in `term_proposals` so the coordinator rolls it into `terms.json` for the next
-  wave.
+- Record every new or newly decided proper noun, NP/skill, or recurring chapter
+  term in `term_proposals` so the coordinator rolls it into `terms.json` for the
+  next wave. **Never put `〈…〉` ruby pairs or generic 1–2 character nouns into
+  `term_proposals`** (ruby belongs in `chapter-sheet.json`, never `terms.json`,
+  otherwise bare occurrences get spurious invented rubies).
 
 ## FGO markup & quality contract (errors reject the whole locale)
 
@@ -115,13 +120,29 @@ the assigned batch JSON file(s). The coordinator owns the full spec
   `[&:]`). Keep particles/plurals outside the wrapper (`[&…]たち` → `[&…]他们` /
   `[&…] and the others`). Follow `chapter_sheet.gender_controls` locks whenever
   present.
-- **Ruby `base〈reading〉`**:
-  - Ordinary unspaced hiragana furigana (`諫〈いさ〉`, `佇〈たたず〉む`):
+- **Ruby `base〈reading〉` (NEVER write Romaji inside `〈〉`!)**:
+  - **Ordinary unspaced hiragana furigana** (`諫〈いさ〉`, `佇〈たたず〉む`):
     translate normally and drop `〈〉`.
-  - Semantic double-meaning, spaced-out, katakana, or foreign-title ruby
-    (listed in `meta.ruby_keep`): keep both layers with `〈〉`; keep foreign
-    proper-name/title rubies in their natural source spelling. Drop `〈〉` only
-    if base and reading translate identically. Never invent ruby.
+  - **Spaced-out hiragana phonetic emphasis** (where the spaced hiragana is just
+    the kanji's own dictionary reading spaced for cadence, e.g.
+    `久遠寺〈く お ん じ〉`, `家内安全〈か な い あ ん ぜ ん〉`,
+    `問答無用〈も ん ど う む よ う〉`, `薔薇〈ば ら〉`): **drop `〈〉` and
+    translate normally** (convey emphasis through phrasing/punctuation if
+    needed). **NEVER** convert Japanese hiragana into Romaji (`〈ku o n ji〉`,
+    `〈Ka Na I A N Ze N〉`, `〈Mondō Muyō〉`, `〈ba ra〉`, `〈So Re〉`) and
+    **NEVER** write self-redundant `Kuonji〈Kuonji〉` (`dialog-romaji-in-ruby`
+    is a hard validation error!).
+  - **True semantic double-meaning ruby** (reading means something DIFFERENT
+    from the kanji, e.g. `未来〈さ　き〉` → `未来〈前方〉`, `特異点〈そ　れ〉` →
+    `特異點〈那個〉`, `再起動〈い　け　る〉` → `再启动〈行得通〉`): keep `〈〉`
+    and translate the reading's **actual meaning** into the target language
+    (never Romaji).
+  - **Foreign / katakana proper-name, title, or chant ruby** (listed in
+    `meta.ruby_keep`, e.g. `夜の饗宴〈ディドルディドル〉`,
+    `星箱〈シャイニースター〉`, `剣士〈セイバー〉`): keep both layers with `〈〉`
+    using natural foreign spelling. Drop `〈〉` if base and reading collapse to
+    the exact same word (never `robin〈Robin〉` or `Kuonji〈Kuonji〉`). Never
+    invent `〈〉` on lines whose Japanese source has no ruby.
 - **Emphasis `⟦…⟧`**: keep the pair around the emphasized target word(s).
 - **Line rule bars `―――` (U+2015)**: exact same bar count and position as JP
   (layout, not punctuation — never convert to `——` or `—`).

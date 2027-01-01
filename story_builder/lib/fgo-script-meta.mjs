@@ -5,7 +5,12 @@ const RUBY_TOKEN = /([^〈〉\r\n]*?)〈([^〉]+)〉/g;
 const TRAILING_KANJI_BASE = /([\u3400-\u9FFF\uF900-\uFAFF々〆ヶ]+(?:[ノヶ～〜・＝=\-][\u3400-\u9FFF\uF900-\uFAFF々〆ヶ]+)*[～〜]?)$/;
 const TRAILING_WORD_BASE = /([^\s「」『』（）()、。！？…―\n〈〉]+)$/;
 const PURE_HIRAGANA_NO_SPACE = /^[\u3040-\u309Fー・]+$/;
+const PURE_HIRAGANA_SPACED = /^[\u3040-\u309Fー・\s\u3000]+$/;
+const PURE_LATIN_ROMAJI_READING = /^[A-Za-z\s\u3000\-'.āīūēōĀĪŪĒŌ]+$/;
+const HAS_MACRON = /[āīūēōĀĪŪĒŌ]/;
 const HAS_SPACE = /[\s\u3000]/;
+const KATAKANA_OR_LATIN = /[\u30A0-\u30FFA-Za-z]/;
+const SPACED_ROMAJI_SYLLABLE = /^(?:a|i|u|e|o|n|k[aiueo]|s[aiueo]|shi|t[aiueo]|chi|tsu|n[aiueo]|h[aiueo]|fu|m[aiueo]|y[auo]|r[aiueo]|w[ao]|g[aiueo]|z[aiueo]|ji|d[aiueo]|b[aiueo]|p[aiueo]|ky[auo]|sh[auo]|ch[auo]|ny[auo]|hy[auo]|my[auo]|ry[auo]|gy[auo]|j[auo]|by[auo]|py[auo]|[kstnhmyrwgzdbp]?[aiueo]n|[kstnhmyrwgzdbp]?[āīūēō]|son|zen|mon|don|ton|kan|san|ran|ban|dan|gan|han|man|nan|pan|tan|wan|yan|zan|ki|ku|ke|ko|su|se|so|te|to|ni|nu|ne|no|hi|he|ho|mi|mu|me|mo|ri|ru|re|ro|gi|gu|ge|go|zu|ze|zo|de|do|bi|bu|be|bo|pi|pu|pe|po)$/i;
 const COMMON_LOANWORD_RUBY = new Set([
   '珈琲〈コーヒー〉',
   '硝子〈ガラス〉',
@@ -55,11 +60,102 @@ export function classifyRubySpans(text) {
     const isOrdinary =
       COMMON_LOANWORD_RUBY.has(full) ||
       (PURE_HIRAGANA_NO_SPACE.test(reading) && !HAS_SPACE.test(reading));
-    const item = { full, base, reading };
+    const kind = isOrdinary
+      ? 'ordinary_furigana'
+      : (HAS_SPACE.test(reading) && PURE_HIRAGANA_SPACED.test(reading))
+        ? 'spaced_hiragana'
+        : 'foreign_or_mixed';
+    const item = { full, base, reading, kind };
     if (isOrdinary) ordinary.push(item);
     else semantic.push(item);
   }
   return { ordinary, semantic };
+}
+
+function isSpacedRomajiSyllables(reading) {
+  const trimmed = String(reading ?? '').trim();
+  if (!/[\s\u3000\-]/.test(trimmed)) return false;
+  // Ignore spaced ALL-CAPS single-letter English acronyms/emphasis like `U P D A T E` or `L A G`.
+  const parts = trimmed.split(/[\s\u3000\-]+/).filter(Boolean);
+  if (parts.length < 2) return false;
+  if (parts.every((p) => p.length === 1 && /^[A-Z]$/.test(p))) return false;
+  // Require at least 2 parts matching Japanese kana-romaji syllable shapes, and
+  // at least one non-English-word syllable or >= 3 syllables so valid English
+  // phrases like `no questions asked` or `Shiny Star` never false-trigger.
+  if (!parts.every((p) => SPACED_ROMAJI_SYLLABLE.test(p))) return false;
+  const englishStopWords = new Set(['a', 'i', 'in', 'on', 'no', 'so', 'to', 'do', 'go', 'be', 'me', 'he', 'we', 'my', 'by', 'or', 'an', 'as', 'at', 'of', 'up', 'us', 'man', 'son', 'can', 'ran', 'ban', 'fan', 'pan', 'tan', 'van', 'men', 'ten', 'zen']);
+  if (parts.length === 2 && parts.every((p) => englishStopWords.has(p.toLowerCase()))) {
+    // Allow 2-part pure English phrases like `no man` / `so be` in EN, while
+    // still flagging `ba-ra` / `ha ya` / `so re` (handled below for CN/TW).
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Detect Japanese Romaji leaked into target `〈…〉` ruby spans (e.g.
+ * `〈ka na i a n ze n〉`, `〈ku o n ji〉`, `〈Mondō Muyō〉`, `〈So Re〉`,
+ * `〈ba ra〉`) and self-redundant rubies (`Kuonji〈Kuonji〉`).
+ *
+ * Legitimate foreign/katakana rubies (where JP has katakana/Latin such as
+ * `星箱〈シャイニースター〉` -> `星箱〈Shiny Star〉` or `無垢〈ピュア〉` ->
+ * `无垢〈Pure〉`) are preserved without false positives.
+ */
+export function findRomajiRubyProblems(sourceText, targetText, locale) {
+  const romaji = [];
+  const redundant = [];
+  const targetStr = String(targetText ?? '');
+  if (!targetStr.includes('〈')) return { romaji, redundant };
+
+  const sourceSpans = [];
+  for (const m of String(sourceText ?? '').matchAll(RUBY_TOKEN)) {
+    sourceSpans.push(m[2]);
+  }
+  const sourceHasKatakanaOrLatinRuby = sourceSpans.some((r) => KATAKANA_OR_LATIN.test(r));
+
+  for (const match of targetStr.matchAll(RUBY_TOKEN)) {
+    const before = match[1];
+    const reading = match[2].trim();
+    if (!reading) continue;
+    const wordMatch = TRAILING_WORD_BASE.exec(before);
+    const base = (wordMatch ? wordMatch[1] : before.trim()).trim();
+    const spanLabel = `${base}〈${reading}〉`;
+
+    // 1. Spaced Japanese romaji syllables (e.g. `ka na i a n ze n`, `ku o n ji`, `ba-ra`, `Ku Ma Ri`)
+    if (isSpacedRomajiSyllables(reading)) {
+      romaji.push(spanLabel);
+      continue;
+    }
+
+    // 2. Macron romaji (e.g. `Mondō Muyō`, `ta shu ta yō`) when source has no katakana/Latin ruby
+    if (HAS_MACRON.test(reading) && (!sourceHasKatakanaOrLatinRuby || locale === 'cn' || locale === 'tw')) {
+      romaji.push(spanLabel);
+      continue;
+    }
+
+    // 3. In CN/TW, if EVERY Japanese ruby in this row is pure hiragana (no katakana/Latin
+    //    foreign loanword ruby), a pure Latin/romaji reading inside `〈…〉` (such as
+    //    `久遠寺〈Kuonji〉`, `特異點〈So Re〉`, `自業自得〈jigoujitoku〉`, `不〈bu〉`) is
+    //    always romanized Japanese rather than a foreign loanword.
+    if (
+      (locale === 'cn' || locale === 'tw') &&
+      sourceSpans.length > 0 &&
+      !sourceHasKatakanaOrLatinRuby &&
+      PURE_LATIN_ROMAJI_READING.test(reading)
+    ) {
+      romaji.push(spanLabel);
+      continue;
+    }
+
+    // 4. Self-redundant ruby where base and reading collapse to the exact same token
+    //    (e.g. `Kuonji〈Kuonji〉` or `久远寺〈久远寺〉`).
+    const normBase = base.replace(/[\s\u3000\-・·]/g, '').toLowerCase();
+    const normReading = reading.replace(/[\s\u3000\-・·]/g, '').toLowerCase();
+    if (normBase && normBase === normReading && (locale === 'en' || !HAS_SPACE.test(reading))) {
+      redundant.push(spanLabel);
+    }
+  }
+  return { romaji, redundant };
 }
 
 /**

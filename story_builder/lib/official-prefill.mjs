@@ -11,7 +11,7 @@
 // AI cost and only CN is sent to the translation agent.
 
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseLocalizedScript } from './localized-script.mjs';
 import { stripDialogueMarker } from './dialogue-size.mjs';
@@ -19,6 +19,13 @@ import { normalizeOfficialQuotes } from './fgo-script-meta.mjs';
 
 const LOCALE_TO_REGION = { cn: 'CN', tw: 'TW', en: 'NA' };
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+async function writeFileAtomic(filePath, content) {
+  await mkdir(dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  await writeFile(tmp, content, 'utf8');
+  await rename(tmp, filePath);
+}
 
 export function regionScriptUrl(jpUrl, region, scriptId) {
   const url = new URL(jpUrl);
@@ -38,16 +45,28 @@ async function fetchOrReadCachedScript(url, cachePath, { refresh = false, dryRun
       // fetch below
     }
   }
-  const response = await fetch(url, {
-    redirect: 'error',
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok) throw new Error('HTTP ' + response.status + ' for ' + url);
+  let response;
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      response = await fetch(url, {
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (response.ok || (response.status >= 400 && response.status < 500 && response.status !== 429)) {
+        break;
+      }
+      lastError = new Error('HTTP ' + response.status + ' for ' + url);
+    } catch (error) {
+      lastError = error;
+    }
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 1500));
+  }
+  if (!response?.ok) throw lastError ?? new Error('Fetch failed for ' + url);
   const bytes = Buffer.from(await response.arrayBuffer());
   const text = bytes.toString('utf8');
   if (!dryRun) {
-    await mkdir(dirname(cachePath), { recursive: true });
-    await writeFile(cachePath, text, 'utf8');
+    await writeFileAtomic(cachePath, text);
   }
   return { url, text, sha256: sha256(bytes), cached: false };
 }
@@ -65,19 +84,32 @@ export function alignOfficialLocale({
   entries,
   scriptsById,
   validateRow,
+  hybrid = false,
 }) {
   const region = LOCALE_TO_REGION[locale];
   const translations = [];
   const failures = [];
   const validationErrors = [];
+  const scriptStats = new Map();
+  const ensureScriptStat = (scriptId) => {
+    let stat = scriptStats.get(scriptId);
+    if (!stat) {
+      stat = { total: 0, valid: 0, failures: 0, validationErrors: 0, identical: 0, items: [] };
+      scriptStats.set(scriptId, stat);
+    }
+    return stat;
+  };
   let identicalCount = 0;
   let quotesNormalized = 0;
 
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index];
     const entry = entries[index];
+    const sStat = ensureScriptStat(entry.script_id);
+    sStat.total++;
     const script = scriptsById.get(entry.script_id);
     if (!script || script.error) {
+      sStat.failures++;
       failures.push({
         entry_id: entry.entry_id,
         script_id: entry.script_id,
@@ -87,6 +119,7 @@ export function alignOfficialLocale({
     }
     const target = script.entries[entry.position - 1];
     if (!target) {
+      sStat.failures++;
       failures.push({
         entry_id: entry.entry_id,
         script_id: entry.script_id,
@@ -98,6 +131,7 @@ export function alignOfficialLocale({
     const jpDialog = stripDialogueMarker(row[1] ?? '');
     const jpType = row[8] ?? '';
     if (target.type !== jpType) {
+      sStat.failures++;
       failures.push({
         entry_id: entry.entry_id,
         script_id: entry.script_id,
@@ -108,22 +142,28 @@ export function alignOfficialLocale({
     const rawName = (target.name ?? '').trim();
     const rawDialog = stripDialogueMarker(target.dialog ?? '').trim();
     if (!rawDialog) {
+      sStat.failures++;
       failures.push({ entry_id: entry.entry_id, script_id: entry.script_id, reason: 'empty_dialog' });
       continue;
     }
     if (!!jpName !== !!rawName) {
+      sStat.failures++;
       failures.push({ entry_id: entry.entry_id, script_id: entry.script_id, reason: 'name_presence_mismatch' });
       continue;
     }
     const normName = normalizeOfficialQuotes(locale, rawName).trim();
     const normDialog = normalizeOfficialQuotes(locale, rawDialog).trim();
     if (normName !== rawName || normDialog !== rawDialog) quotesNormalized++;
-    if (rawName === jpName && rawDialog === jpDialog) identicalCount++;
+    if (rawName === jpName && rawDialog === jpDialog) {
+      identicalCount++;
+      sStat.identical++;
+    }
 
     const item = { entry_id: entry.entry_id, name: normName, dialog: normDialog };
     if (validateRow) {
       const check = validateRow(row, item);
       if (check.errors.length) {
+        sStat.validationErrors++;
         validationErrors.push({
           entry_id: entry.entry_id,
           jp_name: jpName,
@@ -135,6 +175,8 @@ export function alignOfficialLocale({
         continue;
       }
     }
+    sStat.valid++;
+    sStat.items.push(item);
     translations.push(item);
   }
 
@@ -146,6 +188,32 @@ export function alignOfficialLocale({
     !suspiciousJpFallback &&
     totalAligned === rows.length;
   const ok = aligned && validationErrors.length === 0;
+
+  // Script-level hybrid eligibility: only scripts where 100% of rows aligned
+  // cleanly with zero failures, zero validation errors, and no JP fallback are
+  // eligible for hybrid prefill (preserving whole-script dialogue integrity).
+  const cleanOfficialScripts = [];
+  const aiNeededScripts = [];
+  const hybridTranslations = [];
+  let cleanOfficialRows = 0;
+  let aiNeededRows = 0;
+  for (const [scriptId, stat] of scriptStats.entries()) {
+    const scriptJpFallback = stat.total > 5 && (stat.identical / stat.total) >= 0.98;
+    const isScriptClean =
+      stat.failures === 0 &&
+      stat.validationErrors === 0 &&
+      stat.valid === stat.total &&
+      !scriptJpFallback;
+    if (isScriptClean) {
+      cleanOfficialScripts.push(scriptId);
+      cleanOfficialRows += stat.valid;
+      hybridTranslations.push(...stat.items);
+    } else {
+      aiNeededScripts.push(scriptId);
+      aiNeededRows += stat.total;
+    }
+  }
+
   // Collapse repeated per-row script failures (e.g. 325 rows hitting HTTP 404 on
   // the same script) into one summary record per (script_id, reason) so the
   // coordinator's context is never flooded by hundreds of identical 404 lines.
@@ -176,16 +244,35 @@ export function alignOfficialLocale({
     translations.length > 0 &&
     validationErrors.length <= Math.max(10, Math.floor(rows.length * 0.1));
 
+  const hybridEligible =
+    !ok &&
+    !usableWithFixups &&
+    !suspiciousJpFallback &&
+    cleanOfficialScripts.length > 0;
+  const hybridActive = Boolean(hybrid && hybridEligible);
+
   return {
     locale,
     region,
-    status: ok ? 'official_complete' : usableWithFixups ? 'official_with_fixups' : 'needs_ai',
+    status: ok
+      ? 'official_complete'
+      : usableWithFixups
+        ? 'official_with_fixups'
+        : hybridActive
+          ? 'official_hybrid'
+          : 'needs_ai',
     ok,
     usable_with_fixups: usableWithFixups,
+    hybrid_eligible: hybridEligible,
+    hybrid_applied: hybridActive,
     aligned,
     rows: rows.length,
     matched_rows: totalAligned,
     valid_official_rows: translations.length,
+    clean_official_scripts: cleanOfficialScripts,
+    clean_official_rows: cleanOfficialRows,
+    ai_needed_scripts: aiNeededScripts,
+    ai_needed_rows: aiNeededRows,
     quotes_normalized: quotesNormalized,
     identical_to_jp_ratio: +identicalRatio.toFixed(4),
     suspicious_jp_fallback: suspiciousJpFallback,
@@ -194,8 +281,8 @@ export function alignOfficialLocale({
     failures: compactFailures.slice(0, 20),
     validation_error_count: validationErrors.length,
     validation_errors: validationErrors.slice(0, 20),
-    translations,
-    fixups: validationErrors,
+    translations: hybridActive ? hybridTranslations : translations,
+    fixups: hybridActive ? [] : validationErrors,
   };
 }
 
@@ -214,6 +301,7 @@ export async function prefillOfficialLocale({
   validateRow,
   refresh = false,
   dryRun = false,
+  hybrid = false,
 }) {
   const region = LOCALE_TO_REGION[locale];
   const byScript = new Map();
@@ -249,39 +337,48 @@ export async function prefillOfficialLocale({
     entries,
     scriptsById,
     validateRow,
+    hybrid,
   });
 
   let responsePath = null;
   let fixupsPath = null;
-  if ((result.ok || result.usable_with_fixups) && !dryRun) {
+  if ((result.ok || result.usable_with_fixups || result.hybrid_applied) && !dryRun) {
     const locDir = join(workDir, chapterId, 'translation', locale);
     const respDir = join(locDir, 'responses');
-    await mkdir(respDir, { recursive: true });
     responsePath = join(respDir, `official-${locale}.json`);
+    const usedHashes = result.hybrid_applied
+      ? Object.fromEntries(result.clean_official_scripts.map((id) => [id, sourceHashes[id]]).filter(([, h]) => Boolean(h)))
+      : sourceHashes;
     const payload = {
       event_id: eventId,
       chapter_id: chapterId,
       locale,
       provenance: {
-        source: 'atlas_official',
+        source: result.hybrid_applied ? 'atlas_official_hybrid' : 'atlas_official',
         region,
         quotes_normalized: result.quotes_normalized,
         retrieved_at_utc: new Date().toISOString(),
-        script_sha256: sourceHashes,
+        ...(result.hybrid_applied
+          ? {
+              clean_official_scripts: result.clean_official_scripts,
+              ai_needed_scripts: result.ai_needed_scripts,
+            }
+          : {}),
+        script_sha256: usedHashes,
       },
       translations: result.translations,
       term_proposals: [],
     };
-    await writeFile(responsePath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+    await writeFileAtomic(responsePath, JSON.stringify(payload, null, 2) + '\n');
     if (result.fixups.length) {
       fixupsPath = join(locDir, 'official-fixups.json');
-      await writeFile(fixupsPath, JSON.stringify({
+      await writeFileAtomic(fixupsPath, JSON.stringify({
         chapter_id: chapterId,
         locale,
         region,
         instructions: 'Patch ONLY these structural mismatches (keeping official wording intact) into responses/official-fixups-' + locale + '.json so check/apply pass.',
         fixups: result.fixups,
-      }, null, 2) + '\n', 'utf8');
+      }, null, 2) + '\n');
     }
   }
 

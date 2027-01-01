@@ -137,31 +137,48 @@ On `approve translation`, assistant:
 0. Records the user's approval:
    `node story_builder/story-gate.mjs approve <chapter-id> translation`
 
-1. **Stage 0 (Official Atlas pre-fill — Option A)**: runs
+1. **Stage 0 (Official Atlas pre-fill — Option A + optional `--hybrid`)**: runs
    `story-translation.mjs official-prefill <chapter-id> all`. Any locale with
    complete 1-to-1 official Atlas scripts is aligned, quote-normalized to our
    locale policy (`「」` → `『』` in CN/TW, ASCII quotes in EN), and staged in
    `responses/official-<locale>.json` at **zero AI token cost**. If a handful of
    official rows lack a required `[&male:female]` wrapper (`official_with_fixups`),
    patch only `official-fixups.json` into `responses/official-fixups-<locale>.json`
-   while preserving official wording. Only locales in `needs_ai_translation`
-   proceed to full AI translation.
+   while preserving official wording. For older/rerun chapters where some scripts
+   align 100% cleanly while others diverge (`hybrid_eligible: true`), passing
+   `--hybrid` stages the 100%-clean official scripts into `responses/official-<locale>.json`
+   and sends only the remaining `ai_needed_scripts` to AI waves. Only locales in
+   `needs_ai_translation` proceed to AI translation.
 2. **Stage 1 (Mandatory chapter sheet — lock BEFORE Wave 1)**: runs
    `story-translation.mjs sheet-init <chapter-id>`, reviews and locks all
    speakers, genders (marking `unknown` / `性別不明` as `no_gendered_honorific`),
    concise per-character **`voice`** cards for major speakers,
    speaker→addressee pairs (especially every speaker's Master second-person
-   register `你` vs `您`), `[&male:female]` pairs, semantic rubies, wordplay,
-   and new terms in `chapter-sheet.json`, and sets `"status": "locked"`
-   **before** calling `next-wave` / `export` so every exported batch embeds the
-   locked sheet from the start.
-3. **Stage 2 (Quality-first sequential wave-relay — isolated per locale, sharp 2–4 batch workers)**:
+   register `你` vs `您`), `[&male:female]` pairs, **top recurring chapter
+   terms from `unmatched_candidates`** into `terms` (locking all three locales
+   upfront so long chapters never drift mid-run), and `wordplay` (marking pure
+   phonetic `spaced_hiragana` emphasis rubies as `"decision": "drop"` and
+   locking actual translated targets for genuine double-meaning/foreign rubies
+   — NEVER romaji). Sets `"status": "locked"` **before** calling `next-wave` /
+   `export` so every exported batch embeds the locked sheet from the start.
+3. **Stage 2 (Quality-first sequential wave-relay — isolated per locale, lean coordinator)**:
    - **Always isolate each locale (`cn`, `tw`, `en`) in its own clean worker
      subagent (in Antigravity, use `invoke_subagent` with 1 subagent per locale;
      never `/swarm`) or fresh window — even for short chapters (≤120 rows).** Never
      translate `tw` in the same conversation right after `cn` (otherwise TW
-     drifts toward S2T copies of CN and coordinator context balloons past 250k
-     before `approve db`).
+     drifts toward S2T copies of CN and coordinator context balloons).
+   - **Long-chapter Coordinator cost discipline (>12 batches)**: never keep one
+     Coordinator window alive for 500–700 steps (a 700K-token Coordinator alone
+     can burn ~40% of the entire chapter's cost!). Rotate to a fresh Coordinator
+     window per locale or every ~15–20 waves — all progress lives on disk
+     (`responses/`, `terms.json`, `gates.json`), so a fresh window resumes cleanly
+     with `node story_builder/story-translation.mjs wave-status <chapter-id> all`.
+   - **Low-concurrency, low-poll discipline**: keep active child subagents
+     **≤ 4** (never hit DSH's 8-child cap), use long `wait_agent` timeouts
+     (e.g. `600000` ms) so you wake up only when waves finish, and use built-in
+     `story-translation.mjs wave-status <chapter-id> all` instead of writing
+     ad-hoc PowerShell `foreach` / `Get-ChildItem` / `Select-String` / `node -e`
+     scripts.
    - Runs `story-translation.mjs next-wave <chapter-id> <locale> --size 4`
      (default `4` batches / ~120–240 rows per clean worker — keeping attention
      razor-sharp and avoiding 7-batch context degradation) to export
@@ -173,9 +190,11 @@ On `approve translation`, assistant:
      and dispatch all 1–2 batches to each locale's isolated worker in **one**
      turn. **Medium/large chapters (≥3 batches)**: translate Pilot Batch 1 first
      and run `check`; once clean, dispatch **2–4 batches per fresh worker wave**
-     in **one** worker assignment and run `check` **once** after the wave
-     completes (never babysit 1 batch per `send_message` / `check` round-trip,
-     and never write ad-hoc `Import-Csv` or `node -e` inspection scripts).
+     in **one** worker assignment and run `check` (or `wave-status`) **once**
+     after the wave completes. For trivial 1–3 row mechanical errors (such as
+     1–2 stray simplified chars in TW), patch those exact rows directly rather
+     than waking an already-heavy 200K-context worker subagent via
+     `send_message`.
    - Continues wave by wave with `next-wave` until `done: true`, patching only
      failed `entry_id`s.
 4. **Stage 3 (100% Full-Scene Pass-2 Independent Editor — quality-first DSH default)**:
@@ -186,12 +205,16 @@ On `approve translation`, assistant:
      `review/review-*.json` with deterministic high-risk `flags` pre-attached.
    - Dispatches a **brand-new, clean Pass-2 Editor subagent** per locale (reading
      only `story_builder/translation-editor-brief.md`, `translation-agent-<locale>.md`,
-     and 2–4 `review-*.json` packets per wave — zero Pass-1 chat history) to
-     perform a surgical edit pass and emit `qa-patch.json` (empty `fixes: []`
-     allowed when clean).
-   - Applies fixes via `qa-apply <chapter-id> <locale> <qa-patch.json> --qa-model "<versioned-label>" --qa-harness "<label>"`
-     (records `qa-review.json` and warns if `chapter-sheet.json` changed after
-     `review-export`), and verifies all three locales in one shot with
+     and 2–4 `review-*.json` packets per wave — zero Pass-1 chat history, ≤4
+     concurrent children) to perform a surgical edit pass and emit
+     `review/qa-patch-XXX-YYY.json` (empty `fixes: []` allowed when clean).
+   - Merges wave patches deterministically with
+     `node story_builder/story-translation.mjs qa-merge <chapter-id> <locale>`
+     (never ad-hoc `node -e` scripts), then applies fixes atomically via
+     `qa-apply <chapter-id> <locale> <qa-patch-merged.json> --qa-model "<versioned-label>" --qa-harness "<label>"`
+     (`qa-apply` pre-validates every fix before writing, rejects broken fixes
+     cleanly, records `qa-review.json`, and warns if `chapter-sheet.json`
+     changed after `review-export`). Verifies all three locales in one shot with
      `story-translation.mjs check <chapter-id> all`.
    - *(Optional quota-saving fallback on 5h-capped plans only: use
      `qa-extract <chapter-id> <locale> --new-only` for high-risk-only review.)*
@@ -353,11 +376,13 @@ For each wave, the worker reads **only**:
    relevant `chapter_sheet`, `glossary`, `character_context`, and translated
    `previous_context`)
 
-The worker writes **only** the response JSON files — no `pretty.mjs` scripts,
-no reading `.mjs`/`.kt` code, no snooping other chapters. The coordinator runs
-`next-wave`, `check`, `qa-extract`/`qa-apply`, and `apply` — and must also keep
-its own context lean (no manual `Import-Csv`/TSV dumps, no 1-batch-at-a-time
-`send_message`/`check` micro-loops).
+The worker writes **only** the response JSON files — no `pwsh`/`bash`, no
+`grep`/`glob`, no `pretty.mjs` scripts, no reading `.mjs`/`.kt` code, no
+snooping other chapters. The coordinator runs `next-wave`, `wave-status`,
+`check`, `review-export`, `qa-merge`, `qa-apply`, and `apply` — and must keep
+its own context lean (≤4 concurrent children, long `wait_agent` timeouts, no
+ad-hoc `foreach`/`Import-Csv`/`node -e` scripts, and fresh Coordinator window
+rotation every ~15–20 waves or per locale on long chapters).
 
 ## Recommended multi-model split (quality first, quota-safe)
 
@@ -382,6 +407,27 @@ daily update or a final review without specifying status flags.
   and all required lines, choices and names. Once the full chapter is
   verified, mark it `finished` and clear all five progress cells. Otherwise
   keep `progressing` and report any gap.
+
+## Overnight & crash-recovery stability (Windows host)
+
+For long chapters (>15 batches) running overnight on Windows:
+
+- **Prevent system sleep without modifying permanent power plans**: before
+  leaving a long DSH run unattended, run
+  `.\scripts\keep-awake.ps1 -ChapterId <chapter-id> -MaxHours 10` in a separate
+  Windows PowerShell terminal (or enable Microsoft PowerToys Awake with screen
+  sleep allowed). The script keeps CPU and Wi-Fi awake while letting the monitor
+  turn off normally, and automatically releases the wake lock as soon as all
+  three locales finish `apply` (or when `-MaxHours` expires).
+- **Zero-loss resume after sleep, network drop, or crash**: every completed
+  batch is saved atomically on disk under `translation/<locale>/responses/`.
+  Open a fresh Coordinator window and run
+  `node story_builder/story-translation.mjs wave-status <chapter-id> all` —
+  it reports completed/missing batches and flags any `corrupt_files` cleanly
+  without crashing, so you only re-run missing or corrupt batches (never
+  re-translate finished waves).
+- **Keep active subagents ≤ 4** and rotate to a fresh Coordinator window per
+  locale or every ~15–20 waves so prompt cache and cost stay predictable.
 
 ## Starting prompt for a new chat
 
