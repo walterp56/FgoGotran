@@ -29,7 +29,7 @@ object BattleSubtitleStyle {
     private val CLOSING_FOLLOWERS = setOf('」', '』', '）', ')', '”', '"', '’', '\'', '！', '？', '!', '?', '。', '…', '‥', '♪', '，', '、', ',')
     private val NO_LINE_START = setOf('。', '！', '？', '!', '?', '…', '‥', '，', '、', ',', '；', ';', '：', ':', '」', '』', '）', ')', '”', '’', '・', 'ー')
     private val NO_LINE_END = setOf('「', '『', '（', '(', '“', '‘')
-    private val OPENING_QUOTES = setOf('「', '『')
+    private val OPENING_QUOTES = setOf('「', '『', '“')
 
     fun textSizePx(screenWidth: Int, screenHeight: Int, english: Boolean = false): Float {
         val viewportHeight = FgoViewportGeometry.viewport(screenWidth, screenHeight).height
@@ -95,12 +95,16 @@ object BattleSubtitleStyle {
         }
     }
 
-    /** True when line 0 opens with a CJK corner bracket that should hang slightly left of subsequent lines. */
-    fun hasHangingOpeningQuote(lines: List<String>): Boolean =
-        lines.size > 1 &&
+    /** True when [char] is a CJK opening dialogue quote eligible for hanging-indent alignment. */
+    fun isOpeningQuote(char: Char): Boolean = char in OPENING_QUOTES
+
+    /** True when line 0 opens with a CJK dialogue quote that should hang slightly left of subsequent lines. */
+    fun hasHangingOpeningQuote(lines: List<String>, english: Boolean = false): Boolean =
+        !english &&
+            lines.size > 1 &&
             lines[0].isNotEmpty() &&
-            lines[0].first() in OPENING_QUOTES &&
-            lines.drop(1).any { it.isNotEmpty() && it.first() !in OPENING_QUOTES }
+            isOpeningQuote(lines[0].first()) &&
+            lines.drop(1).any { it.isNotEmpty() && !isOpeningQuote(it.first()) }
 
     private fun findBalancedTwoLineSplit(
         text: String,

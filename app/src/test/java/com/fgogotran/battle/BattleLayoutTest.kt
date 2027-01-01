@@ -96,6 +96,17 @@ class BattleLayoutTest {
             planned
         )
         assertTrue(BattleSubtitleStyle.hasHangingOpeningQuote(planned))
+        assertTrue(
+            BattleSubtitleStyle.hasHangingOpeningQuote(
+                listOf("“那么，基列莱特。我们这下都痛快了吧。", "我可不会说什么互相厮杀。”")
+            )
+        )
+        assertTrue(
+            !BattleSubtitleStyle.hasHangingOpeningQuote(
+                listOf("“Now then, Kyrielight.", "That settles things.”"),
+                english = true
+            )
+        )
     }
 
     @Test fun `battle line planner ignores heavily unbalanced early punctuation and keeps English words intact`() {

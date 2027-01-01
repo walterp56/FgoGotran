@@ -212,9 +212,10 @@ class BattleSubtitleOverlay(private val context: Context) {
     }
 
     /**
-     * Native-FGO-style battle subtitle view: crisp straight top/bottom horizontal dark ribbon with
-     * smooth left/right fade-out, balanced left-aligned centered block with hanging opening quotes,
-     * soft dark halo + bottom-right drop shadow, and uniform bright white battle subtitle ink.
+     * Native-FGO-style battle subtitle view: horizontal dark ribbon with proportional soft top/bottom
+     * edge fade (~5% of bar height, matching native FGO's stretched sprite) and smooth left/right
+     * fade-out, balanced left-aligned centered block with hanging opening quotes, soft dark halo +
+     * bottom-right drop shadow, and uniform bright white battle subtitle ink.
      */
     internal class BattleCaptionView(context: Context) : View(context) {
         private data class PlannedLine(
@@ -282,20 +283,24 @@ class BattleSubtitleOverlay(private val context: Context) {
                 val width = maxOf(advance, ink.right.toFloat()) - minOf(0, ink.left)
                 Triple(line, Rect(ink), width)
             }
-            var hangingIndent = if (BattleSubtitleStyle.hasHangingOpeningQuote(rawLines)) {
+            var hangingIndent = if (BattleSubtitleStyle.hasHangingOpeningQuote(rawLines, english = english)) {
                 textPaint.measureText(rawLines[0], 0, 1) * HANGING_QUOTE_RATIO
             } else {
                 0f
             }
             if (hangingIndent > 0f) {
                 val maxIndented = rawMetrics.drop(1)
-                    .filterNot { it.first.startsWith('「') || it.first.startsWith('『') }
+                    .filterNot { it.first.firstOrNull()?.let(BattleSubtitleStyle::isOpeningQuote) == true }
                     .maxOfOrNull { it.third } ?: 0f
                 hangingIndent = hangingIndent.coerceAtMost((maxTextWidthPx - maxIndented).coerceAtLeast(0f))
             }
 
             val planned = rawMetrics.mapIndexed { index, (line, bounds, width) ->
-                val indent = if (index > 0 && !line.startsWith('「') && !line.startsWith('『')) hangingIndent else 0f
+                val indent = if (index > 0 && line.firstOrNull()?.let(BattleSubtitleStyle::isOpeningQuote) != true) {
+                    hangingIndent
+                } else {
+                    0f
+                }
                 val leftShift = -minOf(0, bounds.left).toFloat()
                 PlannedLine(
                     text = line,
@@ -333,12 +338,18 @@ class BattleSubtitleOverlay(private val context: Context) {
 
             drawRect.set(0f, 0f, totalWidth.toFloat(), totalHeight.toFloat())
             val effectiveFeatherX = minOf(featherX, ((totalWidth - blockWidth) * 0.5f).coerceAtLeast(0f))
-            // Keep top & bottom edges crisp horizontal lines like native FGO; feather left & right only.
+            val maxSafeFeatherY = (totalHeight * 0.25f).coerceAtLeast(0f)
+            val effectiveFeatherY = (totalHeight * FEATHER_Y_RATIO).coerceIn(
+                minOf(MIN_FEATHER_Y_REF * scale, maxSafeFeatherY),
+                minOf(MAX_FEATHER_Y_REF * scale, maxSafeFeatherY)
+            )
+            // Proportional tight top/bottom fade (~4.8 px on 1-line, ~8.6 px on 2-line) matches
+            // native FGO's vertically stretched ribbon texture, paired with smooth side fades.
             opaqueCore.set(
                 effectiveFeatherX,
-                0f,
+                effectiveFeatherY,
                 (totalWidth - effectiveFeatherX).coerceAtLeast(effectiveFeatherX),
-                totalHeight.toFloat()
+                (totalHeight - effectiveFeatherY).coerceAtLeast(effectiveFeatherY)
             )
             return true
         }
@@ -397,8 +408,11 @@ class BattleSubtitleOverlay(private val context: Context) {
 
         private const val BOTTOM_GAP_REF = 4f
         private const val CORE_PAD_X_REF = 44f
-        private const val FEATHER_X_REF = 120f
-        private const val PAD_Y_REF = 20f
+        private const val FEATHER_X_REF = 200f
+        private const val PAD_Y_REF = 24f
+        private const val FEATHER_Y_RATIO = 0.05f
+        private const val MIN_FEATHER_Y_REF = 4f
+        private const val MAX_FEATHER_Y_REF = 10f
         private const val HANGING_QUOTE_RATIO = 0.52f
 
         private const val HALO_BLUR_REF = 2.4f

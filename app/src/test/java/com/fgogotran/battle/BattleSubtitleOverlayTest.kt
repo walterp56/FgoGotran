@@ -78,9 +78,9 @@ class BattleSubtitleOverlayTest {
     private fun advance(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
     @Test
-    fun `battle caption renders crisp horizontal ribbon with side feathering, uniform white ink, and stays above OCR band`() = withFonts {
+    fun `battle caption renders proportional soft vertical edge, wide side feathering, uniform white ink, and stays above OCR band`() = withFonts {
         Harness().use { h ->
-            val lilith = "「那么，基列莱特。这样一来彼此都痛快了吧。我可不会说什么互相厮杀喔。因为我会单方面把你宰了的嘛！」"
+            val lilith = "“那么，基列莱特。我们这下都痛快了吧。我可不会说什么互相厮杀。我会单方面把你宰了！”"
             assertTrue(h.overlay.show(lilith, "zh-Hans", 2340, 1080) {})
             advance(BattleSubtitleOverlay.FADE_IN_MS + 20L)
 
@@ -92,28 +92,37 @@ class BattleSubtitleOverlayTest {
             assertTrue(lp.y + lp.height < subtitle.top, "Caption overlapped OCR band: ${lp.y + lp.height} >= ${subtitle.top}")
             // Balanced 2-line split at natural sentence boundary.
             assertEquals(2, view.plannedLines.size)
-            assertEquals("「那么，基列莱特。这样一来彼此都痛快了吧。", view.plannedLines[0])
+            assertEquals("“那么，基列莱特。我们这下都痛快了吧。", view.plannedLines[0])
             assertEquals(1f, view.alpha, 0.01f)
 
             val rendered = Bitmap.createBitmap(lp.width, lp.height, Bitmap.Config.ARGB_8888)
             try {
                 view.draw(Canvas(rendered))
 
-                // Left & right edges fade smoothly to transparent; corners stay transparent.
+                // Left & right edges fade smoothly over ~200 px; corners stay transparent.
                 val leftEdgeAlpha = Color.alpha(rendered.getPixel(2, lp.height / 2))
-                val leftMidFeatherAlpha = Color.alpha(rendered.getPixel(60, lp.height / 2))
+                val leftMidFeatherAlpha = Color.alpha(rendered.getPixel(100, lp.height / 2))
                 val rightEdgeAlpha = Color.alpha(rendered.getPixel(lp.width - 3, lp.height / 2))
-                assertTrue(leftEdgeAlpha < 25, "Left edge not feathered: $leftEdgeAlpha")
-                assertTrue(rightEdgeAlpha < 25, "Right edge not feathered: $rightEdgeAlpha")
+                assertTrue(leftEdgeAlpha < 15, "Left edge not feathered: $leftEdgeAlpha")
+                assertTrue(rightEdgeAlpha < 15, "Right edge not feathered: $rightEdgeAlpha")
                 assertTrue(leftMidFeatherAlpha in 55..105, "Unexpected horizontal feather midpoint alpha=$leftMidFeatherAlpha")
                 assertTrue(Color.alpha(rendered.getPixel(1, 1)) < 10, "Corner must stay near-transparent")
 
-                // Top & bottom edges stay crisp horizontal lines at full ~60% ribbon scrim opacity.
-                val topEdgeAlpha = Color.alpha(rendered.getPixel(lp.width / 2, 1))
-                val bottomEdgeAlpha = Color.alpha(rendered.getPixel(lp.width / 2, lp.height - 2))
-                val midBgAlpha = Color.alpha(rendered.getPixel(lp.width / 2, lp.height / 2))
-                assertTrue(topEdgeAlpha in 140..165, "Top edge should stay crisp at ~60% scrim, got $topEdgeAlpha")
-                assertTrue(bottomEdgeAlpha in 140..165, "Bottom edge should stay crisp at ~60% scrim, got $bottomEdgeAlpha")
+                // 2-line top & bottom edges have a tight ~8.6 px (~5%) soft fade matching native FGO.
+                val midX = lp.width / 2
+                val topOuterAlpha = Color.alpha(rendered.getPixel(midX, 0))
+                val topMidFadeAlpha = Color.alpha(rendered.getPixel(midX, 4))
+                val topCoreAlpha = Color.alpha(rendered.getPixel(midX, 11))
+                val bottomOuterAlpha = Color.alpha(rendered.getPixel(midX, lp.height - 1))
+                val bottomMidFadeAlpha = Color.alpha(rendered.getPixel(midX, lp.height - 5))
+                val bottomCoreAlpha = Color.alpha(rendered.getPixel(midX, lp.height - 12))
+                val midBgAlpha = Color.alpha(rendered.getPixel(midX, lp.height / 2))
+                assertTrue(topOuterAlpha < 25, "2-line top outer edge should fade softly, got $topOuterAlpha")
+                assertTrue(bottomOuterAlpha < 25, "2-line bottom outer edge should fade softly, got $bottomOuterAlpha")
+                assertTrue(topMidFadeAlpha in 40..120, "2-line top mid-fade out of range: $topMidFadeAlpha")
+                assertTrue(bottomMidFadeAlpha in 40..120, "2-line bottom mid-fade out of range: $bottomMidFadeAlpha")
+                assertTrue(topCoreAlpha in 140..165, "2-line top inner core should reach ~60% scrim, got $topCoreAlpha")
+                assertTrue(bottomCoreAlpha in 140..165, "2-line bottom inner core should reach ~60% scrim, got $bottomCoreAlpha")
                 assertTrue(midBgAlpha in 140..165, "Unexpected center scrim alpha=$midBgAlpha")
 
                 // Translated battle glyphs use uniform bright white ink top-to-bottom like native FGO.
@@ -134,6 +143,34 @@ class BattleSubtitleOverlayTest {
                 assertTrue(topMax >= 250, "Top ink too dim: $topMax")
                 assertTrue(botMax >= 250, "Bottom ink should stay uniform white, got $botMax")
                 assertTrue(abs(topMax - botMax) <= 5, "Battle ink should not dim in lower half: $topMax -> $botMax")
+            } finally {
+                rendered.recycle()
+            }
+        }
+    }
+
+    @Test
+    fun `single-line battle caption keeps tighter ~4-5 px proportional vertical soft edge`() = withFonts {
+        Harness().use { h ->
+            assertTrue(h.overlay.show("「好喔御主，儘管拚命幫我疊滿增益吧！」", "zh-Hant", 2340, 1080) {})
+            advance(BattleSubtitleOverlay.FADE_IN_MS + 20L)
+
+            val view = assertNotNull(h.addedView)
+            val lp = assertNotNull(h.layoutParams)
+            assertEquals(1, view.plannedLines.size)
+
+            val rendered = Bitmap.createBitmap(lp.width, lp.height, Bitmap.Config.ARGB_8888)
+            try {
+                view.draw(Canvas(rendered))
+                val midX = lp.width / 2
+                val topOuter = Color.alpha(rendered.getPixel(midX, 0))
+                val topAfterTightFade = Color.alpha(rendered.getPixel(midX, 6))
+                val bottomOuter = Color.alpha(rendered.getPixel(midX, lp.height - 1))
+                val bottomAfterTightFade = Color.alpha(rendered.getPixel(midX, lp.height - 7))
+                assertTrue(topOuter < 35, "1-line top outer edge should fade softly, got $topOuter")
+                assertTrue(bottomOuter < 35, "1-line bottom outer edge should fade softly, got $bottomOuter")
+                assertTrue(topAfterTightFade in 140..165, "1-line top edge must stay tight (~4.8 px), got alpha=$topAfterTightFade at y=6")
+                assertTrue(bottomAfterTightFade in 140..165, "1-line bottom edge must stay tight (~4.8 px), got alpha=$bottomAfterTightFade at y=${lp.height - 7}")
             } finally {
                 rendered.recycle()
             }
