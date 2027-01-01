@@ -97,7 +97,7 @@ internal class NativeScans(private val service: FgoAccessibilityService) {
                                 marker.shapeVisible || recovered, recovered, version, frame, null, continuation)
                             TranslationMode.SEMI_AUTO -> semi.invoke(service, source, regions, source.width,
                                 source.height, marker.shapeVisible || recovered, recovered, frame, continuation)
-                            TranslationMode.MANUAL -> manual.invoke(service, source, regions, frame, continuation)
+                            TranslationMode.MANUAL -> manual.invoke(service, source, regions, marker.shapeVisible, frame, continuation)
                         }
                     }
                 } finally {
@@ -139,14 +139,21 @@ internal class NativeScans(private val service: FgoAccessibilityService) {
             it.getString("id") to TranslateResult(it.getJSONObject("translations").getString("zh-Hant"),
                 "fixture", false, "zh-Hant")
         }
-        require(request.choices.size == case.getInt("count")) { "Incorrect choice count" }
-        val result = SceneTranslateResult(fixed["name"], fixed["dialogue"],
-            request.choices.indices.map { fixed.getValue("choice" + (it + 1)) })
-        val instructions = method("buildRenderInstructions").invoke(service, image, scene, result) as List<RenderInstruction>
-        // Judge region coverage against the reviewed text, independently of the OCR result.
-        val expected = List(regions.length()) { regions.getJSONObject(it) }.filter {
-            it.getString("text").any(Char::isLetterOrDigit)
+        val count = case.getInt("count")
+        require(request.choices.size == count) { "Incorrect choice count" }
+        val isChoiceCase = count > 0
+        val result = if (isChoiceCase) {
+            check(request.name == null && request.dialogue == null) { "Manual choice scan leaked dialogue or name" }
+            SceneTranslateResult(null, null,
+                request.choices.indices.map { fixed.getValue("choice" + (it + 1)) })
+        } else {
+            SceneTranslateResult(fixed["name"], fixed["dialogue"], emptyList())
         }
+        val instructions = method("buildRenderInstructions").invoke(service, image, scene, result) as List<RenderInstruction>
+        // Judge region coverage against the strict manual target, independently of the OCR result.
+        val expected = List(regions.length()) { regions.getJSONObject(it) }
+            .filter { if (isChoiceCase) it.getString("id").startsWith("choice") else !it.getString("id").startsWith("choice") }
+            .filter { it.getString("text").any(Char::isLetterOrDigit) }
         val choices = expected.count { it.getString("id").startsWith("choice") }
         val dialogue = expected.any { it.getString("id") == "dialogue" }
         check(instructions.count { it.region.region == TextRegion.CHOICE_BUTTON } == choices)

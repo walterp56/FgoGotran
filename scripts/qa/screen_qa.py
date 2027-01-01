@@ -91,6 +91,7 @@ def prepare(folder, library=LIBRARY):
                 counts=dict(coverage), total=len(cases), annotated=annotated, pending=pending,
                 glossarySha256=sha256(GLOSSARY.read_bytes()).hexdigest() if GLOSSARY.is_file() else None,
                 labels=sum(len(c["regions"]) for c in cases),
+                manualLabels=sum(len(manual_labels(c)) for c in cases),
                 variants=sum(len(expected_variants(c)) for c in cases),
                 autoLabels=sum(len(auto_labels(c)) for c in cases),
                 semiLabels=sum(len(auto_labels(c, "SEMI_AUTO")) for c in cases),
@@ -164,6 +165,11 @@ def auto_labels(case, mode="AUTO"):
     if target == "choices":
         return [r for r in case["regions"] if r["id"].startswith("choice")]
     return case["regions"]
+
+
+def manual_labels(case):
+    """Manual tap checks the continue diamond first: diamond -> dialogue, else choices only."""
+    return auto_labels(case, "AUTO")
 
 
 def auto_issues(case, scan, mode="AUTO"):
@@ -300,8 +306,9 @@ def android_ocr(folder):
             corrected = current.get("corrected")
             if not isinstance(corrected, dict) or corrected.keys() != body.keys():
                 raise Blocked("Missing Android correction evidence. Check term_builder/fgo_terms.db and Android replay.")
-            # Manual can use the dialogue behind a choice. AUTO must submit choices alone.
-            for label in (c["regions"] if mode == "MANUAL" else auto_labels(c, mode)):
+            # Manual and AUTO both enforce strict diamond-first routing: diamond -> dialogue, else choices only.
+            expected_labels = manual_labels(c) if mode == "MANUAL" else auto_labels(c, mode)
+            for label in expected_labels:
                 region = label["id"]
                 value = body.get(region, "")
                 fixed = corrected.get(region, "")
@@ -312,8 +319,14 @@ def android_ocr(folder):
                                  edits=edits, corrected=fixed, correctedEdits=distance(label["text"], fixed),
                                  strict="PASS" if value == fixed == label["text"] else "FAIL",
                                  status=status, reason=reason))
-            if mode == "MANUAL" and sum(k.startswith("choice") for k in body) != c["count"]:
-                problems.append(c["id"] + " manual choice count")
+            if mode == "MANUAL":
+                expected_keys = {label["id"] for label in expected_labels}
+                if sum(k.startswith("choice") for k in body) != c["count"]:
+                    problems.append(c["id"] + " manual choice count")
+                elif c["count"] > 0 and set(body.keys()) != expected_keys:
+                    problems.append(c["id"] + " manual leaked non-choice region")
+                elif not expected_keys and body:
+                    problems.append(c["id"] + " unexpected manual dialogue without diamond")
     write_json(folder / "android-ocr.json", rows)
     stats = {}
     for mode in ("MANUAL", "AUTO", "SEMI_AUTO"):

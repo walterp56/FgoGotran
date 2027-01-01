@@ -34,8 +34,9 @@ class ManualTranslationRefreshWorkflowTest {
         assertFalse(manual.contains("isAlreadyRenderedSource("))
         assertFalse(manual.contains("restoreHiddenOverlay"))
         val scan = function(service, "scanManualScene")
+        assertTrue(scan.contains("ManualStoryScenePolicy.select(hasDiamond = dialogueComplete)"))
         assertTrue(scan.contains("recognizeChoiceRegions(source, screenRegions, ProcessingMode.MANUAL_TAP, frame)"))
-        assertEquals(2, Regex("recognizeDialogueRegions\\(source, screenRegions\\)").findAll(scan).count())
+        assertEquals(1, Regex("recognizeDialogueRegions\\(").findAll(scan).count())
         val dialogue = function(service, "recognizeDialogueRegions")
         assertTrue(dialogue.contains("target = OcrRegionTarget(screenRegions.dialogue, TextRegion.DIALOGUE_BOX)"))
     }

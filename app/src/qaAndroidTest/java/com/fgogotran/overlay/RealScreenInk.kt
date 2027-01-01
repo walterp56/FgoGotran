@@ -9,6 +9,9 @@ import org.json.JSONObject
 /** Raster measurements of translated ink and the cyan original, excluding shadows. */
 internal object RealScreenInk {
     private const val CYAN = 0x50ebeb
+    private const val NEUTRAL_STORY_INK = 0xdadada
+    private const val SILVER_MIN_CHANNEL = 188
+    private const val SILVER_MAX_CHANNEL = 248
 
     fun measure(bitmap: Bitmap, bounds: Rect, target: Int): JSONObject {
         val row = IntArray(bounds.width())
@@ -19,13 +22,25 @@ internal object RealScreenInk {
             for (index in row.indices) {
                 val pixel = row[index]
                 if (pixel ushr 24 < 250) continue
-                if (near(pixel, target)) translated.add(bounds.left + index, y)
+                if (matchesTarget(pixel, target)) translated.add(bounds.left + index, y)
                 if (near(pixel, CYAN)) original.add(bounds.left + index, y)
             }
         }
         return JSONObject().put("pixels", translated.count).put("cyan", original.count)
             .put("bounds", translated.box()).put("originalBounds", original.box())
             .put("bands", translated.bands).put("originalBands", original.bands)
+    }
+
+    private fun matchesTarget(pixel: Int, target: Int): Boolean =
+        if ((target and 0xffffff) == NEUTRAL_STORY_INK) isNeutralSilverInk(pixel) else near(pixel, target)
+
+    private fun isNeutralSilverInk(pixel: Int): Boolean {
+        val r = (pixel ushr 16) and 255
+        val g = (pixel ushr 8) and 255
+        val b = pixel and 255
+        val hi = maxOf(r, g, b)
+        val lo = minOf(r, g, b)
+        return lo >= SILVER_MIN_CHANNEL && hi <= SILVER_MAX_CHANNEL && hi - lo <= 4
     }
 
     private fun near(a: Int, b: Int): Boolean =

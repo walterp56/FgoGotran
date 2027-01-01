@@ -83,6 +83,7 @@ import com.fgogotran.story.AutoDialogueRecheck
 import com.fgogotran.story.AutoStoryScenePolicy
 import com.fgogotran.story.ChoiceRecognitionPolicy
 import com.fgogotran.story.ChoiceRetrySource
+import com.fgogotran.story.ManualStoryScenePolicy
 import com.fgogotran.story.StoryTapHandoff
 import com.fgogotran.story.StoryTranslationContentPolicy
 import com.fgogotran.story.StoryFramePixels
@@ -2131,16 +2132,32 @@ class FgoAccessibilityService : AccessibilityService() {
         screenRegions: FgoScreenRegions,
         frame: StoryFramePixels
     ): VoiceOnlyScanResult? {
-        val choices = recognizeChoiceRegions(source, screenRegions, ProcessingMode.MANUAL_TAP, frame)
-        if (choices.bounds.isNotEmpty() && !choices.isComplete) return null
-        val dialogueRegions = recognizeDialogueRegions(
-            source, screenRegions, useVoiceOnlyNameCache = true
-        )
-        val regions = mergeManualSceneRegions(choices.regions, dialogueRegions)
-        val scene = if (choices.bounds.isNotEmpty()) {
-            completeChoiceSceneSourceFor(choices, source, regions)
-        } else sceneSourceFor(regions, source)?.takeIf { it.hasDialogue }
-        return scene?.let { VoiceOnlyScanResult(it) }
+        val hasDiamond = backgroundDetector.dialogueCompleteMarkerReport(
+            source,
+            screenRegions.dialogueComplete,
+            frame.pixels
+        ).shapeVisible
+        return when (ManualStoryScenePolicy.select(hasDiamond = hasDiamond)) {
+            ManualStoryScenePolicy.Route.DIALOGUE -> {
+                FgoLogger.debug(tag, "Voice-only manual routing: continue diamond detected; reading dialogue only")
+                val dialogueRegions = recognizeDialogueRegions(
+                    source,
+                    screenRegions,
+                    allowRedTextFallback = true,
+                    useVoiceOnlyNameCache = true,
+                    pixels = frame.pixels
+                )
+                sceneSourceFor(dialogueRegions, source)
+                    ?.takeIf { it.hasDialogue }
+                    ?.let { VoiceOnlyScanResult(it) }
+            }
+            ManualStoryScenePolicy.Route.CHOICES -> {
+                FgoLogger.debug(tag, "Voice-only manual routing: no continue diamond; reading choices only")
+                val choices = recognizeChoiceRegions(source, screenRegions, ProcessingMode.MANUAL_TAP, frame)
+                completeChoiceSceneSourceFor(choices, source)
+                    ?.let { VoiceOnlyScanResult(it) }
+            }
+        }
     }
 
     private suspend fun scanVoiceOnlyChoiceScene(
@@ -2431,15 +2448,29 @@ class FgoAccessibilityService : AccessibilityService() {
         dialogueComplete: Boolean,
         frame: StoryFramePixels
     ) {
-        val scan = scanManualScene(source, screenRegions, frame)
+        val scan = scanManualScene(source, screenRegions, dialogueComplete, frame)
         if (scan.regions.isEmpty()) {
-            FgoLogger.debug(tag, "Manual OCR found no dialogue and no choices")
+            FgoLogger.debug(
+                tag,
+                if (dialogueComplete) {
+                    "Manual dialogue OCR found no dialogue text"
+                } else {
+                    "Manual choice OCR found no complete choices"
+                }
+            )
             runnerOverlay.showTranslationFailureFeedback(fromUserTap = true)
             translationOverlay.hide()
             return
         }
 
-        FgoLogger.debug(tag, "Manual path uses fixed dialogue/choice regions without story guard")
+        FgoLogger.debug(
+            tag,
+            if (dialogueComplete) {
+                "Manual path uses continue-diamond dialogue-only routing"
+            } else {
+                "Manual path uses no-diamond choice-only routing"
+            }
+        )
         val sceneSource = scan.sceneSource
         if (sceneSource == null) {
             runnerOverlay.showTranslationFailureFeedback(fromUserTap = true)
@@ -2580,41 +2611,53 @@ class FgoAccessibilityService : AccessibilityService() {
     private suspend fun scanManualScene(
         source: Bitmap,
         screenRegions: FgoScreenRegions,
+        dialogueComplete: Boolean,
         frame: StoryFramePixels
     ): ManualScanResult {
-        val choiceRecognition = recognizeChoiceRegions(source, screenRegions, ProcessingMode.MANUAL_TAP, frame)
-        val choiceRegions = choiceRecognition.regions
-        if (choiceRegions.isNotEmpty()) {
-            FgoLogger.debug(tag, "Manual choice text detected; reading dialogue for context")
-            val dialogueRegions = recognizeDialogueRegions(source, screenRegions)
-            val mergedRegions = mergeManualSceneRegions(choiceRegions, dialogueRegions)
-            return ManualScanResult(
-                regions = mergedRegions,
-                sceneSource = sceneSourceFor(mergedRegions, source)
-            )
-        }
-
-        val dialogueRegions = recognizeDialogueRegions(source, screenRegions)
-        val dialogueScene = sceneSourceFor(dialogueRegions, source)
-        if (dialogueScene != null && dialogueScene.hasDialogue) {
-            if (choiceRecognition.bounds.isEmpty()) {
-                FgoLogger.debug(tag, "Manual dialogue OCR hit; no choice panels detected")
-            } else {
-                FgoLogger.debug(tag, "Manual dialogue OCR hit; choice panels had no readable text")
+        return when (ManualStoryScenePolicy.select(hasDiamond = dialogueComplete)) {
+            ManualStoryScenePolicy.Route.DIALOGUE -> {
+                FgoLogger.debug(tag, "Manual routing: continue diamond detected; reading dialogue only")
+                val dialogueRegions = recognizeDialogueRegions(
+                    source,
+                    screenRegions,
+                    allowRedTextFallback = true,
+                    pixels = frame.pixels
+                )
+                val dialogueScene = sceneSourceFor(dialogueRegions, source)
+                if (dialogueScene != null && dialogueScene.hasDialogue) {
+                    ManualScanResult(
+                        regions = dialogueRegions,
+                        sceneSource = dialogueScene
+                    )
+                } else {
+                    FgoLogger.debug(tag, "Manual continue diamond detected but dialogue OCR returned no text")
+                    ManualScanResult(regions = emptyList(), sceneSource = null)
+                }
             }
-            return ManualScanResult(
-                regions = dialogueRegions,
-                sceneSource = dialogueScene
-            )
+            ManualStoryScenePolicy.Route.CHOICES -> {
+                FgoLogger.debug(tag, "Manual routing: no continue diamond; reading choices only")
+                val choiceRecognition = recognizeChoiceRegions(source, screenRegions, ProcessingMode.MANUAL_TAP, frame)
+                val choiceScene = completeChoiceSceneSourceFor(choiceRecognition, source)
+                if (choiceScene != null) {
+                    ManualScanResult(
+                        regions = choiceRecognition.regions,
+                        sceneSource = choiceScene
+                    )
+                } else {
+                    if (choiceRecognition.bounds.isEmpty()) {
+                        FgoLogger.debug(tag, "Manual no continue diamond and no choice panels detected")
+                    } else if (choiceRecognition.regions.isEmpty()) {
+                        FgoLogger.debug(tag, "Manual choice panels detected but OCR returned no text")
+                    } else {
+                        FgoLogger.debug(
+                            tag,
+                            "Manual choice OCR incomplete (${choiceRecognition.regions.size}/${choiceRecognition.bounds.size}); not translating partial list"
+                        )
+                    }
+                    ManualScanResult(regions = emptyList(), sceneSource = null)
+                }
+            }
         }
-
-        if (choiceRecognition.bounds.isNotEmpty()) {
-            FgoLogger.debug(tag, "Manual choice panels detected but OCR returned no text")
-        }
-        return ManualScanResult(
-            regions = emptyList(),
-            sceneSource = null
-        )
     }
 
     private suspend fun processSemiAutoStoryScreen(
@@ -3694,18 +3737,6 @@ class FgoAccessibilityService : AccessibilityService() {
         if (failedAutoRenderFingerprint != fingerprint) return
         failedAutoRenderFingerprint = ""
         failedAutoRenderRetryAt = 0L
-    }
-
-    private fun mergeManualSceneRegions(
-        choiceRegions: List<ClassifiedRegion>,
-        dialogueRegions: List<ClassifiedRegion>
-    ): List<ClassifiedRegion> {
-        if (dialogueRegions.isEmpty()) return choiceRegions
-        return buildList {
-            addAll(dialogueRegions.filter { it.region == TextRegion.NAME_LABEL })
-            addAll(dialogueRegions.filter { it.region == TextRegion.DIALOGUE_BOX })
-            addAll(choiceRegions)
-        }
     }
 
     private fun sceneSourceFor(regions: List<ClassifiedRegion>, source: Bitmap? = null): SceneSource? {

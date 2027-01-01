@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from screen_qa import read, keyed, expected_variants
+from screen_qa import read, keyed, expected_variants, manual_labels
 
 
 def _rows(path):
@@ -88,7 +88,8 @@ def dashboard(folder, run):
         case = {k: row[k] for k in ("id", "size", "kind", "count")}
         case["source"] = "../../../real_fgo_screens/originals/" + Path(row["image"]).name
         case["detection"] = detection.get(key, {"status": "BLOCKED"})
-        case.update(ocr=[], android=[], views=[], labels=len(row["regions"]), variants=len(expected_variants(row)))
+        case.update(ocr=[], android=[], views=[], labels=len(row["regions"]),
+                    manualLabels=len(manual_labels(row)), variants=len(expected_variants(row)))
         cards[key] = case
     native = run["schema"] >= 8
     if not native:

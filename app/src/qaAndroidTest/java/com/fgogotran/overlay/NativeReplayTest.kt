@@ -103,7 +103,13 @@ class NativeReplayTest {
                     if (case.getJSONArray("regions").length() > 0) {
                         val manual = scans.scan(original, row, TranslationMode.MANUAL)
                         try {
-                            val instructions = scans.instructions(original, requireNotNull(manual), case)
+                            val expectsManual = case.getInt("count") > 0 || case.optBoolean("diamond", true)
+                            val instructions = if (expectsManual) {
+                                scans.instructions(original, requireNotNull(manual), case)
+                            } else {
+                                check(manual == null) { "Manual scan must skip dialogue without continue diamond" }
+                                emptyList()
+                            }
                             display(service, renderer, original, instructions, id)
                             measurement.put("display", if (instructions.isEmpty()) "unchanged" else "overlay")
                         } catch (e: Exception) {

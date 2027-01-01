@@ -142,8 +142,9 @@ def host_verdict(mode, stages, checks, *, analytics=False, screens=False, androi
                               or library["glossarySha256"] != result.get("glossarySha256")
                               or result.get("failed") or result.get("issues")):
                 return "HOLD"
-            for key, count in (("manual", "labels"), ("auto", "autoLabels"), ("semi_auto", "semiLabels")):
-                stats, n = result.get(key, {}), library.get(count)
+            for key, count in (("manual", "manualLabels"), ("auto", "autoLabels"), ("semi_auto", "semiLabels")):
+                stats = result.get(key, {})
+                n = library.get(count) if count != "manualLabels" else library.get("manualLabels", library.get("labels"))
                 if not n or stats.get("total") != n or stats.get("accepted" if corrected else "exact") != n:
                     return "HOLD"
                 if corrected and any(stats.get(field) not in range(n + 1)

@@ -92,7 +92,7 @@ function scored(c){return data.android?c.android:c.ocr}
 function hasDiff(c){return scored(c).some(x=>data.corrected?x.status==='FAIL':x.edits)}
 function status(c){
  const s=[c.detection.status,...scored(c).map(r=>r.status),...c.views.map(v=>v.status)];
- if(data.android&&c.labels!==c.android.filter(r=>r.mode==='MANUAL').length)s.push('BLOCKED');
+ if(data.android&&(c.manualLabels??c.labels)!==c.android.filter(r=>r.mode==='MANUAL').length)s.push('BLOCKED');
  if((!data.native&&c.labels!==c.ocr.length)||c.variants!==c.views.length)s.push('BLOCKED');
  return ['FAIL','BLOCKED','REVIEW'].find(v=>s.includes(v))||
   (c.detection.status==='WARN'||(!data.levels&&s.includes('WARN'))?'WARN':'PASS')

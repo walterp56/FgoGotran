@@ -264,19 +264,32 @@ class ScreenChecks(unittest.TestCase):
         labels = [dict(id="choice1", text="本当？"), dict(id="name", text="甲")]
         case = dict(id="A", kind="choice", count=1, regions=labels)
         dialogue = dict(id="B", kind="dialogue", count=0, regions=[dict(id="dialogue", text="本文")])
-        qa.write_json(self.root / "input.json", [case, dialogue])
+        no_diamond = dict(id="C", kind="dialogue", count=0, diamond=False, regions=[dict(id="dialogue", text="未完")])
+        qa.write_json(self.root / "input.json", [case, dialogue, no_diamond])
         def scan(result, **text):
             return dict(ms=1, attempts=[dict(result=result)], body=text, source=text, corrected=text.copy())
         row = dict(id="A", AUTO=scan("Ready", choice1="本当?"), SEMI_AUTO=scan("Waiting"),
-                   MANUAL=scan("ManualScanResult", choice1="本当？", name="甲"))
+                   MANUAL=scan("ManualScanResult", choice1="本当？"))
         control = dict(id="B", MANUAL=scan("ManualScanResult", dialogue="本文"),
                        AUTO=scan("Ready", dialogue="本文"), SEMI_AUTO=scan("Ready", dialogue="本文"))
+        skipped = dict(id="C", MANUAL=scan("ManualScanResult"),
+                       AUTO=scan("Waiting"), SEMI_AUTO=scan("Waiting"))
         def save():
-            qa.write_json(self.root / "android-results.json", [row, control])
+            qa.write_json(self.root / "android-results.json", [row, control, skipped])
         save()
         outcome = qa.android_ocr(self.root)
-        self.assertEqual(("PASS", 3, 1), (outcome["status"], outcome["manual"]["exact"], outcome["auto"]["exact"]))
+        self.assertEqual(("PASS", 2, 1), (outcome["status"], outcome["manual"]["exact"], outcome["auto"]["exact"]))
         self.assertEqual(2, outcome["auto"]["accepted"])
+        # Strict manual choice scans must not leak background speaker/dialogue.
+        row["MANUAL"] = scan("ManualScanResult", choice1="本当？", name="甲")
+        save()
+        self.assertEqual("FAIL", qa.android_ocr(self.root)["status"])
+        row["MANUAL"] = scan("ManualScanResult", choice1="本当？")
+        # Strict manual scans must not read dialogue when the continue diamond is absent.
+        skipped["MANUAL"] = scan("ManualScanResult", dialogue="未完")
+        save()
+        self.assertEqual("FAIL", qa.android_ocr(self.root)["status"])
+        skipped["MANUAL"] = scan("ManualScanResult")
         row["AUTO"]["corrected"]["choice1"] = "本当！"
         save()
         self.assertEqual("FAIL", qa.android_ocr(self.root)["status"])
