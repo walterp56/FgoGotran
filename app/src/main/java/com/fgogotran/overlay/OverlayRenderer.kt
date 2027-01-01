@@ -92,6 +92,9 @@ class OverlayRenderer @Inject constructor(
          * choice plates share it, so one flat fill at its mean (218) matches all three.
          */
         private val FGO_TEXT_COLOR = Color.rgb(218, 218, 218)
+        /** Vertical silver sheen measured on native FGO neutral choice text (mean = 218). */
+        private val CHOICE_GRADIENT_TOP = Color.rgb(245, 245, 245)
+        private val CHOICE_GRADIENT_BOTTOM = Color.rgb(191, 191, 191)
         private val ORIGINAL_TEXT_COLOR = Color.rgb(80, 235, 235)
         private const val CHOICE_REFERENCE_WIDTH = 1470f
         private const val CHOICE_REFERENCE_HEIGHT = 135f
@@ -818,23 +821,11 @@ class OverlayRenderer @Inject constructor(
         canvas.drawPath(clearPath, choiceClearPaint)
         ChoicePlateBackground.draw(canvas, clearPath, fieldDestination, choicePlateField)
         val textBounds = choicePaintBounds(clearPath)
-        val current = reusableChoiceText
-        val text = if (current?.width == textBounds.width() && current.height == textBounds.height()) {
-            current.apply { eraseColor(Color.TRANSPARENT) }
-        } else {
-            current?.recycle()
-            Bitmap.createBitmap(textBounds.width(), textBounds.height(), Bitmap.Config.ARGB_8888).apply {
-                density = Bitmap.DENSITY_NONE
-                reusableChoiceText = this
-            }
-        }
-        // Rasterize at the same local pixel origin used by the selection echo.
-        val textCanvas = Canvas(text)
-        textCanvas.translate(-textBounds.left.toFloat(), -textBounds.top.toFloat())
-        drawChoiceRuns(textCanvas, paint, scale, textArea, runs, clearBox, clearPath, originalPaint)
-        canvas.drawBitmap(text, null, textBounds, null)
-        choices?.add(choiceRenderRegion(instruction.region.boundingBox, scale, paint, textArea,
-            runs, clearBox, clearPath, fieldDestination, originalPaint))
+        rasterizeChoiceText(canvas, textBounds, paint, scale, textArea, runs, clearBox, clearPath, originalPaint)
+        val hitBounds = ChoicePlateGeometry.hitBounds(box, canvas.width, canvas.height)
+        val pivotY = choiceTextPivotY(paint, originalPaint, runs, clearBox)
+        choices?.add(choiceRenderRegion(hitBounds, scale, paint, textArea,
+            runs, clearBox, clearPath, fieldDestination, originalPaint, textArea.centerX(), pivotY))
     }
 
     /**
@@ -869,38 +860,141 @@ class OverlayRenderer @Inject constructor(
         canvas.drawPath(clearPath, choiceClearPaint)
         ChoicePlateBackground.draw(canvas, clearPath, fieldDestination, choicePlateField)
 
-        // ── 2. Render CN choice text (center-aligned) ──
+        // ── 2. Render choice text (center-aligned) ──
         val textArea = choiceTextArea(box, clearBox.centerX(), scale)
         val textColor = instruction.textColor ?: FGO_TEXT_COLOR
         paint.apply {
             color = textColor
         }
-        val text = fitSingleLine(
-            text = instruction.toChoiceRenderText(),
+        val run = fitMonoChoiceRun(instruction, paint, box, clearBox, textArea, textColor, scale)
+        val runs = listOf(run)
+        drawChoiceRuns(canvas, paint, scale, textArea, runs, clearBox, clearPath)
+        val hitBounds = ChoicePlateGeometry.hitBounds(box, canvas.width, canvas.height)
+        val pivotY = choiceTextPivotY(paint, paint, runs, clearBox)
+        choices?.add(choiceRenderRegion(hitBounds, scale, paint, textArea,
+            runs, clearBox, clearPath, fieldDestination, pivotX = textArea.centerX(), pivotY = pivotY))
+    }
+
+    private fun fitMonoChoiceRun(
+        instruction: RenderInstruction,
+        paint: Paint,
+        slot: RectF,
+        clearBox: RectF,
+        textArea: RectF,
+        textColor: Int,
+        scale: Float
+    ): ChoiceTextRun {
+        val rawText = instruction.toChoiceRenderText()
+        val minimumSize = CHOICE_TEXT_MIN_SIZE * scale
+        val fitted = fitSingleLine(
+            text = rawText,
             paint = paint,
             initialTextSize = choiceTextSize(instruction) * scale,
-            minimumTextSize = CHOICE_TEXT_MIN_SIZE * scale,
+            minimumTextSize = minimumSize,
             maxWidth = textArea.width(),
             scale = scale
         )
-
-        // Center the text horizontally within the button bounding box
-        val textWidth = paint.measureRenderText(text)
-        val x = textArea.centerX() - textWidth / 2f
-        val y = VisualTextMetrics.baselineForChoice(
+        var parsed = RubyRenderText.parse(fitted)
+        var textWidth = paint.measureText(parsed.body)
+        var x = textArea.centerX() - textWidth / 2f
+        var y = VisualTextMetrics.baselineForChoice(
             paint = paint,
-            slotCenterY = box.centerY(),
+            slotCenterY = slot.centerY(),
             plateCenterY = clearBox.centerY(),
             scale = scale,
             targetLanguage = instruction.targetLocale
         )
+        if (parsed.annotations.isEmpty()) {
+            return ChoiceTextRun(parsed.body, x, y, paint.textSize, textColor, emptyList())
+        }
+        val rubyShadow = (2f + shadowOffset) * scale * RubyTextPainter.SIZE_RATIO
+        val rubyBounds = RectF(
+            clearBox.left + 8f * scale,
+            clearBox.top,
+            clearBox.right - 8f * scale - rubyShadow,
+            clearBox.bottom
+        )
+        var annotations = RubyTextPainter.planChoice(
+            paint, parsed, x, y, rubyBounds, paint.textSize * RubyTextPainter.GAP_RATIO
+        )
+        // Only shrink further when an annotation exceeds headroom or edge bounds at the fitted size.
+        while (annotations == null && paint.textSize > minimumSize) {
+            paint.textSize = (paint.textSize - 2f * scale).coerceAtLeast(minimumSize)
+            val reFitted = ellipsize(rawText, paint, textArea.width())
+            parsed = RubyRenderText.parse(reFitted)
+            textWidth = paint.measureText(parsed.body)
+            x = textArea.centerX() - textWidth / 2f
+            y = VisualTextMetrics.baselineForChoice(
+                paint = paint,
+                slotCenterY = slot.centerY(),
+                plateCenterY = clearBox.centerY(),
+                scale = scale,
+                targetLanguage = instruction.targetLocale
+            )
+            annotations = RubyTextPainter.planChoice(
+                paint, parsed, x, y, rubyBounds, paint.textSize * RubyTextPainter.GAP_RATIO
+            )
+        }
+        return ChoiceTextRun(
+            text = parsed.body,
+            x = x,
+            baseline = y,
+            textSize = paint.textSize,
+            color = textColor,
+            annotations = annotations ?: emptyList()
+        )
+    }
 
-        canvas.save()
-        clipTextAndRuby(canvas, textArea, clearBox, clearPath, listOf(text))
-        drawShadowedText(canvas, paint, text, x, y, textColor, scale)
-        canvas.restore()
-        choices?.add(choiceRenderRegion(instruction.region.boundingBox, scale, paint, textArea,
-            listOf(ChoiceTextRun(text, x, y, paint.textSize, textColor)), clearBox, clearPath, fieldDestination))
+    private fun rasterizeChoiceText(
+        canvas: Canvas,
+        textBounds: Rect,
+        paint: Paint,
+        scale: Float,
+        textArea: RectF,
+        runs: List<ChoiceTextRun>,
+        clearBox: RectF,
+        clearPath: Path,
+        originalPaint: Paint = paint
+    ) {
+        val current = reusableChoiceText
+        val text = if (current?.width == textBounds.width() && current.height == textBounds.height()) {
+            current.apply { eraseColor(Color.TRANSPARENT) }
+        } else {
+            current?.recycle()
+            Bitmap.createBitmap(textBounds.width(), textBounds.height(), Bitmap.Config.ARGB_8888).apply {
+                density = Bitmap.DENSITY_NONE
+                reusableChoiceText = this
+            }
+        }
+        // Rasterize at the same local pixel origin used by the selection echo.
+        val textCanvas = Canvas(text)
+        textCanvas.translate(-textBounds.left.toFloat(), -textBounds.top.toFloat())
+        drawChoiceRuns(textCanvas, paint, scale, textArea, runs, clearBox, clearPath, originalPaint)
+        canvas.drawBitmap(text, null, textBounds, null)
+    }
+
+    private fun choiceTextPivotY(
+        paint: Paint,
+        originalPaint: Paint,
+        runs: List<ChoiceTextRun>,
+        clearBox: RectF
+    ): Float {
+        val ink = Rect()
+        var top = Float.POSITIVE_INFINITY
+        var bottom = Float.NEGATIVE_INFINITY
+        for (run in runs) {
+            val runPaint = if (run.original) originalPaint else paint
+            val previousSize = runPaint.textSize
+            runPaint.textSize = run.textSize
+            val body = if (run.annotations == null) RubyRenderText.body(run.text) else run.text
+            runPaint.getTextBounds(body, 0, body.length, ink)
+            runPaint.textSize = previousSize
+            if (!ink.isEmpty) {
+                top = minOf(top, run.baseline + ink.top)
+                bottom = maxOf(bottom, run.baseline + ink.bottom)
+            }
+        }
+        return if (top < bottom) (top + bottom) / 2f else clearBox.centerY()
     }
 
     private fun choiceTextArea(slot: RectF, plateCenterX: Float, scale: Float): RectF {
@@ -930,7 +1024,17 @@ class OverlayRenderer @Inject constructor(
             val runPaint = if (run.original) originalPaint else paint
             runPaint.textSize = run.textSize
             val rubyMode = if (run.annotations == null) RubyRenderText.Mode.ABOVE_BASE else RubyRenderText.Mode.INLINE
-            drawShadowedText(canvas, runPaint, run.text, run.x, run.baseline, run.color, scale, rubyMode = rubyMode)
+            drawShadowedText(
+                canvas = canvas,
+                paint = runPaint,
+                text = run.text,
+                x = run.x,
+                y = run.baseline,
+                textColor = run.color,
+                scale = scale,
+                rubyMode = rubyMode,
+                verticalChoiceGradient = !run.original && run.color == FGO_TEXT_COLOR
+            )
             run.annotations?.let { RubyTextPainter.drawPlanned(canvas, runPaint, it, run.color, scale) }
         }
         canvas.restore()
@@ -948,7 +1052,9 @@ class OverlayRenderer @Inject constructor(
     private fun choiceRenderRegion(
         hitBounds: Rect, scale: Float, sourcePaint: Paint, textArea: RectF,
         runs: List<ChoiceTextRun>, clearBox: RectF, clearPath: Path, fieldDestination: RectF,
-        sourceOriginalPaint: Paint? = null
+        sourceOriginalPaint: Paint? = null,
+        pivotX: Float? = null,
+        pivotY: Float? = null
     ): ChoiceRenderRegion {
         val paintBounds = choicePaintBounds(clearPath)
         val frozenPaint = Paint(sourcePaint)
@@ -969,7 +1075,9 @@ class OverlayRenderer @Inject constructor(
                 drawChoiceRuns(target, paint, scale, frozenTextArea, frozenRuns, frozenClearBox, frozenPath,
                     frozenOriginalPaint?.let(::Paint) ?: paint)
             },
-            clearPath = frozenPath)
+            clearPath = frozenPath,
+            pivotX = pivotX,
+            pivotY = pivotY)
         return ChoiceRenderRegion(Rect(hitBounds), paintBounds, visual)
     }
 
@@ -1369,20 +1477,30 @@ class OverlayRenderer @Inject constructor(
         val preferredBody = (if (instruction.isEnglishTarget()) BILINGUAL_ENGLISH_TEXT_SIZE else BILINGUAL_CHOICE_TEXT_SIZE) * scale
         val body = widthFit(paint, translation.body, preferredBody, ProportionalDialogueFit.MINIMUM_BODY_PIXELS) ?: return null
         val source = widthFit(originalPaint, original, BILINGUAL_CHOICE_ORIGINAL_SIZE * scale, 1f) ?: return null
-        fun fit(sizes: ProportionalDialogueFit.Sizes) =
-            planBilingualChoice(instruction, translationSource, translation, original, paint, originalPaint, sizes, area, plate)
+        fun fit(sizes: ProportionalDialogueFit.Sizes, allowAdaptiveRuby: Boolean = false) =
+            planBilingualChoice(
+                instruction, translationSource, translation, original, paint, originalPaint,
+                sizes, area, plate, allowAdaptiveRuby
+            )
         fit(ProportionalDialogueFit.sizes(body, source, scale, 1f))?.let { return it }
         // Keep Japanese fixed at its fitted target while adjusting translation size if ruby/height needs room.
         val minTranslation = minOf(body, ProportionalDialogueFit.MINIMUM_BODY_PIXELS)
         PreciseTextSizeSearch.largestFitting(minTranslation, body, 0.25f * scale) { translatedSize ->
             fit(ProportionalDialogueFit.sizes(translatedSize, source, scale, 1f))
         }?.let { return it.value }
-        return ProportionalDialogueFit.largest(body, source, scale, ::fit)?.value
+        ProportionalDialogueFit.largest(body, source, scale) { fit(it) }?.let { return it.value }
+        if (translation.annotations.isNotEmpty()) {
+            return ProportionalDialogueFit.largest(body, source, scale) {
+                fit(it, allowAdaptiveRuby = true)
+            }?.value
+        }
+        return null
     }
 
     private fun planBilingualChoice(
         instruction: RenderInstruction, translationSource: String, translation: RubyRenderText.Text, original: String,
-        paint: Paint, originalPaint: Paint, sizes: ProportionalDialogueFit.Sizes, area: RectF, plate: RectF
+        paint: Paint, originalPaint: Paint, sizes: ProportionalDialogueFit.Sizes, area: RectF, plate: RectF,
+        allowAdaptiveRuby: Boolean = false
     ): List<ChoiceTextRun>? {
         if (sizes.original < 1f) return null
         val rowShadow = (2f + shadowOffset) * sizes.drawingScale
@@ -1416,12 +1534,25 @@ class OverlayRenderer @Inject constructor(
         ) return null
 
         val rubyShadow = rowShadow * RubyTextPainter.SIZE_RATIO
-        val rubyArea = RectF(area.left, plate.top, area.right - rubyShadow, plate.bottom)
+        // Admit edge annotations into the wider covered plate, not just the inset body area.
+        val rubyArea = RectF(
+            plate.left + 8f * sizes.drawingScale,
+            plate.top,
+            plate.right - 8f * sizes.drawingScale - rubyShadow,
+            plate.bottom
+        )
         paint.textSize = sizes.body
-        val annotations = RubyTextPainter.planExact(
-            paint, translation, translatedX, layout.translationBaseline,
-            rubyArea, layout.minimumRubyTop, metrics.rubyGap
-        ) ?: return null
+        val annotations = if (allowAdaptiveRuby) {
+            RubyTextPainter.planChoice(
+                paint, translation, translatedX, layout.translationBaseline,
+                rubyArea, metrics.rubyGap
+            )
+        } else {
+            RubyTextPainter.planExact(
+                paint, translation, translatedX, layout.translationBaseline,
+                rubyArea, layout.minimumRubyTop, metrics.rubyGap
+            )
+        } ?: return null
         return listOf(
             ChoiceTextRun(translation.body, translatedX, layout.translationBaseline, sizes.body,
                 instruction.textColor ?: FGO_TEXT_COLOR, annotations),
@@ -1754,15 +1885,29 @@ class OverlayRenderer @Inject constructor(
         scale: Float,
         minimumRubyTop: Float? = null,
         rubyMode: RubyRenderText.Mode = RubyRenderText.Mode.ABOVE_BASE,
-        rubyGap: Float = paint.textSize * RubyTextPainter.GAP_RATIO
+        rubyGap: Float = paint.textSize * RubyTextPainter.GAP_RATIO,
+        verticalChoiceGradient: Boolean = false
     ) {
         val ruby = RubyRenderText.parse(text, rubyMode)
+        paint.shader = null
         paint.setShadowLayer(2f * scale, shadowOffset * scale, shadowOffset * scale, Color.BLACK)
         paint.color = textColor
         canvas.drawText(ruby.body, x, y, paint)
         paint.clearShadowLayer()
         paint.color = textColor
+        if (verticalChoiceGradient && paint.textSize > 0f) {
+            paint.shader = LinearGradient(
+                0f,
+                y - paint.textSize * 0.80f,
+                0f,
+                y + paint.textSize * 0.12f,
+                CHOICE_GRADIENT_TOP,
+                CHOICE_GRADIENT_BOTTOM,
+                Shader.TileMode.CLAMP
+            )
+        }
         canvas.drawText(ruby.body, x, y, paint)
+        paint.shader = null
         if (ruby.annotations.isNotEmpty()) {
             val clip = RectF(canvas.clipBounds)
             RubyTextPainter.drawAnnotations(canvas, paint, ruby, x, y, textColor, clip,

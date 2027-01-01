@@ -223,13 +223,31 @@ class TranslationOverlay @Inject constructor(
                     event.rawX, event.rawY, screenWidth, screenHeight)
                 choiceTapGate.down(renderGeneration, event.rawX, event.rawY,
                     ViewConfiguration.get(overlayContext).scaledTouchSlop.toFloat(), eligible)
+                val pressedBounds = if (eligible) renderedChoices.getOrNull(choiceDownIndex)?.paintBounds else null
+                if (pressedBounds != null) {
+                    val bmp = latestTranslatedBitmap
+                    overlayView?.setChoicePressed(
+                        pressedBounds,
+                        bmp?.width ?: screenWidth,
+                        bmp?.height ?: screenHeight
+                    )
+                } else {
+                    overlayView?.releaseChoicePressed()
+                }
             }
-            MotionEvent.ACTION_MOVE -> choiceTapGate.move(event.rawX, event.rawY)
+            MotionEvent.ACTION_MOVE -> {
+                choiceTapGate.move(event.rawX, event.rawY)
+                val inside = renderedChoices.getOrNull(choiceDownIndex)?.hitBounds
+                    ?.contains(event.rawX.toInt(), event.rawY.toInt()) == true
+                if (!inside) overlayView?.releaseChoicePressed()
+            }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
                 choiceTapGate.cancel()
                 pendingChoiceTap = null
+                overlayView?.releaseChoicePressed()
             }
             MotionEvent.ACTION_UP -> {
+                overlayView?.releaseChoicePressed()
                 pendingChoiceTap = if (choiceTapGate.up(renderGeneration, event.rawX, event.rawY) &&
                     renderedChoices.getOrNull(choiceDownIndex)?.hitBounds
                         ?.contains(event.rawX.toInt(), event.rawY.toInt()) == true
@@ -239,6 +257,11 @@ class TranslationOverlay @Inject constructor(
     }
 
     internal fun takeChoiceTap(): ChoiceTap? = pendingChoiceTap.also { pendingChoiceTap = null }
+
+    internal fun isOffChoiceBackgroundTap(x: Float, y: Float): Boolean =
+        isOverlayShowing && renderedChoices.isNotEmpty() &&
+            renderedChoices.none { it.hitBounds.contains(x.toInt(), y.toInt()) } &&
+            !StoryTapHandoff.isControlTap(x, y, screenWidth, screenHeight)
 
     internal fun beginChoiceExit(tap: ChoiceTap, gameTapCompletedAtMs: Long): Deferred<Boolean>? {
         val view = overlayView ?: return null
@@ -348,6 +371,7 @@ class TranslationOverlay @Inject constructor(
                 if (onOverlayTouch?.invoke(event) == true) {
                     choiceTapGate.cancel()
                     pendingChoiceTap = null
+                    overlayView?.clearChoicePressTint()
                     return@setOnTouchListener true
                 }
                 trackChoiceTouch(event)
@@ -453,6 +477,7 @@ class TranslationOverlay @Inject constructor(
         if (visible) {
             choiceTapGate.cancel()
             pendingChoiceTap = null
+            overlayView?.clearChoicePressTint()
             overlayView?.cancelChoiceExit()
             if (overlayView?.hasDialogueExitTail() == true) retireDialogueExitTail()
         }
@@ -466,6 +491,7 @@ class TranslationOverlay @Inject constructor(
         if (visible) {
             choiceTapGate.cancel()
             pendingChoiceTap = null
+            overlayView?.clearChoicePressTint()
             overlayView?.cancelChoiceExit()
             if (overlayView?.hasDialogueExitTail() == true) retireDialogueExitTail()
             overlayView?.let {

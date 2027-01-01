@@ -177,4 +177,13 @@ class StoryFreshnessWiringTest {
         assertTrue(poll.indexOf("awaitDialogueExitTail(") < poll.indexOf("translationOverlay.hideForCapture()"))
         assertTrue(poll.indexOf("awaitDialogueExitTail(") < poll.indexOf("processScreen(ProcessingMode.AUTO_BACKGROUND)"))
     }
+
+    @Test
+    fun `choice exit keeps underlying dialogue visible and off-choice taps preserve active choices`() {
+        val tap = function("handleTranslatedOverlayTap")
+        assertFalse(tap.contains("hideNonChoiceContentDuringExit"),
+            "mixed dialogue + choice scenes must keep dialogue visible through the full choice exit")
+        assertTrue(tap.contains("isOffChoiceBackgroundTap(x, y)"))
+        assertTrue(tap.indexOf("if (offChoiceBackgroundTap)") < tap.indexOf("translationOverlay.hideForCapture()"))
+    }
 }

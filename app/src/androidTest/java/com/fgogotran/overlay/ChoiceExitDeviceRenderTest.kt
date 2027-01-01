@@ -40,7 +40,7 @@ class ChoiceExitDeviceRenderTest {
                             showOriginalText = true, textColor = Color.WHITE)
                         val result = renderer.renderWithChoices(source, listOf(input))
                         val choice = result.choices.single()
-                        assertEquals(slot, choice.hitBounds)
+                        assertEquals(ChoicePlateGeometry.hitBounds(RectF(slot), width, height), choice.hitBounds)
                         val expectedPlate = ChoicePlateGeometry.overlayFill(RectF(slot), width, height).apply { inset(-1f, -1f) }
                         assertEquals(Rect().also(expectedPlate::roundOut), choice.paintBounds)
                         val scale = FgoViewportLayout.viewportScaleForScreen(width, height)
@@ -86,8 +86,8 @@ class ChoiceExitDeviceRenderTest {
         plan.capture(box).use { it.draw(Canvas(source), 1f, 0) }
         try {
             for (selected in listOf(false, true)) {
-                val start = if (selected) 700L else 100L
-                val end = if (selected) 1_300L else 600L
+                val start = if (selected) 740L else 140L
+                val end = if (selected) 1_340L else 640L
                 val frame = ChoiceExitFrame.capture(source, listOf(
                     ChoiceRenderRegion(Rect(0, 0, 1, 1), Rect(0, 0, 1, 1)),
                     ChoiceRenderRegion(box, box, plan)), if (selected) 1 else 0)
@@ -175,7 +175,7 @@ class ChoiceExitDeviceRenderTest {
                             val normal = IntArray(baseline.size)
                             val bounds = playback.choices[selectedIndex].paintBounds
                             try {
-                                for (elapsed in listOf(33L, 100L, 150L, 200L, 250L, 300L)) {
+                                for (elapsed in listOf(173L, 230L, 273L, 307L, 355L, 390L)) {
                                     actual.eraseColor(0); referenceBitmap.eraseColor(0)
                                     frame.draw(Canvas(actual), elapsed)
                                     reference.draw(Canvas(referenceBitmap), elapsed)
@@ -188,8 +188,8 @@ class ChoiceExitDeviceRenderTest {
                                             if (normal[index] != echo[index]) fail("echo escaped selected row at $x,$y: $locale/$bilingual/$selectedIndex/$elapsed")
                                         } else if (normal[index] != echo[index]) changes++
                                     }
-                                    if (elapsed < 300L) assertTrue("selected echo visible: $locale/$bilingual/$selectedIndex/$elapsed", changes > 0)
-                                    else assertEquals("echo ends at 300ms", 0, changes)
+                                    if (elapsed < 390L) assertTrue("selected echo visible: $locale/$bilingual/$selectedIndex/$elapsed", changes > 0)
+                                    else assertEquals("echo ends at 390ms", 0, changes)
                                 }
                             } finally {
                                 frame.close(); reference.close(); referenceBitmap.recycle()
@@ -197,7 +197,7 @@ class ChoiceExitDeviceRenderTest {
                         }
                         actual.eraseColor(0)
                         view.startChoiceExit(ChoiceExitFrame.capture(playback.bitmap, playback.choices, 1),
-                            SystemClock.elapsedRealtime() - 1_000) {}
+                            SystemClock.elapsedRealtime() - 1_040) {}
                         view.draw(Canvas(actual))
                         val before = IntArray(1920 * 1080)
                         val after = IntArray(before.size)

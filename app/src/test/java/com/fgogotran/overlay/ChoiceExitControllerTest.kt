@@ -5,8 +5,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class ChoiceExitControllerTest {
-    @Test fun `covers gradually follow text opacity without an opaque retirement tail`() {
-        for ((selected, start, end) in listOf(Triple(false, 100L, 600L), Triple(true, 700L, 1_300L))) {
+    @Test fun `covers lead text opacity to block bright Japanese glyphs while fading out cleanly`() {
+        for ((selected, start, end) in listOf(Triple(false, 140L, 640L), Triple(true, 740L, 1_340L))) {
             var previousText = 255
             var previousCover = 255
             for (time in 0L..end) {
@@ -23,15 +23,15 @@ class ChoiceExitControllerTest {
             assertEquals(0, ChoiceExitController.backgroundAlpha(selected, end))
             assertEquals(0, ChoiceExitController.additionalBackgroundAlpha(selected, end))
         }
-        assertEquals(255, ChoiceExitController.backgroundAlpha(false, 225))
-        assertEquals(255, ChoiceExitController.backgroundAlpha(true, 850))
-        assertEquals(254, ChoiceExitController.backgroundAlpha(false, 246))
-        assertEquals(254, ChoiceExitController.backgroundAlpha(true, 876))
-        assertEquals(126, ChoiceExitController.backgroundAlpha(false, 350))
-        assertEquals(126, ChoiceExitController.backgroundAlpha(true, 1_000))
-        for ((selected, end) in listOf(false to 600L, true to 1_300L)) {
+        // Early fade stays fully opaque while underlying Japanese glyphs are still bright (>50%).
+        assertEquals(255, ChoiceExitController.backgroundAlpha(false, 265))
+        assertEquals(255, ChoiceExitController.backgroundAlpha(true, 890))
+        // By half-fade (text alpha 63), cover is smoothly translucent at ~50% (126).
+        assertTrue(ChoiceExitController.backgroundAlpha(false, 390) in 120..127)
+        assertTrue(ChoiceExitController.backgroundAlpha(true, 1_040) in 120..127)
+        for ((selected, end) in listOf(false to 640L, true to 1_340L)) {
             assertEquals(255, ChoiceExitController.backgroundAlpha(selected, Long.MIN_VALUE))
-            assertTrue(ChoiceExitController.backgroundAlpha(selected, end - 100L) < 32)
+            assertTrue(ChoiceExitController.backgroundAlpha(selected, end - 100L) < 24)
             assertEquals(0, ChoiceExitController.backgroundAlpha(selected, end - 20L))
             assertEquals(0, ChoiceExitController.backgroundAlpha(selected, Long.MAX_VALUE))
             assertEquals(0, ChoiceExitController.alpha(selected, end - 20L))
@@ -40,46 +40,54 @@ class ChoiceExitControllerTest {
         }
     }
 
-    @Test fun `selection echo expands and fades without extending the existing retirement`() {
-        assertEquals(0, ChoiceExitController.selectionAlpha(-1))
-        assertEquals(0, ChoiceExitController.selectionAlpha(0))
-        assertEquals(0, ChoiceExitController.selectionAlpha(Long.MIN_VALUE))
-        for (time in listOf(1L, 33L, 60L, 100L)) assertEquals(255, ChoiceExitController.selectionAlpha(time))
-        assertEquals(191, ChoiceExitController.selectionAlpha(150))
-        assertEquals(127, ChoiceExitController.selectionAlpha(200))
-        assertEquals(63, ChoiceExitController.selectionAlpha(250))
-        assertEquals(1, ChoiceExitController.selectionAlpha(299))
-        assertEquals(0, ChoiceExitController.selectionAlpha(300))
+    @Test fun `selection echo aligns with unselected fade start and follows native FGO 250ms curve`() {
+        assertEquals(ChoiceExitController.UNSELECTED_HOLD_MS, ChoiceExitController.SELECTION_START_MS)
+        assertEquals(250L, ChoiceExitController.SELECTION_EFFECT_MS)
+        assertEquals(390L, ChoiceExitController.SELECTION_END_MS)
+        for (time in listOf(Long.MIN_VALUE, -1L, 0L, 60L, 140L)) {
+            assertEquals(0, ChoiceExitController.selectionAlpha(time), "silent before FGO reacts at $time")
+            assertEquals(1f, ChoiceExitController.selectionScale(time), "unscaled before FGO reacts at $time")
+        }
+        for (time in listOf(141L, 173L, 207L, 230L)) {
+            assertEquals(255, ChoiceExitController.selectionAlpha(time), "bright hold at $time")
+        }
+        // Native FGO measured alpha after bright hold (~70% at +133ms, ~50% at +167ms, ~11% at +233ms).
+        assertTrue(ChoiceExitController.selectionAlpha(273) in 175..200)
+        assertTrue(ChoiceExitController.selectionAlpha(307) in 120..145)
+        assertTrue(ChoiceExitController.selectionAlpha(373) in 20..40)
+        assertEquals(0, ChoiceExitController.selectionAlpha(390))
         assertEquals(0, ChoiceExitController.selectionAlpha(Long.MAX_VALUE))
-        assertEquals(1f, ChoiceExitController.selectionScale(-1))
-        assertEquals(1f, ChoiceExitController.selectionScale(0))
-        assertTrue(kotlin.math.abs(1.11f - ChoiceExitController.selectionScale(33)) < 0.0001f)
-        assertEquals(1.5f, ChoiceExitController.selectionScale(150))
-        assertEquals(2f, ChoiceExitController.selectionScale(300))
+
+        // Native FGO measured scale (~1.20x at +33ms, ~1.47x at +100ms, 2.0x at +250ms).
+        assertTrue(ChoiceExitController.selectionScale(173) in 1.16f..1.23f)
+        assertTrue(ChoiceExitController.selectionScale(240) in 1.44f..1.52f)
+        assertEquals(2f, ChoiceExitController.selectionScale(390))
         assertEquals(2f, ChoiceExitController.selectionScale(Long.MAX_VALUE))
-        assertEquals(1_300L, ChoiceExitController.DURATION_MS)
+        assertEquals(1_340L, ChoiceExitController.DURATION_MS)
     }
 
-    @Test fun `a single selected row updates its echo then sleeps until the fade`() {
+    @Test fun `a single selected row sleeps until FGO reacts then runs echo and sleeps until fade`() {
         for (multiple in listOf(false, true)) {
-            for (time in listOf(0L, 60L, 150L, 299L)) {
+            assertEquals(140L, ChoiceExitController.nextUpdateDelayMs(0L, multiple, true))
+            assertEquals(80L, ChoiceExitController.nextUpdateDelayMs(60L, multiple, true))
+            for (time in listOf(140L, 173L, 240L, 389L)) {
                 assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(time, multiple, true))
             }
-            assertEquals(100L, ChoiceExitController.nextUpdateDelayMs(600L, multiple, true))
-            assertEquals(null, ChoiceExitController.nextUpdateDelayMs(1_300L, multiple, true))
+            assertEquals(100L, ChoiceExitController.nextUpdateDelayMs(640L, multiple, true))
+            assertEquals(null, ChoiceExitController.nextUpdateDelayMs(1_340L, multiple, true))
         }
-        assertEquals(400L, ChoiceExitController.nextUpdateDelayMs(300L, false, true))
-        assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(300L, true, true))
-        assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(400L, true, true))
-        assertEquals(300L, ChoiceExitController.nextUpdateDelayMs(400L, false, true))
+        assertEquals(350L, ChoiceExitController.nextUpdateDelayMs(390L, false, true))
+        assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(390L, true, true))
+        assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(440L, true, true))
+        assertEquals(300L, ChoiceExitController.nextUpdateDelayMs(440L, false, true))
     }
 
     @Test fun `video calibrated fades lose opacity faster first and retire unselected rows first`() {
         for ((time, selected, unselected) in listOf(
-            Triple(0L, 255, 255), Triple(100L, 255, 255), Triple(225L, 255, 143),
-            Triple(350L, 255, 63), Triple(475L, 255, 15), Triple(600L, 255, 0),
-            Triple(700L, 255, 0), Triple(850L, 143, 0), Triple(1_000L, 63, 0),
-            Triple(1_150L, 15, 0), Triple(1_300L, 0, 0), Triple(2_000L, 0, 0)
+            Triple(0L, 255, 255), Triple(140L, 255, 255), Triple(265L, 255, 143),
+            Triple(390L, 255, 63), Triple(515L, 255, 15), Triple(640L, 255, 0),
+            Triple(740L, 255, 0), Triple(890L, 143, 0), Triple(1_040L, 63, 0),
+            Triple(1_190L, 15, 0), Triple(1_340L, 0, 0), Triple(2_000L, 0, 0)
         )) {
             assertEquals(selected, ChoiceExitController.alpha(true, time), "selected at $time")
             assertEquals(unselected, ChoiceExitController.alpha(false, time), "unselected at $time")
@@ -87,18 +95,18 @@ class ChoiceExitControllerTest {
     }
 
     @Test fun `hold intervals do not request continuous display frames`() {
-        assertEquals(100L, ChoiceExitController.nextUpdateDelayMs(0, true))
-        assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(250, true))
-        assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(400, true))
-        assertEquals(100L, ChoiceExitController.nextUpdateDelayMs(600, true))
-        assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(1_000, true))
-        assertEquals(null, ChoiceExitController.nextUpdateDelayMs(1_300, true))
-        assertEquals(700L, ChoiceExitController.nextUpdateDelayMs(0, false))
+        assertEquals(140L, ChoiceExitController.nextUpdateDelayMs(0, true))
+        assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(290, true))
+        assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(440, true))
+        assertEquals(100L, ChoiceExitController.nextUpdateDelayMs(640, true))
+        assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(1_040, true))
+        assertEquals(null, ChoiceExitController.nextUpdateDelayMs(1_340, true))
+        assertEquals(740L, ChoiceExitController.nextUpdateDelayMs(0, false))
     }
 
     @Test fun `late gesture callbacks or slow frames catch up rather than extending the exit`() {
-        assertEquals(20L, ChoiceExitController.nextUpdateDelayMs(80, true))
-        assertEquals(15, ChoiceExitController.alpha(true, 1_150))
+        assertEquals(60L, ChoiceExitController.nextUpdateDelayMs(80, true))
+        assertEquals(15, ChoiceExitController.alpha(true, 1_190))
         assertEquals(0, ChoiceExitController.alpha(true, Long.MAX_VALUE))
         assertEquals(255, ChoiceExitController.alpha(true, -100))
         assertEquals(255, ChoiceExitController.alpha(true, Long.MIN_VALUE))

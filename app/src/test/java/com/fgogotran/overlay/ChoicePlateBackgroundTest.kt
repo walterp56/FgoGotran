@@ -99,6 +99,14 @@ class ChoicePlateBackgroundTest {
         val right = meanLevel(0.75f, 1f)
         assertTrue("the field is not brightest at the left end", left > right * 2)
         assertTrue("the right end is not plain black ($right)", right <= 3.0)
+        var blueBleed = 0
+        for (y in 0 until field.height) {
+            for (x in 0 until field.width) {
+                val pixel = field.getPixel(x, y)
+                if (Color.blue(pixel) - Color.red(pixel) > 4) blueBleed++
+            }
+        }
+        assertEquals("the field contains blue bevel bleed pixels", 0, blueBleed)
         field.recycle()
     }
 

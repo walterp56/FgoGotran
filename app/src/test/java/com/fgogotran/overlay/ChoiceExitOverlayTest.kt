@@ -22,6 +22,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -216,6 +218,48 @@ class ChoiceExitOverlayTest {
             h.overlay.setControlsVisible(false)
             assertFalse(h.overlay.isShowing())
             assertFalse(h.acceptsInput())
+        }
+    }
+
+    @Test fun `off-choice background tap detection distinguishes empty background from choices and controls`() {
+        Harness().use { h ->
+            // No choices shown: never treated as an off-choice tap.
+            assertFalse(h.overlay.isOffChoiceBackgroundTap(10f, 120f))
+            h.show(count = 2)
+            // Empty background outside both choice rows and outside SKIP/LOG/AUTO controls.
+            assertTrue(h.overlay.isOffChoiceBackgroundTap(10f, 120f))
+            // Inside a choice hit rect: not an off-choice tap.
+            assertFalse(h.overlay.isOffChoiceBackgroundTap(60f, 20f))
+            // Inside SKIP (273..320, 30..55) and LOG/AUTO (298..320, 161..188) on 320x240 letterboxed viewport.
+            assertFalse(h.overlay.isOffChoiceBackgroundTap(300f, 40f))
+            assertFalse(h.overlay.isOffChoiceBackgroundTap(305f, 175f))
+        }
+    }
+
+    @Test fun `choice touch down eases into muted rose and release recovers smoothly back to white`() {
+        Harness().use { h ->
+            h.show(count = 2)
+            h.touch(MotionEvent.ACTION_DOWN, 60f, 20f)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(ChoicePressTint.PRESS_IN_MS))
+            val pressed = h.pixels()
+            try {
+                val row0 = pressed.getPixel(60, 20)
+                val row1 = pressed.getPixel(60, 52)
+                assertEquals(Color.rgb(ChoicePressTint.PRESSED_RED, ChoicePressTint.PRESSED_GREEN, ChoicePressTint.PRESSED_BLUE), row0)
+                assertEquals(Color.WHITE, row1, "unpressed choice must stay untinted")
+            } finally { pressed.recycle() }
+            h.touch(MotionEvent.ACTION_UP, 60f, 20f)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(ChoicePressTint.RELEASE_OUT_MS / 2))
+            val midRelease = h.pixels()
+            try {
+                val row0 = midRelease.getPixel(60, 20)
+                assertTrue(Color.green(row0) in 210..230, "mid-release should smoothly recover: $row0")
+            } finally { midRelease.recycle() }
+            ShadowSystemClock.advanceBy(Duration.ofMillis(ChoicePressTint.RELEASE_OUT_MS))
+            val released = h.pixels()
+            try {
+                assertEquals(Color.WHITE, released.getPixel(60, 20))
+            } finally { released.recycle() }
         }
     }
 }

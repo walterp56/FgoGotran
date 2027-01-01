@@ -2,6 +2,7 @@ package com.fgogotran.overlay
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -13,7 +14,9 @@ internal class ChoiceSelectionVisualPlan(
     cornerRadius: Float,
     private val drawBackground: (Canvas) -> Unit,
     private val drawText: (Canvas) -> Unit,
-    clearPath: Path? = null
+    clearPath: Path? = null,
+    private val pivotX: Float? = null,
+    private val pivotY: Float? = null
 ) {
     private val clearBox = RectF(clearBox)
 
@@ -54,24 +57,36 @@ internal class ChoiceSelectionVisualPlan(
         try {
             val background = layer(drawBackground)
             val text = layer(drawText)
-            // Include annotations and shadows in the common bilingual/text-group pivot.
-            val pixels = IntArray(text.width * text.height)
-            text.getPixels(pixels, 0, text.width, 0, 0, text.width, text.height)
-            var left = text.width
-            var top = text.height
-            var right = -1
-            var bottom = -1
-            pixels.forEachIndexed { index, color ->
-                if (color ushr 24 != 0) {
-                    val x = index % text.width
-                    val y = index / text.width
-                    left = minOf(left, x); right = maxOf(right, x)
-                    top = minOf(top, y); bottom = maxOf(bottom, y)
+            val resolvedPivotX: Float
+            val resolvedPivotY: Float
+            if (pivotX != null && pivotY != null && pivotX.isFinite() && pivotY.isFinite()) {
+                resolvedPivotX = pivotX
+                resolvedPivotY = pivotY
+            } else {
+                // Fallback for tests/callers that do not supply a precomputed text pivot.
+                val width = text.width
+                val height = text.height
+                val pixels = IntArray(width * height)
+                text.getPixels(pixels, 0, width, 0, 0, width, height)
+                var left = width
+                var top = height
+                var right = -1
+                var bottom = -1
+                for (index in pixels.indices) {
+                    if (pixels[index] ushr 24 != 0) {
+                        val x = index % width
+                        val y = index / width
+                        if (x < left) left = x
+                        if (x > right) right = x
+                        if (y < top) top = y
+                        if (y > bottom) bottom = y
+                    }
                 }
+                check(right >= left && bottom >= top) { "Selected choice has no visible text" }
+                resolvedPivotX = bounds.left + (left + right + 1) / 2f
+                resolvedPivotY = bounds.top + (top + bottom + 1) / 2f
             }
-            check(right >= left && bottom >= top) { "Selected choice has no visible text" }
-            return ChoiceSelectionLayers(background, text, bounds, outline,
-                bounds.left + (left + right + 1) / 2f, bounds.top + (top + bottom + 1) / 2f)
+            return ChoiceSelectionLayers(background, text, bounds, outline, resolvedPivotX, resolvedPivotY)
         } catch (error: Throwable) {
             allocated.forEach { it.recycle() }
             throw error
@@ -91,18 +106,23 @@ internal class ChoiceSelectionLayers(
     private val destination = RectF(bounds)
     private val ghostClip = Path(outline)
     private val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val foregroundPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var closed = false
 
-    fun draw(canvas: Canvas, scale: Float, alpha: Int) {
+    fun draw(canvas: Canvas, scale: Float, alpha: Int, textColorFilter: ColorFilter? = null) {
         if (closed) return
         canvas.drawBitmap(background, null, destination, null)
         canvas.save()
         canvas.clipPath(ghostClip)
         canvas.scale(scale, scale, pivotX, pivotY)
         ghostPaint.alpha = alpha
+        ghostPaint.colorFilter = textColorFilter
         canvas.drawBitmap(text, null, destination, ghostPaint)
+        ghostPaint.colorFilter = null
         canvas.restore()
-        canvas.drawBitmap(text, null, destination, null)
+        foregroundPaint.colorFilter = textColorFilter
+        canvas.drawBitmap(text, null, destination, foregroundPaint)
+        foregroundPaint.colorFilter = null
     }
 
     override fun close() {

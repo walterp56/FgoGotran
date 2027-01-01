@@ -2,6 +2,7 @@ package com.fgogotran.overlay
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -40,9 +41,9 @@ internal class ChoiceExitFrame private constructor(
     val hasUnselected: Boolean get() = layers.size > 1
     val hasSelectedEffect: Boolean get() = selectionPlan != null
 
-    fun draw(canvas: Canvas, elapsedMs: Long) {
+    fun draw(canvas: Canvas, elapsedMs: Long, selectedColorFilter: ColorFilter? = null) {
         if (closed) return
-        if (elapsedMs >= ChoiceExitController.SELECTION_EFFECT_MS) releaseSelection()
+        if (elapsedMs >= ChoiceExitController.SELECTION_END_MS) releaseSelection()
         val echoAlpha = ChoiceExitController.selectionAlpha(elapsedMs)
         if (echoAlpha > 0 && selectionPlan != null && selectionLayers == null) {
             try {
@@ -75,9 +76,14 @@ internal class ChoiceExitFrame private constructor(
                 canvas.drawBitmap(background, null, layer.destination, paint)
             }
             paint.alpha = textAlpha
-            val echo = selectionLayers.takeIf { index == selectedIndex && echoAlpha > 0 }
-            if (echo != null) echo.draw(canvas, ChoiceExitController.selectionScale(elapsedMs), echoAlpha)
-            else if (paint.alpha > 0) canvas.drawBitmap(layer.bitmap, null, layer.destination, paint)
+            val filter = if (selected) selectedColorFilter else null
+            val echo = selectionLayers.takeIf { selected && echoAlpha > 0 }
+            if (echo != null) echo.draw(canvas, ChoiceExitController.selectionScale(elapsedMs), echoAlpha, filter)
+            else if (paint.alpha > 0) {
+                paint.colorFilter = filter
+                canvas.drawBitmap(layer.bitmap, null, layer.destination, paint)
+                paint.colorFilter = null
+            }
         }
     }
 

@@ -62,19 +62,20 @@ class ChoiceExitRenderTest {
             drawText = { onCapture(); it.drawText("GO", 130f, 120f, text) })
     }
 
-    @Test fun `later cover suppresses fading Japanese without restoring full opacity to translated letters`() {
+    @Test fun `later cover suppresses early fading Japanese while turning translucent by mid-fade`() {
         for (selected in listOf(false, true)) {
             val source = source()
             val plan = selectionPlan()
             val original = plan.capture(rows[1])
             original.draw(Canvas(source), 1f, 0)
             original.close()
-            val time = if (selected) 876L else 246L
+            val earlyTime = if (selected) 890L else 265L
+            val midTime = if (selected) 1_040L else 390L
             val chosen = if (selected) 1 else 0
             val fixed = ChoiceExitFrame.capture(source,
                 listOf(regions[0], regions[1].copy(selectionVisual = plan)), chosen)
             val previous = ChoiceExitFrame.capture(source, regions, chosen)
-            fun composite(frame: ChoiceExitFrame): Bitmap {
+            fun composite(frame: ChoiceExitFrame, time: Long): Bitmap {
                 val bitmap = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bitmap)
                 canvas.drawColor(Color.BLACK)
@@ -83,19 +84,24 @@ class ChoiceExitRenderTest {
                 frame.draw(canvas, time)
                 return bitmap
             }
-            val actual = composite(fixed)
-            val before = composite(previous)
+            val actual = composite(fixed, earlyTime)
+            val before = composite(previous, earlyTime)
+            val midOutput = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888)
             try {
-                assertTrue(Color.red(before.getPixel(40, 110)) > 50, "fixture must expose the source text")
-                assertTrue(Color.red(actual.getPixel(40, 110)) <= 2, "cover should suppress exposed Japanese")
+                assertTrue(Color.red(before.getPixel(40, 110)) > 20, "fixture must expose the source text")
+                assertTrue(Color.red(actual.getPixel(40, 110)) <= 2, "early cover should suppress exposed Japanese")
                 val white = (rows[1].top until rows[1].bottom).flatMap { y ->
                     (100 until 200).map { x -> x to y }
                 }.first { (x, y) -> source.getPixel(x, y) == Color.WHITE }
-                assertTrue(abs(ChoiceExitController.alpha(selected, time) -
+                assertTrue(abs(ChoiceExitController.alpha(selected, earlyTime) -
                     Color.red(actual.getPixel(white.first, white.second))) <= 1, "translation must keep fading")
                 assertEquals(0, Color.red(actual.getPixel(5, 5)), "cover must remain inside the choice")
+                // By half-fade (text alpha 63), the plate cover is smoothly translucent (~50%).
+                fixed.draw(Canvas(midOutput), midTime)
+                assertTrue(Color.alpha(midOutput.getPixel(40, 110)) in 115..135,
+                    "cover should already be translucent at mid-fade $selected/$midTime")
             } finally {
-                fixed.close(); previous.close(); actual.recycle(); before.recycle(); source.recycle()
+                fixed.close(); previous.close(); actual.recycle(); before.recycle(); midOutput.recycle(); source.recycle()
             }
         }
     }
@@ -109,8 +115,8 @@ class ChoiceExitRenderTest {
             val frame = ChoiceExitFrame.capture(source,
                 listOf(regions[0], regions[1].copy(selectionVisual = plan)), chosen)
             val output = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888)
-            val start = if (selected) 700L else 100L
-            val end = if (selected) 1_300L else 600L
+            val start = if (selected) 740L else 140L
+            val end = if (selected) 1_340L else 640L
             val times = ((start..end step 17L).toList() + listOf(end - 20, end - 1, end, end + 33)).sorted()
             try {
                 for (time in times) {
@@ -147,16 +153,17 @@ class ChoiceExitRenderTest {
             // Verify the anchor directly; the zero-time pixels are tested deterministically below.
             assertEquals(dispatchedAt + 80L, DialoguePlaybackView::class.java
                 .getDeclaredField("choiceExitStartedAt").apply { isAccessible = true }.getLong(view))
-            ShadowSystemClock.advanceBy(Duration.ofMillis(60))
+            // Echo stays aligned with FGO's ~140ms reaction delay, peaking at release + 200ms and ending at +390ms.
+            ShadowSystemClock.advanceBy(Duration.ofMillis(200))
             val atPeak = pixels(view)
             assertTrue((rows[1].top until rows[1].bottom).any { y ->
                 (rows[1].left until rows[1].right).any { x -> source.getPixel(x, y) != atPeak.getPixel(x, y) }
-            }, "peak should remain visible 60ms after release")
+            }, "peak should remain visible 200ms after release")
             atPeak.recycle()
-            ShadowSystemClock.advanceBy(Duration.ofMillis(240))
+            ShadowSystemClock.advanceBy(Duration.ofMillis(190))
             val afterEcho = pixels(view)
             for (y in rows[1].top until rows[1].bottom) for (x in rows[1].left until rows[1].right) {
-                assertEquals(source.getPixel(x, y), afterEcho.getPixel(x, y), "echo must end at release + 300ms")
+                assertEquals(source.getPixel(x, y), afterEcho.getPixel(x, y), "echo must end at release + 390ms")
             }
             afterEcho.recycle()
         } finally { view.resetChoiceExit(); view.setImageBitmap(null); source.recycle() }
@@ -172,14 +179,16 @@ class ChoiceExitRenderTest {
         val selectedRegions = listOf(regions[0], regions[1].copy(selectionVisual = plan))
         try {
             view.startChoiceExit(ChoiceExitFrame.capture(source, selectedRegions, 1),
-                SystemClock.elapsedRealtime() - 60) {}
+                SystemClock.elapsedRealtime() - 200) {}
             val echo = pixels(view)
             var changed = 0
             for (y in 0 until source.height) for (x in 0 until source.width) {
                 val before = source.getPixel(x, y)
                 val after = echo.getPixel(x, y)
-                if (!rows[1].contains(x, y)) assertEquals(before, after, "outside selected row at $x,$y")
-                else {
+                if (!rows[1].contains(x, y)) {
+                    // Unselected row starts fading together with the echo at 140ms.
+                    if (!rows[0].contains(x, y)) assertEquals(before, after, "outside choice rows at $x,$y")
+                } else {
                     if (before != after) changed++
                     if (before == Color.WHITE) assertEquals(Color.WHITE, after, "sharp letter moved")
                 }
@@ -189,7 +198,7 @@ class ChoiceExitRenderTest {
             assertEquals(Color.BLUE, echo.getPixel(290, 110))
             echo.recycle()
             view.resetChoiceExit()
-            for (time in listOf(0L, 300L, 600L)) {
+            for (time in listOf(0L, 140L, 390L, 640L)) {
                 view.startChoiceExit(ChoiceExitFrame.capture(source, selectedRegions, 1),
                     SystemClock.elapsedRealtime() - time) {}
                 val after = pixels(view)
@@ -218,7 +227,7 @@ class ChoiceExitRenderTest {
         val frame = ChoiceExitFrame.capture(source, choices, 1)
         val reference = ChoiceExitFrame.capture(source, regions, 1)
         try {
-            for (time in listOf(33L, 100L, 150L, 200L, 250L, 300L)) {
+            for (time in listOf(173L, 230L, 273L, 307L, 355L, 390L)) {
                 actual.eraseColor(Color.TRANSPARENT); normal.eraseColor(Color.TRANSPARENT)
                 frame.draw(Canvas(actual), time); reference.draw(Canvas(normal), time)
                 var changes = 0
@@ -232,8 +241,8 @@ class ChoiceExitRenderTest {
                         }
                     }
                 }
-                if (time < 300) assertTrue(changes > 0, "visible echo at $time")
-                else assertEquals(0, changes, "echo must end at 300ms")
+                if (time < 390) assertTrue(changes > 0, "visible echo at $time")
+                else assertEquals(0, changes, "echo must end at 390ms")
             }
         } finally {
             frame.close(); reference.close(); actual.recycle(); normal.recycle(); source.recycle()
@@ -250,16 +259,16 @@ class ChoiceExitRenderTest {
         val frame = ChoiceExitFrame.capture(source, choices, 1)
         try {
             assertEquals(0, selectedCaptures)
-            frame.draw(Canvas(output), 60)
-            frame.draw(Canvas(output), 150)
+            frame.draw(Canvas(output), 200)
+            frame.draw(Canvas(output), 290)
             assertEquals(0, unselectedCaptures)
             assertEquals(1, selectedCaptures)
-            frame.draw(Canvas(output), 300)
+            frame.draw(Canvas(output), 390)
             assertFalse(frame.hasSelectedEffect)
             frame.close(); frame.close()
             assertFalse(source.isRecycled)
             val late = ChoiceExitFrame.capture(source, choices, 1)
-            late.draw(Canvas(output), 400)
+            late.draw(Canvas(output), 440)
             assertEquals(1, selectedCaptures, "late callback must not allocate a missed effect")
             late.close()
         } finally { frame.close(); output.recycle(); source.recycle() }
@@ -272,16 +281,16 @@ class ChoiceExitRenderTest {
         val frame = ChoiceExitFrame.capture(source, listOf(regions[1].copy(selectionVisual = failing)), 0)
         val output = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888)
         try {
-            frame.draw(Canvas(output), 60)
+            frame.draw(Canvas(output), 200)
             assertEquals(Color.BLUE, output.getPixel(100, 110))
             assertFalse(frame.hasSelectedEffect)
             output.eraseColor(Color.TRANSPARENT)
-            frame.draw(Canvas(output), 1_000)
+            frame.draw(Canvas(output), 1_040)
             assertTrue(Color.alpha(output.getPixel(100, 110)) in 62..63)
         } finally { frame.close(); output.recycle(); source.recycle() }
     }
 
-    @Test fun `single choice requests display frames instead of skipping its echo during the hold`() {
+    @Test fun `single choice wakes at 140ms for its echo instead of skipping to the 740ms fade`() {
         val source = source()
         val view = view(source)
         val activity = Robolectric.buildActivity(Activity::class.java).setup()
@@ -292,19 +301,146 @@ class ChoiceExitRenderTest {
             view.startChoiceExit(ChoiceExitFrame.capture(source,
                 listOf(regions[1].copy(selectionVisual = selectionPlan { captured++ })), 0),
                 SystemClock.elapsedRealtime()) {}
-            assertNotNull(DialoguePlaybackView::class.java.getDeclaredField("choiceFrameCallback")
-                .apply { isAccessible = true }.get(view), "must request a frame before the 700ms hold ends")
-            // Robolectric's automatic traversals may advance to the next idle boundary (300ms).
-            // Sample the in-progress frame directly without consuming that whole traversal queue.
-            ShadowSystemClock.advanceBy(Duration.ofMillis(60))
+            assertNotNull(DialoguePlaybackView::class.java.getDeclaredField("choiceWake")
+                .apply { isAccessible = true }.get(view), "must schedule wake at 140ms for FGO reaction delay")
+            ShadowSystemClock.advanceBy(Duration.ofMillis(200))
             val echo = pixels(view)
             assertEquals(1, captured)
             echo.recycle()
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1_300))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1_200))
             assertFalse(view.hasChoiceExit())
         } finally {
             view.resetChoiceExit(); view.setImageBitmap(null)
             activity.pause().stop().destroy(); source.recycle()
+        }
+    }
+
+    @Test fun `press-down smoothly eases into native muted rose and hands off cleanly into choice exit`() {
+        assertEquals(Color.WHITE, ChoicePressTint.multiplyColor(0f))
+        assertEquals(Color.rgb(240, 184, 189), ChoicePressTint.multiplyColor(1f))
+        assertTrue(ChoicePressTint.strength(0f, 1f, 40L, ChoicePressTint.PRESS_IN_MS) in 0.40f..0.50f)
+        assertEquals(0.5f, ChoicePressTint.strength(1f, 0f, 100L, ChoicePressTint.RELEASE_OUT_MS), 0.01f)
+
+        val source = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).apply {
+            density = Bitmap.DENSITY_NONE
+            val canvas = Canvas(this)
+            canvas.drawRect(rows[1], Paint().apply { color = Color.BLACK })
+            canvas.drawRect(Rect(120, 100, 200, 120), Paint().apply { color = Color.rgb(218, 218, 218) })
+            canvas.drawRect(rows[0], Paint().apply { color = Color.rgb(218, 218, 218) })
+        }
+        val view = view(source)
+        try {
+            view.setChoicePressed(rows[1], 320, 240)
+            // Halfway into press-in: softened warm rose, not an instant full-red snap.
+            ShadowSystemClock.advanceBy(Duration.ofMillis(40))
+            val early = pixels(view)
+            val earlyPx = early.getPixel(150, 110)
+            early.recycle()
+            // Full hold (>=160ms): matches native FGO muted rose (~RGB(205, 157, 162) on 218 silver).
+            ShadowSystemClock.advanceBy(Duration.ofMillis(140))
+            val held = pixels(view)
+            val heldPx = held.getPixel(150, 110)
+            assertEquals(Color.rgb(218, 218, 218), held.getPixel(100, 40), "unpressed row untinted")
+            assertEquals(Color.BLACK, held.getPixel(40, 110), "black plate stays pure black")
+            assertEquals(Color.TRANSPARENT, held.getPixel(5, 5))
+            held.recycle()
+            assertTrue(Color.green(earlyPx) > Color.green(heldPx) && Color.green(earlyPx) < 218,
+                "press-in should ease smoothly: early=$earlyPx held=$heldPx")
+            assertTrue(Color.red(heldPx) in 200..210 && Color.green(heldPx) in 152..163 && Color.blue(heldPx) in 157..168,
+                "full hold should match muted rose-red: $heldPx")
+
+            // Release starts 200ms recovery and continues smoothly through startChoiceExit handoff.
+            view.releaseChoicePressed()
+            ShadowSystemClock.advanceBy(Duration.ofMillis(80))
+            view.startChoiceExit(ChoiceExitFrame.capture(source, regions, 1), SystemClock.elapsedRealtime()) {}
+            val duringHandoff = pixels(view)
+            val handoffPx = duringHandoff.getPixel(150, 110)
+            duringHandoff.recycle()
+            assertTrue(Color.green(handoffPx) in (Color.green(heldPx) + 10)..210,
+                "release recovery should continue smoothly into exit: $handoffPx")
+
+            ShadowSystemClock.advanceBy(Duration.ofMillis(130))
+            val recovered = pixels(view)
+            try {
+                assertEquals(Color.rgb(218, 218, 218), recovered.getPixel(150, 110),
+                    "selected choice must return to neutral silver after 200ms release")
+            } finally { recovered.recycle() }
+        } finally {
+            view.resetChoiceExit()
+            view.setImageBitmap(null)
+            source.recycle()
+        }
+    }
+
+    @Test fun `neutral choice text renders native FGO vertical silver gradient while coloured text stays flat`() {
+        val renderer = OverlayRenderer(RuntimeEnvironment.getApplication())
+        val source = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+        val slot = FgoViewportLayout.regionsForScreen(1920, 1080).choiceSlotLayouts.first().single()
+        val region = ClassifiedRegion(TextRegion.CHOICE_BUTTON, emptyList(), slot, OcrEngineId.PADDLE_OCR)
+        try {
+            val neutral = renderer.renderWithChoices(
+                source,
+                listOf(RenderInstruction(region, "HHHHHH", targetLocale = "en", textColor = null))
+            ).bitmap.copy(Bitmap.Config.ARGB_8888, false)
+            val red = renderer.renderWithChoices(
+                source,
+                listOf(RenderInstruction(region, "HHHHHH", targetLocale = "en", textColor = Color.rgb(220, 0, 0)))
+            ).bitmap.copy(Bitmap.Config.ARGB_8888, false)
+            try {
+                val fill = ChoicePlateGeometry.overlayFill(RectF(slot), 1920, 1080)
+                val rowMaxNeutral = mutableListOf<Pair<Int, Int>>()
+                for (y in fill.top.toInt() until fill.bottom.toInt()) {
+                    var best = 0
+                    for (x in (fill.centerX() - 250).toInt() until (fill.centerX() + 250).toInt()) {
+                        val p = neutral.getPixel(x, y)
+                        if (Color.alpha(p) == 255) best = maxOf(best, Color.red(p))
+                    }
+                    if (best >= 180) rowMaxNeutral += y to best
+                }
+                assertTrue(rowMaxNeutral.size >= 25, "expected tall glyph rows: ${rowMaxNeutral.size}")
+                val upper = rowMaxNeutral[rowMaxNeutral.size / 6].second
+                val lower = rowMaxNeutral[rowMaxNeutral.size * 5 / 6].second
+                assertTrue(upper - lower >= 20, "expected native top-to-bottom silver gradient: upper=$upper lower=$lower")
+                assertTrue(upper in 225..246 && lower in 190..215, "gradient bounds: upper=$upper lower=$lower")
+
+                // Red choice text must stay flat red (no silver gradient applied).
+                var redPixels = 0
+                for (y in fill.top.toInt() until fill.bottom.toInt()) {
+                    for (x in (fill.centerX() - 250).toInt() until (fill.centerX() + 250).toInt()) {
+                        val p = red.getPixel(x, y)
+                        if (Color.red(p) >= 210 && Color.green(p) < 20) redPixels++
+                    }
+                }
+                assertTrue(redPixels > 50, "expected flat red choice glyphs")
+            } finally {
+                neutral.recycle()
+                red.recycle()
+            }
+        } finally {
+            source.recycle()
+            renderer.releaseBuffers()
+        }
+    }
+
+    @Test fun `bilingual choice with near-edge ruby still renders cleanly inside plate`() {
+        val renderer = OverlayRenderer(RuntimeEnvironment.getApplication())
+        val source = Bitmap.createBitmap(2340, 1080, Bitmap.Config.ARGB_8888)
+        val slot = FgoViewportLayout.regionsForScreen(2340, 1080).choiceSlotLayouts.first().single()
+        val region = ClassifiedRegion(TextRegion.CHOICE_BUTTON, emptyList(), slot, OcrEngineId.PADDLE_OCR)
+        try {
+            val instruction = RenderInstruction(
+                region = region,
+                translatedText = "Return immediately to the remote snowfield at the border of Chaldea〈Observatory〉!",
+                sourceText = "今すぐカルデアの国境にある雪原へ戻ろう！",
+                targetLocale = "en",
+                showOriginalText = true
+            )
+            val result = renderer.renderWithChoices(source, listOf(instruction))
+            assertEquals(1, result.choices.size, "edge ruby in long bilingual choice must not drop the row")
+            assertNotNull(result.choices.single().selectionVisual).capture(result.choices.single().paintBounds).close()
+        } finally {
+            source.recycle()
+            renderer.releaseBuffers()
         }
     }
 
@@ -369,7 +505,7 @@ class ChoiceExitRenderTest {
     }
 
     @Test fun `only choice patches fade and name dialogue and transparent surroundings remain unchanged`() {
-        for (elapsed in listOf(0L, 225L, 350L, 600L, 700L, 850L, 1_000L, 1_150L, 1_300L)) {
+        for (elapsed in listOf(0L, 265L, 390L, 640L, 740L, 890L, 1_040L, 1_190L, 1_340L)) {
             val source = source()
             val view = view(source)
             view.startChoiceExit(ChoiceExitFrame.capture(source, regions, 1),
@@ -412,7 +548,7 @@ class ChoiceExitRenderTest {
     @Test fun `other render kinds can hide on their original deadline while choices keep exiting`() {
         val source = source()
         val view = view(source)
-        view.startChoiceExit(ChoiceExitFrame.capture(source, regions, 1), SystemClock.elapsedRealtime() - 350) {}
+        view.startChoiceExit(ChoiceExitFrame.capture(source, regions, 1), SystemClock.elapsedRealtime() - 390) {}
         view.hideBaseDuringChoiceExit()
         view.pausePlayback() // Gesture passthrough pauses dialogue, never the choice clock.
         val result = pixels(view)
@@ -428,7 +564,7 @@ class ChoiceExitRenderTest {
         for (density in listOf(160, 480)) {
             val source = source().apply { this.density = density }
             val view = view(source)
-            view.startChoiceExit(ChoiceExitFrame.capture(source, regions, 1), SystemClock.elapsedRealtime() - 1_000) {}
+            view.startChoiceExit(ChoiceExitFrame.capture(source, regions, 1), SystemClock.elapsedRealtime() - 1_040) {}
             val result = pixels(view)
             val matrix = FloatArray(9).also { view.imageMatrix.getValues(it) }
             assertEquals(Color.TRANSPARENT, result.getPixel(100, 40),
@@ -452,7 +588,7 @@ class ChoiceExitRenderTest {
             view.startChoiceExit(ChoiceExitFrame.capture(source, regions, 1), SystemClock.elapsedRealtime()) { finished += it }
             view.pausePlayback()
             // Stay inside the static gap; Robolectric traversals can drain the next fade once its wake runs.
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(650))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(690))
             assertTrue(view.hasChoiceExit())
             assertTrue(finished.isEmpty())
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(700))

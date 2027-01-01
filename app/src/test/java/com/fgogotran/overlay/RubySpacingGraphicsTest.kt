@@ -265,7 +265,7 @@ class RubySpacingGraphicsTest {
                 sourceText = "大令呪〈シリウスライト〉を起動する", targetLocale = "en", showOriginalText = true)
             val rendered = renderer.renderWithChoices(source, listOf(instruction))
             val choice = rendered.choices.single()
-            assertEquals(bounds, choice.hitBounds)
+            assertEquals(ChoicePlateGeometry.hitBounds(RectF(bounds), width, height), choice.hitBounds)
             assertNotNull(choice.selectionVisual).capture(choice.paintBounds).close()
 
             val impossible = instruction.copy(sourceText = "国".repeat(2500))

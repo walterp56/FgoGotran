@@ -109,7 +109,26 @@ class ChoicePlateGeometryTest {
     }
 
     @Test
-    fun `single and bilingual choice text center on the plate while using the source hit bounds`() {
+    fun `hit bounds follow the visible outer plate bevel instead of the wider left-shifted slot`() {
+        val hit = ChoicePlateGeometry.hitBounds(topSlot, 2340, 1080)
+        assertEquals(442, hit.left)
+        assertEquals(250, hit.top)
+        assertEquals(1898, hit.right)
+        assertEquals(385, hit.bottom)
+        // Left margin outside the visible bevel (430..441) must not trigger choice selection.
+        assertTrue(!hit.contains(435, 315))
+        assertTrue(hit.contains(445, 315))
+        assertEquals(1170, hit.centerX())
+
+        val compactSlot = FgoViewportLayout.regionsForScreen(1280, 720).choiceSlotLayouts[1][0]
+        val compactHit = ChoicePlateGeometry.hitBounds(RectF(compactSlot), 1280, 720)
+        assertEquals(640, compactHit.centerX())
+        assertEquals(155, compactHit.left)
+        assertEquals(1125, compactHit.right)
+    }
+
+    @Test
+    fun `single and bilingual choice text center on the plate while using visible plate hit bounds`() {
         val renderer = OverlayRenderer(RuntimeEnvironment.getApplication())
         try {
             for ((width, height) in listOf(2340 to 1080, 1280 to 720)) {
@@ -122,7 +141,10 @@ class ChoicePlateGeometryTest {
                             RenderInstruction(region, "HHHH", "HHHH", targetLocale = "en", showOriginalText = bilingual)
                         }
                         val render = renderer.renderWithChoices(source, instructions)
-                        assertEquals(slots, render.choices.map { it.hitBounds })
+                        assertEquals(
+                            slots.map { ChoicePlateGeometry.hitBounds(RectF(it), width, height) },
+                            render.choices.map { it.hitBounds }
+                        )
                         for (slot in slots) {
                             val left = width / 2 - 160
                             val samples = IntArray(320 * slot.height())

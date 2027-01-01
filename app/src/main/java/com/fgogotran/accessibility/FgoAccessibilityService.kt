@@ -15,6 +15,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
 import android.hardware.display.DisplayManager
 import android.os.SystemClock
 import android.provider.Settings
@@ -71,6 +72,7 @@ import com.fgogotran.overlay.RenderInstruction
 import com.fgogotran.overlay.TextRegion
 import com.fgogotran.overlay.TranslationOverlay
 import com.fgogotran.overlay.DialoguePlaybackFrame
+import com.fgogotran.overlay.ChoicePlateGeometry
 import com.fgogotran.overlay.ChoiceRenderRegion
 import com.fgogotran.overlay.DialoguePlaybackSettings
 import com.fgogotran.runner.FgoRunnerOverlay
@@ -3366,12 +3368,19 @@ class FgoAccessibilityService : AccessibilityService() {
         } else {
             null
         }
-        val choiceButtonBounds = sceneSource.regions.filter { it.region.region == TextRegion.CHOICE_BUTTON }
-            .map { it.region.boundingBox.toStoryBounds() }
+        val choiceRegions = sceneSource.regions.filter { it.region.region == TextRegion.CHOICE_BUTTON }
+        val choiceSlotBounds = choiceRegions.map { it.region.boundingBox.toStoryBounds() }
+        val choiceHitBounds = choiceRegions.map {
+            ChoicePlateGeometry.hitBounds(
+                RectF(it.region.boundingBox),
+                currentScreenWidth,
+                currentScreenHeight
+            ).toStoryBounds()
+        }
         val choiceMaskStartedAt = SystemClock.elapsedRealtime()
         val choiceFrame = if (storySceneKind == StoryTapHandoff.Kind.CHOICES) {
             withRunnerContext(Dispatchers.Default) {
-                frame.choices(choiceButtonBounds)
+                frame.choices(choiceSlotBounds)
             }
         } else {
             null
@@ -3448,7 +3457,7 @@ class FgoAccessibilityService : AccessibilityService() {
             width = currentScreenWidth,
             height = currentScreenHeight,
             kind = storySceneKind,
-            choiceHitBounds = choiceButtonBounds,
+            choiceHitBounds = choiceHitBounds,
             choices = choiceFrame,
             autoRenderCommitted = mode == ProcessingMode.AUTO_BACKGROUND
         )
@@ -7184,6 +7193,7 @@ class FgoAccessibilityService : AccessibilityService() {
         }
 
         val choiceTap = translationOverlay.takeChoiceTap()
+        val offChoiceBackgroundTap = choiceTap == null && translationOverlay.isOffChoiceBackgroundTap(x, y)
         val overlayGeneration = translationOverlay.renderGeneration
         val tapMode = TranslationTrigger.translationMode()
         val previousAutoFingerprint = lastAutoRenderedSourceText
@@ -7271,16 +7281,15 @@ class FgoAccessibilityService : AccessibilityService() {
                         translationOverlay.beginChoiceExit(it, gameTapStartedAtMs + TAP_REPLAY_DURATION_MS)
                     }
                     choiceExit?.let { exit ->
-                        // Keep other render kinds on their old immediate/120ms hide schedule.
-                        // The existing replay owner excludes ordinary capture until these patches retire.
-                        if (tapMode != TranslationMode.AUTO || handoffScene == null) {
-                            delay(TAP_TRANSLATION_READ_HOLD_DELAY)
-                        }
-                        if (!replayContextCurrent()) return@launchRunnerWork
-                        translationOverlay.hideNonChoiceContentDuringExit(overlayGeneration)
+                        // Native FGO keeps any underlying dialogue box and speaker name unchanged
+                        // throughout the entire choice exit animation until the selected plate retires.
                         if (!exit.await() || !replayContextCurrent()) return@launchRunnerWork
                     }
-                    if (tapMode == TranslationMode.AUTO && handoffScene != null) {
+                    if (offChoiceBackgroundTap) {
+                        // Tapping empty non-control space on a choice screen does not dismiss choices in FGO.
+                        // Keep the translated choices visible and restore touchability in finally.
+                        FgoLogger.debug(tag, "Off-choice background tap forwarded; preserving active choice overlay")
+                    } else if (tapMode == TranslationMode.AUTO && handoffScene != null) {
                         FgoLogger.debug(
                             tag,
                             if (handoffScene.kind == StoryTapHandoff.Kind.CHOICES) {

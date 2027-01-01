@@ -1,11 +1,15 @@
 package com.fgogotran.overlay
 
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
+import kotlin.math.roundToInt
 
 /** Reference-space bounds for FGO's choice plate within the wider recognition and tap slot. */
 object ChoicePlateGeometry {
     private const val REFERENCE_WIDTH = 1438f
+    /** Outer visible plate bevel width in 1920x1080 reference space (measured 232..1687). */
+    private const val OUTER_WIDTH = 1456f
     private const val VERTICAL_INSET = 8f
     private const val INNER_SIDE_INSET = 2f
     private const val INNER_TOP_INSET = 1f
@@ -14,6 +18,19 @@ object ChoicePlateGeometry {
     private const val CORNER_HEIGHT = 32f
     private const val FIELD_OFFSET_X = 3f
     private const val FIELD_OFFSET_Y = -0.5f
+
+    /** Visible outer plate bounds for tap hit-testing, centered on the game viewport. */
+    fun hitBounds(slot: RectF, screenWidth: Int, screenHeight: Int): Rect {
+        val scale = scale(screenWidth, screenHeight)
+        val halfWidth = OUTER_WIDTH * scale / 2f
+        val centerX = screenWidth.coerceAtLeast(0) / 2f
+        return Rect(
+            (centerX - halfWidth).roundToInt().coerceIn(0, screenWidth.coerceAtLeast(0)),
+            slot.top.roundToInt().coerceIn(0, screenHeight.coerceAtLeast(0)),
+            (centerX + halfWidth).roundToInt().coerceIn(0, screenWidth.coerceAtLeast(0)),
+            slot.bottom.roundToInt().coerceIn(0, screenHeight.coerceAtLeast(0))
+        )
+    }
 
     /** Nominal plate bounds used to limit choice OCR and align the field texture. */
     fun fill(slot: RectF, screenWidth: Int, screenHeight: Int): RectF {
