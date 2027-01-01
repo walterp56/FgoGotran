@@ -199,8 +199,8 @@ class GeneratedCharacterGenderTest(unittest.TestCase):
                          tuple(rows['イリヤ'][key] for key in ('cn_name', 'en_name', 'gender')))
         self.assertEqual('Illyasviel von Einzbern', rows['イリヤスフィール・フォン・アインツベルン']['en_name'])
         self.assertNotIn('イリヤ', json.loads(rows['イリヤスフィール・フォン・アインツベルン']['aliases']))
-        for source, english in (('エミヤ', 'Emiya'), ('衛宮士郎', 'Shirou Emiya'),
-                                ('衛宮切嗣', 'Kiritsugu Emiya')):
+        for source, english in (('エミヤ', 'Emiya'), ('衛宮士郎', 'Emiya Shirou'),
+                                ('衛宮切嗣', 'Emiya Kiritsugu')):
             self.assertEqual((english, '男性'), (rows[source]['en_name'], rows[source]['gender']))
         for ambiguous_single_character in ('凛', '桜', 'Ｃ', 'C'):
             self.assertNotIn(ambiguous_single_character, rows)

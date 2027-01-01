@@ -3,6 +3,7 @@ package com.fgogotran.dialoguesubtitle
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.WindowManager
 import android.widget.Toast
 import com.fgogotran.R
 import com.fgogotran.analytics.AnalyticsUsageOrigin
@@ -10,6 +11,7 @@ import com.fgogotran.analytics.AppAnalytics
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.data.TranslationApiProfile
 import com.fgogotran.diagnostic.DiagnosticEventStore
+import com.fgogotran.display.OverlayDisplay
 import com.fgogotran.ocr.OcrContentKind
 import com.fgogotran.ocr.OcrEngine
 import com.fgogotran.localization.AppLanguageManager
@@ -46,7 +48,8 @@ class DialogueSubtitleController @Inject constructor(
     private val workflow: ScreenOcrWorkflowState,
     private val settings: SettingsRepository,
     private val analytics: AppAnalytics,
-    private val diagnosticEventStore: DiagnosticEventStore
+    private val diagnosticEventStore: DiagnosticEventStore,
+    private val overlayDisplay: OverlayDisplay
 ) {
     private data class Input(
         val rows: List<String>,
@@ -67,6 +70,7 @@ class DialogueSubtitleController @Inject constructor(
     private val inputs = mutableMapOf<Long, Input>()
     private val playbackContext = DialogueSubtitlePlaybackContext()
     private var overlay: DialogueSubtitleOverlay? = null
+    private var stopObservingDisplay: (() -> Unit)? = null
     private var userContext: Context? = null
     private var generation = 0L
     private var observationGeneration = 0L
@@ -84,7 +88,16 @@ class DialogueSubtitleController @Inject constructor(
 
     fun init(context: Context) {
         userContext = context
-        overlay = DialogueSubtitleOverlay(context)
+        stopObservingDisplay?.invoke()
+        fun bindWindow() {
+            overlay?.destroy()
+            overlay = runCatching {
+                val target = overlayDisplay.windowContext(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+                DialogueSubtitleOverlay(target)
+            }.onFailure { FgoLogger.warn(TAG, "Cannot bind subtitle window", it) }.getOrNull()
+        }
+        stopObservingDisplay = overlayDisplay.observe(::bindWindow)
+        bindWindow()
         scope.launch {
             var initialized = false
             combine(
@@ -298,7 +311,15 @@ class DialogueSubtitleController @Inject constructor(
         width = 0; height = 0; backlogWarned = false
         overlay?.hide()
     }
-    fun destroy() { reset(); overlay?.destroy(); overlay = null; userContext = null; scope.cancel() }
+    fun destroy() {
+        stopObservingDisplay?.invoke()
+        stopObservingDisplay = null
+        reset()
+        overlay?.destroy()
+        overlay = null
+        userContext = null
+        scope.cancel()
+    }
 
     companion object { private const val TAG = "DialogueSubtitle"; private const val MAX_PENDING = 256 }
 }

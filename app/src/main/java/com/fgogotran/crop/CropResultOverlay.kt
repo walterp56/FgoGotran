@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
+import com.fgogotran.display.OverlayDisplay
 import com.fgogotran.util.FgoLogger
 import com.fgogotran.util.setFloatingHandleGestureExclusion
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -18,8 +19,10 @@ import javax.inject.Singleton
 
 @Singleton
 class CropResultOverlay @Inject constructor(
-    @ApplicationContext private val appContext: Context
+    @ApplicationContext private val appContext: Context,
+    private val display: OverlayDisplay
 ) {
+    private var stopObservingDisplay: (() -> Unit)? = null
     private var overlayContext: Context = appContext
     private var windowManager: WindowManager? = null
     private var rootView: FrameLayout? = null
@@ -42,11 +45,20 @@ class CropResultOverlay @Inject constructor(
         onTap: (Float, Float) -> Unit,
         onTouch: ((MotionEvent) -> Boolean)? = null
     ) {
-        overlayContext = serviceContext
-        windowManager = serviceContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        stopObservingDisplay?.invoke()
+        bindDisplay(serviceContext)
+        stopObservingDisplay = display.observe { bindDisplay(serviceContext) }
         this.onTap = onTap
         this.onTouch = onTouch
         FgoLogger.info(tag, "Crop result overlay initialized")
+    }
+
+    private fun bindDisplay(serviceContext: Context) {
+        // Crop coordinates and touch handling belong to the display that produced the frame.
+        hide()
+        windowManager = null
+        overlayContext = display.windowContext(serviceContext, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        windowManager = overlayContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     }
 
     fun show(bounds: Rect, bitmap: Bitmap): Boolean {
@@ -67,7 +79,8 @@ class CropResultOverlay @Inject constructor(
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                 setFloatingHandleGestureExclusion(floatingHandleBounds)
             }
-            setOnTouchListener { _, event ->
+            setOnTouchListener { target, event ->
+                if (target !== rootView) return@setOnTouchListener true
                 if (onTouch?.invoke(event) == true) {
                     return@setOnTouchListener true
                 }
@@ -117,6 +130,8 @@ class CropResultOverlay @Inject constructor(
     }
 
     fun destroy() {
+        stopObservingDisplay?.invoke()
+        stopObservingDisplay = null
         hide()
         windowManager = null
         overlayContext = appContext

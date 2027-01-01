@@ -101,4 +101,21 @@ class ForegroundTestOverrideTest {
         assertFalse(override.isEffective(enabled = true, isFgoForeground = false))
         assertFalse(override.observeExternalPackage("  "))
     }
+
+    @Test fun `the foreground test preference cannot gate placement or turn a manual result into FGO`() {
+        val service = source("accessibility/FgoAccessibilityService.kt")
+        val events = section(service, "override fun onAccessibilityEvent(", "private fun scheduleTransientForegroundLoss(")
+        assertFalse(events.contains("foregroundTestOverrideEnabled"))
+        assertTrue(events.contains("val change = overlayDisplay.follow(event)"))
+        assertTrue(events.contains("if (change == OverlayDisplay.Change.APP) clearPreviousTarget()"))
+        assertTrue(events.contains("overlayDisplay.acceptsInteraction(event)"))
+        val restore = section(service, "private fun restoreFgoForegroundAfterCapture(", "override fun onUnbind(")
+        val guard = restore.indexOf("if (overlayDisplay.ownerPackage?.isSupportedFgoPackage() == false) return")
+        assertTrue(guard >= 0 && guard < restore.indexOf("isFgoForeground = true"))
+        val tap = section(service, "private fun handleTranslatedOverlayTap(", "private fun isOverlayTapContextCurrent(")
+        val dismiss = section(tap, "if (!isEffectiveFgoForeground) {", "val storyTapScene")
+        assertTrue(dismiss.contains("translationOverlay.hideAll()"))
+        assertTrue(dismiss.contains("return"))
+        assertFalse(dismiss.contains("dispatchTapToFgo("))
+    }
 }

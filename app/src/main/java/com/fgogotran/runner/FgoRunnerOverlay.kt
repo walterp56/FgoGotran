@@ -25,6 +25,7 @@ import com.fgogotran.crop.CropModeState
 import com.fgogotran.crop.CropSelectionOverlay
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.diagnostic.DiagnosticEventStore
+import com.fgogotran.display.OverlayDisplay
 import com.fgogotran.localization.AppLanguageManager
 import com.fgogotran.overlay.TranslationOverlay
 import com.fgogotran.speech.VoiceSubtitleOverlay
@@ -71,14 +72,17 @@ import javax.inject.Singleton
  */
 @Singleton
 class FgoRunnerOverlay @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @ApplicationContext private val applicationContext: Context,
     private val cropSelectionOverlay: CropSelectionOverlay,
     private val settingsRepository: SettingsRepository,
     private val ocrWorkflowState: ScreenOcrWorkflowState,
     private val diagnosticEventStore: DiagnosticEventStore,
     private val translationOverlay: TranslationOverlay,
-    private val voiceSubtitleOverlay: VoiceSubtitleOverlay
+    private val voiceSubtitleOverlay: VoiceSubtitleOverlay,
+    private val overlayDisplay: OverlayDisplay
 ) {
+    private var context: Context = applicationContext
+    private var stopObservingDisplay: (() -> Unit)? = null
     private var windowManager: WindowManager? = null
     private var composeHost: FakeComposeHost? = null
     private var historyHost: FakeComposeHost? = null
@@ -114,6 +118,8 @@ class FgoRunnerOverlay @Inject constructor(
     private var liveVoiceTranslationEnabledJob: Job? = null
     private var battleModeJob: Job? = null
     private var showRequestVersion = 0
+    private var showJob: Job? = null
+    private var boundsJob: Job? = null
     private var callbacksRegistered = false
     private var appliedUiConfiguration: OverlayUiConfiguration? = null
 
@@ -217,14 +223,30 @@ class FgoRunnerOverlay @Inject constructor(
         onCloseRequested: () -> Unit,
         onLiveVoiceTranslationToggleRequested: (Boolean) -> Unit
     ) {
-        windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         this.onCloseRequested = onCloseRequested
         this.onLiveVoiceTranslationToggleRequested = onLiveVoiceTranslationToggleRequested
-        if (!callbacksRegistered) {
-            context.registerComponentCallbacks(componentCallbacks)
-            callbacksRegistered = true
-        }
+        bindDisplay()
+        stopObservingDisplay?.invoke()
+        stopObservingDisplay = overlayDisplay.observe(::onTargetDisplayChanged)
         FgoLogger.info(tag, "Overlay initialized")
+    }
+
+    private fun bindDisplay() {
+        if (callbacksRegistered) context.unregisterComponentCallbacks(componentCallbacks)
+        context = overlayDisplay.windowContext(applicationContext, overlayType)
+        windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        context.registerComponentCallbacks(componentCallbacks)
+        callbacksRegistered = true
+    }
+
+    private fun onTargetDisplayChanged() {
+        // A window belongs to the display on which it was added. Remove it using its old
+        // manager, including transient controls whose coordinates no longer apply.
+        val restoreButton = shown && isRunnerActive()
+        dismissHistoryPanel()
+        hide()
+        bindDisplay()
+        if (restoreButton) show()
     }
 
     /** Shows the floating button on screen. No-op if already showing. */
@@ -242,7 +264,7 @@ class FgoRunnerOverlay @Inject constructor(
         dockedSide = null
         buttonDrag = null
         val requestVersion = ++showRequestVersion
-        overlayScope.launch {
+        showJob = overlayScope.launch {
             try {
                 loadButtonPositionIfNeeded()
                 buttonSizeDp = settingsRepository.getFloatingButtonSizeDp()
@@ -272,7 +294,7 @@ class FgoRunnerOverlay @Inject constructor(
                 startAiVoiceEnabledObserver()
                 startLiveVoiceTranslationEnabledObserver()
                 startBattleModeObserver()
-                FgoLogger.info(tag, "Floating button shown at ($btnX, $btnY)")
+                FgoLogger.info(tag, "Floating button shown at ($btnX, $btnY), target display=${overlayDisplay.id}")
             } catch (e: Exception) {
                 if (requestVersion != showRequestVersion || !FgoRunnerService.sessionGate.isCurrent(runnerToken)) return@launch
                 composeHost?.close()
@@ -303,6 +325,10 @@ class FgoRunnerOverlay @Inject constructor(
         publishDockHandleBounds()
         dismissMenu()
         showRequestVersion += 1
+        showJob?.cancel()
+        showJob = null
+        boundsJob?.cancel()
+        boundsJob = null
         buttonSizeJob?.cancel()
         buttonSizeJob = null
         gameServerJob?.cancel()
@@ -328,6 +354,8 @@ class FgoRunnerOverlay @Inject constructor(
 
     /** Cleans up everything (button + dialog). Called on service destroy. */
     fun destroy() {
+        stopObservingDisplay?.invoke()
+        stopObservingDisplay = null
         overlayRunnerToken = null
         dismissMenu()
         dismissHistoryPanel()
@@ -339,6 +367,7 @@ class FgoRunnerOverlay @Inject constructor(
             callbacksRegistered = false
         }
         windowManager = null
+        context = applicationContext
         appliedUiConfiguration = null
         onCloseRequested = null
         onLiveVoiceTranslationToggleRequested = null
@@ -824,7 +853,8 @@ class FgoRunnerOverlay @Inject constructor(
             return
         }
 
-        overlayScope.launch {
+        boundsJob?.cancel()
+        boundsJob = overlayScope.launch {
             val oldScreen = buttonPositionScreen
             val newScreen = currentButtonScreen()
             if (oldScreen == null || oldScreen != newScreen) {

@@ -16,7 +16,6 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextUtils
 import android.util.TypedValue
-import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -26,6 +25,7 @@ import android.view.WindowManager
 import android.widget.TextView
 import androidx.core.view.doOnLayout
 import com.fgogotran.data.SettingsRepository
+import com.fgogotran.display.OverlayDisplay
 import com.fgogotran.overlay.FgoTypefaceProvider
 import com.fgogotran.util.FgoLogger
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -46,18 +46,16 @@ import kotlinx.coroutines.withContext
 @Singleton
 class VoiceSubtitleOverlay @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val overlayDisplay: OverlayDisplay
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     // Application resources can describe the background activity rather than this overlay's
     // landscape area. Reuse one UI context for bounds, insets, views and density/font scaling.
-    private val windowContext: Context by lazy {
-        val display = requireNotNull(context.getSystemService(DisplayManager::class.java)
-            .getDisplay(Display.DEFAULT_DISPLAY)) { "Default display unavailable for voice subtitles" }
-        context.createDisplayContext(display)
-            .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
-    }
-    private val windowManager by lazy { windowContext.getSystemService(WindowManager::class.java) }
+    private var boundWindowContext: Context? = null
+    private val windowContext: Context get() = checkNotNull(boundWindowContext)
+    private val windowManager get() = windowContext.getSystemService(WindowManager::class.java)
+    private var stopObservingDisplay: (() -> Unit)? = null
     private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val active = AtomicBoolean(false)
     private val hiddenForHistory = AtomicBoolean(false)
@@ -165,23 +163,32 @@ class VoiceSubtitleOverlay @Inject constructor(
         val epoch = displayGeneration.incrementAndGet()
         mainHandler.post {
             if (epoch != displayGeneration.get()) return@post
-            if (callbacksRegistered) {
-                windowContext.unregisterComponentCallbacks(componentCallbacks)
-                callbacksRegistered = false
-            }
-            cancelScheduledHide()
-            pendingTimeoutMs = null
-            touchActive = false
-            clearDisplayText()
-            textView?.let { view ->
-                runCatching { windowManager.removeViewImmediate(view) }
-                    .onFailure { FgoLogger.warn(tag, "Voice subtitle overlay removal failed", it) }
-            }
-            textView = null
-            statusTypeface = null
-            layoutParams = null
-            layoutScreen = null
+            stopObservingDisplay?.invoke()
+            stopObservingDisplay = null
+            detachWindow()
         }
+    }
+
+    /** Discard the previous screen's caption without restarting the live audio session. */
+    private fun detachWindow() {
+        if (callbacksRegistered) {
+            runCatching { windowContext.unregisterComponentCallbacks(componentCallbacks) }
+                .onFailure { FgoLogger.warn(tag, "Voice subtitle callback removal failed", it) }
+            callbacksRegistered = false
+        }
+        cancelScheduledHide()
+        pendingTimeoutMs = null
+        touchActive = false
+        clearDisplayText()
+        textView?.let { view ->
+            runCatching { windowManager.removeViewImmediate(view) }
+                .onFailure { FgoLogger.warn(tag, "Voice subtitle overlay removal failed", it) }
+        }
+        textView = null
+        statusTypeface = null
+        layoutParams = null
+        layoutScreen = null
+        boundWindowContext = null
     }
 
     /** Hides live voice subtitles while History LOG is open without interrupting MediaProjection audio. */
@@ -216,9 +223,11 @@ class VoiceSubtitleOverlay @Inject constructor(
         val captionLocale = targetLocale?.let(SettingsRepository::normalizeTargetLanguage)
         val epoch = displayGeneration.get()
         val ownerCurrent = sessionCurrent
+        val ownerDisplay = overlayDisplay.generation
         if (safeText.isEmpty() || !active.get() || !ownerCurrent()) return
         mainHandler.post {
             if (epoch != displayGeneration.get() || !active.get() || !ownerCurrent()) return@post
+            if (ownerDisplay != overlayDisplay.generation) return@post
             val view = ensureView() ?: return@post
             // Caption language belongs to the Azure session that produced it, not mutable UI settings.
             view.typeface = captionLocale?.let { FgoTypefaceProvider.storyTypeface(view.context, it) }
@@ -244,7 +253,9 @@ class VoiceSubtitleOverlay @Inject constructor(
             updateDisplayText(view)
             view.requestLayout()
             view.doOnLayout {
-                if (epoch == displayGeneration.get() && ownerCurrent()) placeView(view, useConfiguredPosition = false)
+                if (textView === view && epoch == displayGeneration.get() && ownerCurrent()) {
+                    placeView(view, useConfiguredPosition = false)
+                }
             }
             if (!touchActive) timeoutMs?.let(::scheduleHide)
         }
@@ -257,9 +268,16 @@ class VoiceSubtitleOverlay @Inject constructor(
             FgoLogger.warn(tag, "Cannot show voice subtitles without overlay permission")
             return null
         }
-        val captionContext = runCatching { windowContext }.onFailure {
+        if (stopObservingDisplay == null) stopObservingDisplay = overlayDisplay.observe(::detachWindow)
+        val captionContext = runCatching {
+            val display = requireNotNull(context.getSystemService(DisplayManager::class.java)
+                .getDisplay(overlayDisplay.id)) { "Voice subtitle display unavailable" }
+            context.createDisplayContext(display)
+                .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+        }.onFailure {
             FgoLogger.warn(tag, "Cannot create voice subtitle window context", it)
         }.getOrNull() ?: return null
+        boundWindowContext = captionContext
         val view = TextView(captionContext).apply {
             statusTypeface = typeface
             setFallbackLineSpacing(true)
@@ -293,7 +311,7 @@ class VoiceSubtitleOverlay @Inject constructor(
             }
             view
         }.onFailure {
-            layoutParams = null
+            detachWindow()
             FgoLogger.warn(tag, "Voice subtitle overlay creation failed", it)
         }.getOrNull()
     }

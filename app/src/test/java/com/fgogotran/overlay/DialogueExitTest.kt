@@ -12,6 +12,7 @@ import android.view.WindowManager
 import android.view.WindowMetrics
 import android.widget.ImageView
 import com.fgogotran.diagnostic.DiagnosticEventStore
+import com.fgogotran.display.OverlayDisplay
 import com.fgogotran.ocr.OcrEngineId
 import com.fgogotran.text.EmphasisRange
 import java.lang.reflect.Proxy
@@ -33,7 +34,7 @@ import org.robolectric.annotation.LooperMode
 class DialogueExitTest {
     private class Harness : AutoCloseable {
         val app = RuntimeEnvironment.getApplication()
-        val overlay = TranslationOverlay(app, DiagnosticEventStore(app))
+        val overlay = TranslationOverlay(app, DiagnosticEventStore(app), OverlayDisplay(app))
         val bitmap = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).apply { density = Bitmap.DENSITY_NONE }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         lateinit var view: DialoguePlaybackView

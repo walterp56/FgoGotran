@@ -13,6 +13,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowMetrics
 import com.fgogotran.diagnostic.DiagnosticEventStore
+import com.fgogotran.display.OverlayDisplay
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
@@ -28,7 +29,7 @@ import org.robolectric.annotation.GraphicsMode
 class ChoiceExitOverlayTest {
     private class Harness : AutoCloseable {
         val app = RuntimeEnvironment.getApplication()
-        val overlay = TranslationOverlay(app, DiagnosticEventStore(app))
+        val overlay = TranslationOverlay(app, DiagnosticEventStore(app), OverlayDisplay(app))
         val bitmap = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).apply { density = Bitmap.DENSITY_NONE }
         var view: View? = null
         var width = 320

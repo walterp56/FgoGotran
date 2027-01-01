@@ -61,7 +61,7 @@ internal class NativeScans(private val service: FgoAccessibilityService) {
         target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
 
     suspend fun capture(): Bitmap? = suspendCoroutineUninterceptedOrReturn { continuation ->
-        method("takeScreenshotCompat").invoke(service, "QA", continuation)
+        method("takeScreenshotCompat").invoke(service, "QA", false, continuation)
     }
 
     suspend fun scan(source: Bitmap, row: JSONObject, mode: TranslationMode): Any? =

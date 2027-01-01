@@ -15,6 +15,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.DisplayMetrics
@@ -29,6 +30,9 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import com.fgogotran.analytics.AppAnalytics
 import com.fgogotran.analytics.AnalyticsUsageOrigin
+import com.fgogotran.display.OverlayDisplay
+import com.fgogotran.display.OverlayDisplayPolicy
+import com.fgogotran.display.OverlayDisplayPolicy.APP_PACKAGE
 import com.fgogotran.subtitle.ScreenOcrWorkflowState
 import com.fgogotran.subtitle.ScreenOcrWorkflow
 import com.fgogotran.battle.BattleSubtitleController
@@ -156,6 +160,7 @@ class FgoAccessibilityService : AccessibilityService() {
     @Inject lateinit var battleSubtitles: BattleSubtitleController
     @Inject lateinit var dialogueSubtitles: DialogueSubtitleController
     @Inject lateinit var cropSelectionOverlay: CropSelectionOverlay
+    @Inject lateinit var overlayDisplay: OverlayDisplay
     @Inject lateinit var storyChapterResolver: StoryChapterResolver
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -309,7 +314,6 @@ class FgoAccessibilityService : AccessibilityService() {
 
     private val unsupportedFgoLikePackageLoggedAt = LinkedHashMap<String, Long>()
     companion object {
-        private const val APP_PACKAGE = "com.fgogotran"
         private const val DETECTION_INTERVAL = 120L
         private const val STORY_BACKGROUND_IDLE_INTERVAL = 400L
         private const val DIAMOND_WAIT_RETRY_INTERVAL = 400L
@@ -409,13 +413,6 @@ class FgoAccessibilityService : AccessibilityService() {
         private val _serviceStarted = mutableStateOf(false)
         val serviceStarted: State<Boolean>
             get() = _serviceStarted
-
-        private val TRANSIENT_SYSTEM_UI_PACKAGES = setOf(
-            "com.android.systemui"
-        )
-        private val NON_BLOCKING_OVERLAY_PACKAGES = setOf(
-            "com.samsung.android.app.smartcapture"
-        )
 
         @Volatile
         var instance: FgoAccessibilityService? = null
@@ -586,6 +583,25 @@ class FgoAccessibilityService : AccessibilityService() {
             }
     }
 
+    private var stopObservingDisplay: (() -> Unit)? = null
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) {
+            if (displayId != overlayDisplay.id || instance !== this@FgoAccessibilityService) return
+            markFgoForegroundLost(APP_PACKAGE)
+            overlayDisplay.select(Display.DEFAULT_DISPLAY)
+        }
+    }
+
+    private fun clearPreviousTarget(resetSubtitles: Boolean = true) {
+        cancelCurrentTranslation()
+        stopSubtitleMonitoring(resetSession = resetSubtitles)
+        resetOverlayButtonTouch()
+        // Detach the old touch listener as well as clearing its bitmap.
+        translationOverlay.hideAll()
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -594,6 +610,12 @@ class FgoAccessibilityService : AccessibilityService() {
             return
         }
         bindingInitialized = true
+        getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, null)
+        stopObservingDisplay = overlayDisplay.observe {
+            clearPreviousTarget()
+            initScreenSize()
+            FgoLogger.info(tag, "Target display=${overlayDisplay.id} size=${screenWidth}x$screenHeight")
+        }
         ocrWorkflowState.select(ScreenOcrWorkflow.STORY)
         watchDebugLogging()
         initScreenSize()
@@ -789,48 +811,44 @@ class FgoAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val packageName = event?.packageName?.toString() ?: return
         val isFgoEvent = packageName.isSupportedFgoPackage()
-
-        when {
-            packageName == APP_PACKAGE -> {
-                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-                    event.className?.toString() == "com.fgogotran.MainActivity") {
-                    markFgoForegroundLost(packageName)
-                    return
-                }
-                if (isEffectiveFgoForeground) {
-                    cancelTransientForegroundLoss()
-                }
-                // Our overlays emit window/touch events when they appear or redraw. Treat them as UI noise.
-            }
-            isFgoEvent -> {
+        if (packageName.isTransientSystemUiPackage()) {
+            if (isEffectiveFgoForeground) scheduleTransientForegroundLoss(packageName)
+            return
+        }
+        if (packageName.isNonBlockingOverlayPackage()) {
+            cancelTransientForegroundLoss()
+            return
+        }
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (isFgoEvent && event.isDialogueAdvanceEvent() && overlayDisplay.acceptsInteraction(event)) {
                 cancelTransientForegroundLoss()
-                if (foregroundTestOverride.observeExternalPackage(null)) {
-                    stopSubtitleMonitoring(resetSession = false)
-                }
-                if (!isFgoForeground) {
-                    FgoLogger.info(tag, "FGO foreground detected: event=$packageName")
-                }
-                isFgoForeground = true
-                if (event.isDialogueAdvanceEvent()) {
-                    onDialogueAdvanceObserved()
-                }
+                onDialogueAdvanceObserved()
             }
-            else -> {
-                recordUnsupportedFgoLikePackage(packageName, event)
-                when {
-                    isEffectiveFgoForeground && packageName.isNonBlockingOverlayPackage() -> {
-                        cancelTransientForegroundLoss()
-                        FgoLogger.debug(tag, "Non-blocking overlay event while FGO foreground; keeping foreground: event=$packageName")
-                    }
-                    isEffectiveFgoForeground && packageName.isTransientSystemUiPackage() -> {
-                        scheduleTransientForegroundLoss(packageName)
-                    }
-                    else -> {
-                        cancelTransientForegroundLoss()
-                        markFgoForegroundLost(packageName)
-                    }
-                }
+            return
+        }
+
+        // Do not move idle service windows around as the user browses other apps.
+        if (!isFgoEvent && packageName != APP_PACKAGE && activeRunnerContext() == null) {
+            markFgoForegroundLost(packageName)
+            return
+        }
+        val change = overlayDisplay.follow(event)
+        if (change == OverlayDisplay.Change.IGNORED) return
+        cancelTransientForegroundLoss()
+        // A display switch already runs clearPreviousTarget via the display observer.
+        if (change == OverlayDisplay.Change.APP) clearPreviousTarget()
+        val targetChanged = change != OverlayDisplay.Change.UNCHANGED
+        if (isFgoEvent) {
+            if (foregroundTestOverride.observeExternalPackage(null) && !targetChanged) {
+                stopSubtitleMonitoring(resetSession = false)
             }
+            if (!isFgoForeground) {
+                FgoLogger.info(tag, "FGO foreground detected: event=$packageName")
+            }
+            isFgoForeground = true
+        } else {
+            if (packageName != APP_PACKAGE) recordUnsupportedFgoLikePackage(packageName, event)
+            markFgoForegroundLost(packageName, targetChanged = targetChanged)
         }
     }
 
@@ -888,7 +906,9 @@ class FgoAccessibilityService : AccessibilityService() {
         transientForegroundLossStartedAt = 0L
     }
 
-    private fun markFgoForegroundLost(packageName: String, delayed: Boolean = false) {
+    private fun markFgoForegroundLost(
+        packageName: String, delayed: Boolean = false, targetChanged: Boolean = false
+    ) {
         val wasFgoForeground = isFgoForeground
         if (isFgoForeground) {
             val delayLabel = if (delayed) " after transient delay" else ""
@@ -899,29 +919,17 @@ class FgoAccessibilityService : AccessibilityService() {
             foregroundTestOverrideEnabled && it.isEligibleForegroundTestPackage()
         }
         val testTargetChanged = foregroundTestOverride.observeExternalPackage(externalPackage)
-        // Repeated accessibility events from the same test target do not invalidate
-        // active work. Actual FGO state remains separate from the session override.
-        if (externalPackage == null || testTargetChanged || wasFgoForeground) {
-            stopSubtitleMonitoring(resetSession = false)
-        }
-        if ((foregroundTestOverrideEnabled && (testTargetChanged || wasFgoForeground)) ||
-            ((externalPackage == null || testTargetChanged || wasFgoForeground) && isCropBlockingOcr())) {
-            cancelCurrentTranslation()
-        }
         cancelTransientForegroundLoss()
-        if (externalPackage != null && !testTargetChanged && !wasFgoForeground) return
-        storyTapHandoff.clear()
-        emptyChoiceOcrCooldown.reset()
-        storyOcrVisualGate.reset()
-        resetVoiceOnlyStoryState()
-        resetSemiAutoBackgroundState()
-        translationOverlay.hideAll()
-        cropResultOverlay.hide()
-        // Voice playback is independent of overlay/foreground cleanup; the next voice line replaces it.
+        // A repeated event from the same external app must leave manual GO results intact,
+        // even with the foreground test override off.
+        if (!targetChanged && (testTargetChanged || wasFgoForeground)) {
+            clearPreviousTarget(resetSubtitles = false)
+        }
     }
 
     private fun restoreFgoForegroundAfterCapture(reason: String) {
-        // Test captures must not corrupt the actual package-derived foreground state.
+        // Manual GO can capture ordinary apps. Only recover an unknown or actual FGO target.
+        if (overlayDisplay.ownerPackage?.isSupportedFgoPackage() == false) return
         if (foregroundTestOverrideEnabled) return
         if (isFgoForeground) return
         isFgoForeground = true
@@ -972,6 +980,8 @@ class FgoAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        stopObservingDisplay?.invoke()
+        if (bindingInitialized) getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
         stopRunnerSession()
         resetOverlayButtonTouch()
         if (instance === this) instance = null
@@ -1674,7 +1684,8 @@ class FgoAccessibilityService : AccessibilityService() {
             }
 
             val pending = dialogueRecheck.take()
-            screenshot = takeScreenshotCompat(timingLabel = mode.name)
+            screenshot = takeScreenshotCompat(timingLabel = mode.name, userInitiated = mode.userInitiated)
+            if (processingVersion != stopVersion) return
             if (screenshot == null) {
                 val failureInfo = screenshotFailureInfo(lastScreenshotErrorCode)
                 diagnosticEventStore.record(
@@ -1847,7 +1858,7 @@ class FgoAccessibilityService : AccessibilityService() {
             cropResultOverlay.hide()
             delay(CAPTURE_SETTLE_DELAY)
 
-            screenshot = takeScreenshotCompat()
+            screenshot = takeScreenshotCompat(userInitiated = true)
             if (screenshot == null) {
                 showCropStatus(requestedBounds, cropStatusText(R.string.crop_status_screenshot_failed), processingVersion)
                 return
@@ -1988,9 +1999,10 @@ class FgoAccessibilityService : AccessibilityService() {
     private fun showCropStatus(bounds: Rect, message: String, processingVersion: Long) {
         if (!isRunnerWorkCurrent() || processingVersion != stopVersion || !isEffectiveFgoForeground ||
             TranslationTrigger.isUiBlockingOcr()) return
-        val screen = (getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+        val target = overlayDisplay.windowContext(this, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        val screen = target.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
         if (screen.width() <= 0 || screen.height() <= 0) return
-        val metrics = resources.displayMetrics
+        val metrics = target.resources.displayMetrics
         val panel = cropStatusPanelBounds(
             requested = FgoReferenceRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
             screenWidth = screen.width(),
@@ -6797,12 +6809,14 @@ class FgoAccessibilityService : AccessibilityService() {
      * Single funnel for every OCR screenshot. OCR always uses the accessibility screenshot API;
      * MediaProjection is reserved for live voice audio capture.
      */
-    private suspend fun takeScreenshotCompat(timingLabel: String? = null): Bitmap? {
+    private suspend fun takeScreenshotCompat(timingLabel: String? = null, userInitiated: Boolean = false): Bitmap? {
         ensureRunnerWorkCurrent()
         val requestedAt = SystemClock.elapsedRealtime()
+        val generation = overlayDisplay.generation
         return screenshotMutex.withLock {
             ensureRunnerWorkCurrent()
-            captureAccessibilityScreenshotPaced(timingLabel, SystemClock.elapsedRealtime() - requestedAt)
+            if (generation != overlayDisplay.generation) return@withLock null
+            captureAccessibilityScreenshotPaced(timingLabel, SystemClock.elapsedRealtime() - requestedAt, userInitiated)
         }
     }
 
@@ -6811,7 +6825,10 @@ class FgoAccessibilityService : AccessibilityService() {
      * reports a rate limit or a transient internal error. A rate-limited request is a
      * timing problem rather than an OCR failure, so it must never surface as "截图失败".
      */
-    private suspend fun captureAccessibilityScreenshotPaced(timingLabel: String?, queuedMs: Long): Bitmap? {
+    private suspend fun captureAccessibilityScreenshotPaced(
+        timingLabel: String?, queuedMs: Long, userInitiated: Boolean
+    ): Bitmap? {
+        val generation = overlayDisplay.generation
         var attempt = 0
         var captureAttempts = 0
         var pacingMs = 0L
@@ -6827,8 +6844,9 @@ class FgoAccessibilityService : AccessibilityService() {
                 } finally {
                     pacingMs += SystemClock.elapsedRealtime() - pacingStartedAt
                 }
-                lastAccessibilityScreenshotAt = SystemClock.elapsedRealtime()
                 ensureRunnerWorkCurrent()
+                if (generation != overlayDisplay.generation) return null
+                lastAccessibilityScreenshotAt = SystemClock.elapsedRealtime()
                 val captureStartedAt = SystemClock.elapsedRealtime()
                 observeResponse {
                     if (timingLabel == ProcessingMode.AUTO_BACKGROUND.name) {
@@ -6843,7 +6861,17 @@ class FgoAccessibilityService : AccessibilityService() {
                 }
                 if (result.bitmap != null) {
                     lastScreenshotErrorCode = 0
-                    reportBlankAccessibilityFrameIfNeeded(result.bitmap)
+                    val samples = ScreenshotSamples.read(result.bitmap)
+                    if (overlayDisplay.id != Display.DEFAULT_DISPLAY) {
+                        FgoLogger.debug(tag, "Screenshot display=${overlayDisplay.id} size=${result.bitmap.width}x${result.bitmap.height} " +
+                            "visibleSamples=${samples.visible}/${samples.total}")
+                    }
+                    if (samples.retryOnce(overlayDisplay.id, userInitiated && isFgoForeground, captureAttempts)) {
+                        result.bitmap.recycle()
+                        FgoLogger.debug(tag, "Black secondary display capture; retrying at next screenshot slot")
+                        continue
+                    }
+                    reportBlankAccessibilityFrameIfNeeded(samples)
                     return result.bitmap
                 }
                 lastScreenshotErrorCode = result.errorCode
@@ -6898,11 +6926,13 @@ class FgoAccessibilityService : AccessibilityService() {
     private suspend fun captureAccessibilityScreenshot(): ScreenshotAttempt {
         ensureRunnerWorkCurrent()
         val admitted = RunnerSessionContext.current()!!
+        val displayGeneration = overlayDisplay.generation
+        val displayId = overlayDisplay.id
         var attemptErrorCode = SCREENSHOT_ERROR_TIMEOUT
         val bitmap = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
             suspendCancellableCoroutine<Bitmap?> { cont ->
                 takeScreenshot(
-                    Display.DEFAULT_DISPLAY,
+                    displayId,
                     mainExecutor,
                     object : TakeScreenshotCallback {
                         override fun onSuccess(result: ScreenshotResult) {
@@ -6930,7 +6960,12 @@ class FgoAccessibilityService : AccessibilityService() {
                                 0
                             }
                             if (cont.isActive && admitted === activeRunnerContext()) {
-                                cont.resume(converted, onCancellation = { _, value, _ -> value?.recycle() })
+                                if (displayGeneration != overlayDisplay.generation) {
+                                    converted?.recycle()
+                                    cont.resume(null)
+                                } else {
+                                    cont.resume(converted, onCancellation = { _, value, _ -> value?.recycle() })
+                                }
                             } else {
                                 converted?.recycle()
                                 cont.cancel(CancellationException("Stale screenshot callback"))
@@ -6972,8 +7007,8 @@ class FgoAccessibilityService : AccessibilityService() {
      * Sparse dark samples can indicate a capture issue or a legitimate game transition.
      * Record a qualified hint only; this does not reject frames or change OCR/retries.
      */
-    private fun reportBlankAccessibilityFrameIfNeeded(frame: Bitmap) {
-        if (hasVisiblePixels(frame)) return
+    private fun reportBlankAccessibilityFrameIfNeeded(samples: ScreenshotSamples) {
+        if (!samples.suspect) return
         diagnosticEventStore.record(
             level = DiagnosticEventStore.LEVEL_WARNING,
             category = DiagnosticEventStore.CATEGORY_APP_ERROR,
@@ -6983,26 +7018,6 @@ class FgoAccessibilityService : AccessibilityService() {
             server = gameServer,
             detail = "若游戏本身处于黑场，请等画面恢复；若游戏正常但截图持续全黑，请先停止翻译并重新开启无障碍服务。电脑模拟器可完整退出再打开（不是只重开游戏，也不是重启电脑）；仍有问题可切换其他可用渲染器后完整重开模拟器。"
         )
-    }
-
-    private fun hasVisiblePixels(frame: Bitmap): Boolean {
-        if (frame.width <= 0 || frame.height <= 0) return false
-        val columns = 16
-        val rows = 9
-        var visibleSamples = 0
-        var totalSamples = 0
-        for (row in 0 until rows) {
-            val y = ((row + 0.5f) * frame.height / rows).toInt().coerceIn(0, frame.height - 1)
-            for (column in 0 until columns) {
-                val x = ((column + 0.5f) * frame.width / columns).toInt().coerceIn(0, frame.width - 1)
-                val pixel = frame.getPixel(x, y)
-                val luminance = ((pixel shr 16) and 0xFF) + ((pixel shr 8) and 0xFF) + (pixel and 0xFF)
-                totalSamples += 1
-                if (luminance >= 24) visibleSamples += 1
-            }
-        }
-        if (totalSamples == 0) return false
-        return visibleSamples.toFloat() / totalSamples.toFloat() >= 0.02f
     }
 
     private fun recordAccessibilityScreenshotAccessLost() {
@@ -7149,6 +7164,12 @@ class FgoAccessibilityService : AccessibilityService() {
         dialogueRecheck.invalidate()
         if (activeRunnerContext() == null) return
         if (runnerOverlay.handleInterceptedButtonTap(x, y)) {
+            return
+        }
+        if (!isEffectiveFgoForeground) {
+            // Manual GO outside FGO is dismissible without injecting a tap into the app.
+            storyTapHandoff.clear()
+            translationOverlay.hideAll()
             return
         }
         val storyTapScene = storyTapHandoff.takeTap(x, y)
@@ -7533,6 +7554,7 @@ class FgoAccessibilityService : AccessibilityService() {
         if (!isEffectiveFgoForeground) return false
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
+            .setDisplayId(overlayDisplay.id)
             .addStroke(GestureDescription.StrokeDescription(path, 0L, TAP_REPLAY_DURATION_MS))
             .build()
 
@@ -7557,7 +7579,8 @@ class FgoAccessibilityService : AccessibilityService() {
     }
 
     private fun initScreenSize() {
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val target = overlayDisplay.windowContext(this, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        val wm = target.getSystemService(WindowManager::class.java)
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         wm.defaultDisplay.getRealMetrics(metrics)
@@ -7640,11 +7663,11 @@ class FgoAccessibilityService : AccessibilityService() {
     }
 
     private fun String.isTransientSystemUiPackage(): Boolean {
-        return this in TRANSIENT_SYSTEM_UI_PACKAGES
+        return OverlayDisplayPolicy.isTransientSystemUi(this)
     }
 
     private fun String.isNonBlockingOverlayPackage(): Boolean {
-        return this in NON_BLOCKING_OVERLAY_PACKAGES
+        return OverlayDisplayPolicy.isNonBlockingOverlay(this)
     }
 
     private fun AccessibilityEvent.isDialogueAdvanceEvent(): Boolean {

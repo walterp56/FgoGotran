@@ -28,22 +28,29 @@ class ScreenshotResourceWiringTest {
         assertFalse(success.contains("cont.resume(hardwareBitmap"))
     }
 
-    @Test fun `software copy retains cancellation ownership and screenshot request is unchanged`() {
+    @Test fun `screenshots and gestures share the target display and stale copies are discarded`() {
         val capture = service.substringAfter("private suspend fun captureAccessibilityScreenshot():")
             .substringBefore("private fun refreshAccessibilityConnectionState")
         assertTrue(capture.contains("ensureRunnerWorkCurrent()"))
         assertTrue(capture.contains("withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS)"))
-        assertTrue(capture.contains("Display.DEFAULT_DISPLAY,\n                    mainExecutor,"))
+        assertTrue(capture.contains("val displayId = overlayDisplay.id"))
+        assertTrue(capture.contains("takeScreenshot(\n                    displayId,\n                    mainExecutor,"))
+        assertTrue(capture.contains("displayGeneration != overlayDisplay.generation"))
+        assertTrue(service.contains(".setDisplayId(overlayDisplay.id)"))
         assertTrue(capture.contains("cont.isActive && admitted === activeRunnerContext()"))
         assertTrue(capture.contains("cont.resume(converted, onCancellation = { _, value, _ -> value?.recycle() })"))
         assertTrue(capture.contains("converted?.recycle()\n                                cont.cancel("))
         assertEquals(1, Regex("takeScreenshot\\(").findAll(capture).count())
     }
 
-    @Test fun `dark frame remains a qualified diagnostic and does not reject or retry`() {
+    @Test fun `reporting remains diagnostic only and retry uses the paced capture loop`() {
         val report = service.substringAfter("private fun reportBlankAccessibilityFrameIfNeeded(")
-            .substringBefore("private fun hasVisiblePixels(")
-        assertTrue(report.contains("if (hasVisiblePixels(frame)) return"))
+            .substringBefore("private fun recordAccessibilityScreenshotAccessLost(")
+        assertTrue(report.contains("if (!samples.suspect) return"))
+        val paced = service.substringAfter("private suspend fun captureAccessibilityScreenshotPaced(")
+            .substringBefore("private suspend fun awaitAccessibilityScreenshotSlot(")
+        assertTrue(paced.contains("samples.retryOnce(overlayDisplay.id, userInitiated && isFgoForeground, captureAttempts)"))
+        assertTrue(paced.substringAfter("samples.retryOnce(").substringBefore("continue").contains("result.bitmap.recycle()"))
         assertTrue(report.contains("title = \"截图疑似全黑\""))
         assertTrue(report.contains("可能是游戏黑场"))
         assertTrue(report.contains("diagnosticEventStore.record("))

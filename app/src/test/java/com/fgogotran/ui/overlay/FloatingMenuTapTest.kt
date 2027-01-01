@@ -1,9 +1,12 @@
 package com.fgogotran.ui.overlay
 
+import android.content.Context
+import android.view.Display
 import android.view.WindowManager
 import com.fgogotran.crop.CropSelectionOverlay
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.diagnostic.DiagnosticEventStore
+import com.fgogotran.display.OverlayDisplay
 import com.fgogotran.overlay.TranslationOverlay
 import com.fgogotran.runner.FgoRunnerOverlay
 import com.fgogotran.speech.VoiceSubtitleOverlay
@@ -18,23 +21,53 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDisplayManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Exercise the shared tap handler and actual menu window lifecycle without starting a service. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class FloatingMenuTapTest {
-    @Test fun `only passive modes open the menu and no tap changes the story preference`() {
+    private fun createOverlay(display: OverlayDisplay, state: ScreenOcrWorkflowState): FgoRunnerOverlay {
         val app = RuntimeEnvironment.getApplication()
         val diagnostics = DiagnosticEventStore(app)
-        val state = ScreenOcrWorkflowState()
         val dao = Proxy.newProxyInstance(LocalGlossaryDao::class.java.classLoader,
             arrayOf(LocalGlossaryDao::class.java)) { _, method, _ -> error(method.name) } as LocalGlossaryDao
         val settings = SettingsRepository(app, dao)
-        val overlay = FgoRunnerOverlay(app, CropSelectionOverlay(app), settings,
-            state, diagnostics, TranslationOverlay(app, diagnostics), VoiceSubtitleOverlay(app, settings))
+        return FgoRunnerOverlay(app, CropSelectionOverlay(app, display), settings,
+            state, diagnostics, TranslationOverlay(app, diagnostics, display),
+            VoiceSubtitleOverlay(app, settings, display), display)
+    }
+
+    @Test fun `window context follows game display and stops observing on destroy`() {
+        val display = OverlayDisplay(RuntimeEnvironment.getApplication())
+        val overlay = createOverlay(display, ScreenOcrWorkflowState())
+        val context = FgoRunnerOverlay::class.java.getDeclaredField("context").apply { isAccessible = true }
+        val manager = FgoRunnerOverlay::class.java.getDeclaredField("windowManager").apply { isAccessible = true }
+        val gameDisplay = ShadowDisplayManager.addDisplay("w1280dp-h720dp-land-mdpi")
+        try {
+            overlay.init({}, {})
+            assertTrue(display.select(gameDisplay))
+            assertEquals(gameDisplay, (context.get(overlay) as Context).display?.displayId)
+            assertTrue(display.select(Display.DEFAULT_DISPLAY))
+            assertEquals(Display.DEFAULT_DISPLAY, (context.get(overlay) as Context).display?.displayId)
+            assertFalse(overlay.isShowing())
+            overlay.destroy()
+            assertTrue(display.select(gameDisplay))
+            assertNull(manager.get(overlay))
+        } finally {
+            overlay.destroy()
+            ShadowDisplayManager.removeDisplay(gameDisplay)
+        }
+    }
+
+    @Test fun `only passive modes open the menu and no tap changes the story preference`() {
+        val state = ScreenOcrWorkflowState()
+        val overlay = createOverlay(OverlayDisplay(RuntimeEnvironment.getApplication()), state)
         var windows = 0
         val wm = Proxy.newProxyInstance(WindowManager::class.java.classLoader,
             arrayOf(WindowManager::class.java)) { _, method, _ ->

@@ -238,7 +238,7 @@ jp_name	cn_name	en_name	en_components	gender	aliases
 清少納言	清少纳言	Sei Shounagon		女性	
 オデュッセウス	奥德修斯	Odysseus		男性	
 ディオスクロイ	狄俄斯库里	Dioscuri		性別不明	
-カイニス	凯妮斯	Caenis		性別不明
+カイニス	凯妮斯	Caenis		性別不明	
 ロムルス＝クィリヌス	罗穆路斯·奎里努斯	Romulus=Quirinus	ロムルス=Romulus;クィリヌス=Quirinus	性別不明	ロムルス=クィリヌス
 ボイジャー	旅行者	Voyager		男性	
 鬼女紅葉	鬼女红叶	Kijyo Koyo		女性	
@@ -503,7 +503,7 @@ ORT	ORT	ORT
 デイビット・ゼム・ヴォイド	戴比特·泽姆·沃伊德	Daybit Sem Void		男性	デイビットゼムヴォイド,デイビット·ゼム·ヴォイド
 エキドナ	厄喀德那	Echidna		女性	
 ゴルドルフ・ムジーク	戈尔德鲁夫·穆吉克	Goredolf Musik		男性	ゴルドルフムジーク,ゴルドルフ·ムジーク
-芥ヒナコ	芥雏子	Hinako Akuta		女性	
+芥ヒナコ	芥雏子	Akuta Hinako		女性	
 キリシュタリア・ヴォーダイム	基尔什塔利亚·沃戴姆	Kirschtaria Wodime		男性	キリシュタリアヴォーダイム,キリシュタリア·ヴォーダイム
 カドック・ゼムルプス	卡多克·泽姆露普斯	Kadoc Zemlupus		男性	カドックゼムルプス,カドック·ゼムルプス
 ロマニ・アーキマン	罗玛尼·阿其曼	Romani Archaman		男性	ロマニアーキマン,ロマニ·アーキマン
@@ -567,7 +567,7 @@ ORT	ORT	ORT
 カヴァスⅡ世	卡瓦斯Ⅱ世	Cavall II			カヴァスII世,カヴァスI世,カヴァス11世,カヴァス1世
 ラニ=B	拉妮-B	Rani=B	ラニ=Rani	女性	ラニB
 Dr.ロマン	Dr.罗曼	Dr. Roman		男性	
-藤丸立香	藤丸立香	Ritsuka Fujimaru			ふじまるりつか
+藤丸立香	藤丸立香	Fujimaru Ritsuka			ふじまるりつか
 カレイドスコープ	宝石翁	Kaleidoscope		男性	
 キシュア・ゼルレッチ・シュバインオーグ	基修亚·泽尔里奇·修拜因奥古	Kischur Zelretch Schweinorg		男性	
 ドクター	医生	Doctor		男性	
@@ -617,7 +617,7 @@ Dr.ロマン	Dr.罗曼	Dr. Roman		男性
 オルガ·カルデアス	奥尔加·迦勒底亚斯	Olga Chaldeas		女性	オルガカルデアス
 グリム	格里姆	Grimr		男性	
 賢人グリム	贤人格里姆	Sage Grimr		男性	
-"	ゴッフ"	戈夫	Goff		男性	
+ゴッフ	戈夫	Goff		男性	
 アーシャ	阿夏	Asha		女性	
 ハサン・サッバーハ	哈桑·萨巴赫	Hassan-i Sabbah		男性	
 シドラ・アズライール	惜德拉·亚兹拉尔	Sidra Azrael		男性	
@@ -665,7 +665,7 @@ Dr.ロマン	Dr.罗曼	Dr. Roman		男性
 マスター	御主	Master			ますたー
 AAA	AAA	AAA		女性	
 ワクチャン	瓦克昌	Wak Chan		男性	
-小笠原カヤ	小笠原香耶	Kaya Ogasawara		女性	小笠原香耶
+小笠原カヤ	小笠原香耶	Ogasawara Kaya		女性	小笠原香耶
 カヤ	香耶	Kaya		女性	
 マッさん	小御	Massan			
 マスPさん	御P	MasP			
@@ -679,16 +679,16 @@ AAA	AAA	AAA		女性
 キリエ	基列	Kyrie		女性	
 折田さん	折田同学	Oruta		女性	
 アルクェイド・ブリュンスタッド	爱尔奎特·布伦史塔德	Arcueid Brunestud		女性	アルクェイドブリュンスタッド
-シエル	希耶尔	Ciel		女性
-イリヤ	伊莉雅	Illya		女性
-望月千代女	望月千代女	Mochizuki Chiyome		女性
-クリュティエ	克吕提厄	Clytie		女性
+シエル	希耶尔	Ciel		女性	
+イリヤ	伊莉雅	Illya		女性	
+望月千代女	望月千代女	Mochizuki Chiyome		女性	
+クリュティエ	克吕提厄	Clytie		女性	
 クリュティエ＝ヴァン・ゴッホ	克吕提厄·梵高	Clytie van Gogh	クリュティエ=Clytie	女性	クリュティエヴァンゴッホ
 ルヴィアゼリッタ・エーデルフェルト	露维亚瑟琳塔·艾德费尔特	Luviagelita Edelfelt		女性	ルヴィアゼリッタエーデルフェルト
-遠坂凛	远坂凛	Rin Tohsaka		女性	遠坂 凛
-間桐桜	间桐樱	Sakura Matou		女性	間桐 桜
-衛宮士郎	卫宫士郎	Shirou Emiya		男性	衛宮 士郎
-衛宮切嗣	卫宫切嗣	Kiritsugu Emiya		男性	衛宮 切嗣
+遠坂凛	远坂凛	Tohsaka Rin		女性	遠坂 凛
+間桐桜	间桐樱	Matou Sakura		女性	間桐 桜
+衛宮士郎	卫宫士郎	Emiya Shirou		男性	衛宮 士郎
+衛宮切嗣	卫宫切嗣	Emiya Kiritsugu		男性	衛宮 切嗣
 なぎこ	诺子	Nagiko		女性	
 ナゴン	纳言	Nagon		女性	
 松永弾正	松永弹正	Matsunaga Danjō		女性	
@@ -696,13 +696,14 @@ AAA	AAA	AAA		女性
 駒姫	驹姬	Komahime		女性	
 カッツ	阿胜	Kattsu		男性	
 煉獄	炼狱	Rengoku			
-ノブナガ・オーディ・エタニティ	信长·奥迪·永恒	"	Nobunaga Odi Eternity"		女性	
+ノブナガ・オーディ・エタニティ	信长·奥迪·永恒	Nobunaga Odi Eternity		女性	
 ダイナマイト利休	炸药利休	Dynamite Rikyu		女性	
 キューティ駒	可爱驹	Cutie Koma		女性	
 久坂玄瑞	久坂玄瑞	Kusaka Genzui		男性	
 三好長慶	三好长庆	Miyoshi Nagayoshi		男性	
 お竜さん	阿龙小姐	Oryou		女性	
-オルト	"	ORT"	"	ORT"			
+オルト	ORT	ORT			
 スクルド	诗蔻蒂	Skuld		女性	
 ノルン	诺伦	Norn		女性	
 小マッキー	小马奇	Lil' Macky		男性	
+蒼崎橙子	苍崎橙子	Aozaki Touko		女性	

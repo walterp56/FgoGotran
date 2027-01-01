@@ -1,5 +1,6 @@
 package com.fgogotran.runner
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,7 +15,6 @@ import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.Display
 import androidx.core.app.ServiceCompat
 import android.os.Build
 import androidx.compose.runtime.State
@@ -28,6 +28,7 @@ import com.fgogotran.accessibility.FgoAccessibilityService
 import com.fgogotran.data.SettingsRepository
 import com.fgogotran.diagnostic.DiagnosticBreadcrumbs
 import com.fgogotran.diagnostic.DiagnosticEventStore
+import com.fgogotran.display.OverlayDisplay
 import com.fgogotran.localization.AppLanguageManager
 import com.fgogotran.speech.RealtimeVoiceTranslationController
 import com.fgogotran.speech.RealtimeVoiceTranslationState
@@ -52,6 +53,7 @@ import javax.inject.Inject
 class FgoRunnerService : Service() {
 
     @Inject lateinit var overlay: FgoRunnerOverlay
+    @Inject lateinit var overlayDisplay: OverlayDisplay
     @Inject lateinit var glossaryUpdateManager: GlossaryUpdateManager
     @Inject lateinit var translationAssetUpdateManager: TranslationAssetUpdateManager
     @Inject lateinit var voiceDataUpdateManager: VoiceDataUpdateManager
@@ -80,9 +82,9 @@ class FgoRunnerService : Service() {
         override fun onDisplayAdded(displayId: Int) = Unit
         override fun onDisplayRemoved(displayId: Int) = Unit
         override fun onDisplayChanged(displayId: Int) {
-            if (displayId != Display.DEFAULT_DISPLAY) return
+            if (displayId != overlayDisplay.id) return
             mainHandler.post {
-                if (!ownsActiveSession()) return@post
+                if (!ownsActiveSession() || displayId != overlayDisplay.id) return@post
                 realtimeVoiceTranslationController.onDisplayChanged()
             }
         }
@@ -107,6 +109,11 @@ class FgoRunnerService : Service() {
             ) {
                 FgoLogger.warn("FgoRunner", "Runner start skipped: accessibility service not connected")
                 return
+            }
+            // Seed the first window from the tapped activity. A newer foreground event
+            // must win if the user switches to FGO before onCreate runs.
+            if (Build.VERSION.SDK_INT >= 33 && context is Activity && context.hasWindowFocus()) {
+                context.display?.let { FgoAccessibilityService.instance?.overlayDisplay?.select(it.displayId) }
             }
             val intent = Intent(context, FgoRunnerService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

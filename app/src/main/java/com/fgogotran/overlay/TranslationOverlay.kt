@@ -16,6 +16,7 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.ImageView
 import com.fgogotran.diagnostic.DiagnosticEventStore
+import com.fgogotran.display.OverlayDisplay
 import com.fgogotran.story.StoryTapHandoff
 import com.fgogotran.util.FgoLogger
 import com.fgogotran.util.observeResponse
@@ -43,8 +44,11 @@ import kotlinx.coroutines.delay
 @Singleton
 class TranslationOverlay @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val diagnosticEventStore: DiagnosticEventStore
+    private val diagnosticEventStore: DiagnosticEventStore,
+    private val display: OverlayDisplay
 ) {
+    private var stopObservingDisplay: (() -> Unit)? = null
+    private var overlayContext: Context = context
     private var windowManager: WindowManager? = null
     private var overlayView: DialoguePlaybackView? = null
     internal val timingView: View? get() = overlayView
@@ -154,13 +158,22 @@ class TranslationOverlay @Inject constructor(
         this.screenHeight = screenHeight
         this.onOverlayTap = onOverlayTap
         this.onOverlayTouch = onOverlayTouch
-        // Must use the service context — Application context has no valid window token
-        windowManager = serviceContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        stopObservingDisplay?.invoke()
+        bindDisplay(serviceContext)
+        stopObservingDisplay = display.observe { bindDisplay(serviceContext) }
         if (!callbacksRegistered) {
             context.registerComponentCallbacks(componentCallbacks)
             callbacksRegistered = true
         }
         FgoLogger.info(tag, "Overlay initialized: ${screenWidth}x${screenHeight}")
+    }
+
+    private fun bindDisplay(serviceContext: Context) {
+        // Even equally sized displays must not share a retained bitmap or touch target.
+        if (windowManager != null) hideAll()
+        windowManager = null
+        overlayContext = display.windowContext(serviceContext, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        windowManager = overlayContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     }
 
     /** Displays a current-sized rendered bitmap, reusing the native window when possible. */
@@ -209,7 +222,7 @@ class TranslationOverlay @Inject constructor(
                 val eligible = choiceDownIndex >= 0 && !StoryTapHandoff.isControlTap(
                     event.rawX, event.rawY, screenWidth, screenHeight)
                 choiceTapGate.down(renderGeneration, event.rawX, event.rawY,
-                    ViewConfiguration.get(context).scaledTouchSlop.toFloat(), eligible)
+                    ViewConfiguration.get(overlayContext).scaledTouchSlop.toFloat(), eligible)
             }
             MotionEvent.ACTION_MOVE -> choiceTapGate.move(event.rawX, event.rawY)
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
@@ -323,15 +336,15 @@ class TranslationOverlay @Inject constructor(
             return
         }
 
-        val imageView = DialoguePlaybackView(context).apply {
+        val imageView = DialoguePlaybackView(overlayContext).apply {
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateFloatingHandleGestureExclusion() }
             setImageBitmap(bitmap)
             visibility = if (historyHidden) View.GONE else View.VISIBLE
             alpha = if (historyHidden) 0f else 1f
             scaleType = ImageView.ScaleType.FIT_XY
-            setOnTouchListener { _, event ->
+            setOnTouchListener { target, event ->
                 // A queued event from the old input target must not replay through a menu or LOG.
-                if (controlsVisible || historyHidden) return@setOnTouchListener true
+                if (target !== overlayView || controlsVisible || historyHidden) return@setOnTouchListener true
                 if (onOverlayTouch?.invoke(event) == true) {
                     choiceTapGate.cancel()
                     pendingChoiceTap = null
@@ -549,6 +562,8 @@ class TranslationOverlay @Inject constructor(
 
     /** Removes all overlays and releases the WindowManager reference. */
     fun destroy() {
+        stopObservingDisplay?.invoke()
+        stopObservingDisplay = null
         if (callbacksRegistered) {
             context.unregisterComponentCallbacks(componentCallbacks)
             callbacksRegistered = false
@@ -559,6 +574,7 @@ class TranslationOverlay @Inject constructor(
         onOverlayTouch = null
         floatingHandleBounds = null
         windowManager = null
+        overlayContext = context
         FgoLogger.info(tag, "Overlay destroyed")
     }
 }

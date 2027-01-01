@@ -3,9 +3,11 @@ package com.fgogotran.battle
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.WindowManager
 import com.fgogotran.analytics.AppAnalytics
 import com.fgogotran.analytics.AnalyticsUsageOrigin
 import com.fgogotran.data.SettingsRepository
+import com.fgogotran.display.OverlayDisplay
 import com.fgogotran.ocr.OcrEngine
 import com.fgogotran.subtitle.ScreenOcrWorkflowState
 import com.fgogotran.overlay.FgoReferenceRect
@@ -37,7 +39,8 @@ class BattleSubtitleController @Inject constructor(
     private val ocr: OcrEngine,
     private val translator: Translator,
     private val ocrWorkflowState: ScreenOcrWorkflowState,
-    private val appAnalytics: AppAnalytics
+    private val appAnalytics: AppAnalytics,
+    private val overlayDisplay: OverlayDisplay
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val subtitles = BattleSubtitleTracker()
@@ -48,6 +51,7 @@ class BattleSubtitleController @Inject constructor(
     private val history = mutableMapOf<Long, BattleHistoryReservation>()
 
     private var overlay: BattleSubtitleOverlay? = null
+    private var stopObservingDisplay: (() -> Unit)? = null
     private var generation = 0L
     private var sessionGeneration = 0L
     private var screenWidth = 0
@@ -58,7 +62,16 @@ class BattleSubtitleController @Inject constructor(
         get() = 120L
 
     fun init(context: Context) {
-        overlay = BattleSubtitleOverlay(context)
+        stopObservingDisplay?.invoke()
+        fun bindWindow() {
+            overlay?.destroy()
+            overlay = runCatching {
+                val target = overlayDisplay.windowContext(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+                BattleSubtitleOverlay(target)
+            }.onFailure { FgoLogger.warn("BattleSubtitle", "Cannot bind subtitle window", it) }.getOrNull()
+        }
+        stopObservingDisplay = overlayDisplay.observe(::bindWindow)
+        bindWindow()
     }
 
     fun resume() {
@@ -413,6 +426,8 @@ class BattleSubtitleController @Inject constructor(
     }
 
     fun destroy() {
+        stopObservingDisplay?.invoke()
+        stopObservingDisplay = null
         reset()
         overlay?.destroy()
         overlay = null

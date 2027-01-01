@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import com.fgogotran.display.OverlayDisplay
 import com.fgogotran.overlay.FgoViewportLayout
 import com.fgogotran.util.FgoLogger
 import com.fgogotran.util.overlayType
@@ -24,8 +25,10 @@ import kotlin.math.roundToInt
 
 @Singleton
 class CropSelectionOverlay @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val display: OverlayDisplay
 ) {
+    private var stopObservingDisplay: (() -> Unit)? = null
     private var windowManager: WindowManager? = null
     private var selectionView: CropSelectionView? = null
     private val tag = "CropSelection"
@@ -49,19 +52,19 @@ class CropSelectionOverlay @Inject constructor(
         }
 
     fun show() {
-        val wm = windowManager
-            ?: (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
-                .also { windowManager = it }
         if (selectionView != null) return
-
-        val bounds = wm.currentWindowMetrics.bounds
-        selectionView = CropSelectionView(context).apply {
-            setScreenSize(bounds.width(), bounds.height())
-        }
         try {
-            wm.addView(selectionView, layoutParams)
+            val windowContext = display.windowContext(context, overlayType)
+            val wm = windowContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val bounds = wm.currentWindowMetrics.bounds
+            val view = CropSelectionView(windowContext).apply {
+                setScreenSize(bounds.width(), bounds.height())
+            }
+            wm.addView(view, layoutParams)
+            windowManager = wm
+            selectionView = view
+            stopObservingDisplay = display.observe(::hide)
         } catch (e: Exception) {
-            selectionView = null
             FgoLogger.warn(tag, "Failed to show crop selector", e)
             return
         }
@@ -69,6 +72,8 @@ class CropSelectionOverlay @Inject constructor(
     }
 
     fun hide() {
+        stopObservingDisplay?.invoke()
+        stopObservingDisplay = null
         val wm = windowManager
         selectionView?.let { view ->
             try {
@@ -78,6 +83,7 @@ class CropSelectionOverlay @Inject constructor(
             }
         }
         selectionView = null
+        windowManager = null
     }
 
     fun selectedBounds(): Rect? {

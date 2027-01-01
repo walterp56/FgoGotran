@@ -8,6 +8,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowMetrics
 import com.fgogotran.diagnostic.DiagnosticEventStore
+import com.fgogotran.display.OverlayDisplay
 import com.fgogotran.translation.TranslationTrigger
 import java.lang.reflect.Proxy
 import org.junit.runner.RunWith
@@ -15,6 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDisplayManager
 import kotlin.test.*
 
 /** Exercise actual overlay transitions/flags against a recording WindowManager, without a device. */
@@ -24,7 +26,8 @@ import kotlin.test.*
 class TranslationOverlayControlsTest {
     private class Harness : AutoCloseable {
         val app=RuntimeEnvironment.getApplication()
-        val overlay=TranslationOverlay(app,DiagnosticEventStore(app))
+        val display = OverlayDisplay(app)
+        val overlay=TranslationOverlay(app,DiagnosticEventStore(app),display)
         val bitmap=Bitmap.createBitmap(320,240,Bitmap.Config.ARGB_8888)
         var view:View?=null
         private val wm=Proxy.newProxyInstance(WindowManager::class.java.classLoader,
@@ -43,6 +46,9 @@ class TranslationOverlayControlsTest {
         } as WindowManager
         init {
             overlay.init(app,320,240,{ _,_ -> })
+            useRecordingManager()
+        }
+        fun useRecordingManager() {
             TranslationOverlay::class.java.getDeclaredField("windowManager").apply { isAccessible=true }.set(overlay,wm)
         }
         fun show()=overlay.showTranslatedImage(bitmap)
@@ -54,6 +60,29 @@ class TranslationOverlayControlsTest {
         override fun close() {
             overlay.destroy()
             if(!bitmap.isRecycled)bitmap.recycle()
+        }
+    }
+
+    @Test fun `changing display discards the old window and capture-retained image`() {
+        Harness().use { h ->
+            h.show()
+            h.overlay.hideForCapture()
+            assertNotNull(h.view)
+            val gameDisplay = ShadowDisplayManager.addDisplay("w320dp-h240dp-mdpi")
+            try {
+                assertTrue(h.display.select(gameDisplay))
+                assertNull(h.view)
+                // Keep the original geometry so a size mismatch cannot mask a stale frame.
+                h.useRecordingManager()
+                h.overlay.restoreAfterCapture()
+                assertFalse(h.overlay.isShowing())
+                assertNull(h.overlay.timingView)
+                h.show()
+                assertTrue(h.overlay.isShowing())
+                assertEquals(gameDisplay, h.overlay.timingView?.context?.display?.displayId)
+            } finally {
+                ShadowDisplayManager.removeDisplay(gameDisplay)
+            }
         }
     }
 

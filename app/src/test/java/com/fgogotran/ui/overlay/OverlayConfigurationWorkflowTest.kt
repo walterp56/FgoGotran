@@ -165,9 +165,9 @@ class OverlayConfigurationWorkflowTest {
         val voice = source("speech/VoiceSubtitleOverlay.kt")
         assertTrue(voice.contains("override fun onConfigurationChanged(newConfig: Configuration) = onDisplayChanged()"))
         assertTrue(function(voice, "ensureView").contains("windowContext.registerComponentCallbacks(componentCallbacks)"))
-        assertTrue(function(voice, "destroy").contains("windowContext.unregisterComponentCallbacks(componentCallbacks)"))
-        assertTrue(voice.contains("private val windowContext: Context by lazy"))
-        assertTrue(voice.contains("private val windowManager by lazy { windowContext.getSystemService(WindowManager::class.java) }"))
+        assertTrue(function(voice, "detachWindow").contains("windowContext.unregisterComponentCallbacks(componentCallbacks)"))
+        assertTrue(function(voice, "destroy").contains("detachWindow()"))
+        assertTrue(voice.contains("private val windowManager get() = windowContext.getSystemService(WindowManager::class.java)"))
         assertTrue(voice.contains(".createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)"))
         assertTrue(function(voice, "ensureView").contains("TextView(captionContext)"))
         assertTrue(function(voice, "dp").contains("windowContext.resources.displayMetrics.density"))
@@ -182,6 +182,36 @@ class OverlayConfigurationWorkflowTest {
             for (work in listOf("requestTranslation(", "requestManualTranslation(", "recognize(", "speak(", "start(")) {
                 assertFalse(callback.contains(work), "$path: $work")
             }
+        }
+    }
+
+    @Test
+    fun `moving to another display retires captions without restarting live audio`() {
+        val voice = source("speech/VoiceSubtitleOverlay.kt")
+        val create = function(voice, "ensureView")
+        assertTrue(create.contains("overlayDisplay.observe(::detachWindow)"))
+        assertTrue(create.contains(".getDisplay(overlayDisplay.id)"))
+        assertTrue(create.contains("boundWindowContext = captionContext"))
+        assertTrue(function(voice, "show").contains("if (ownerDisplay != overlayDisplay.generation) return@post"))
+        val detach = function(voice, "detachWindow")
+        val removal = detach.indexOf("windowManager.removeViewImmediate(view)")
+        assertTrue(removal >= 0 && removal < detach.indexOf("boundWindowContext = null"))
+        assertFalse(detach.contains("active.set("))
+        assertTrue(function(voice, "destroy").contains("stopObservingDisplay?.invoke()"))
+        val service = source("accessibility/FgoAccessibilityService.kt")
+        val onDisplayChanged = service
+            .substringAfter("overlayDisplay.observe {").substringBefore("battleSubtitles.init(")
+        assertTrue(onDisplayChanged.contains("clearPreviousTarget()"))
+        val clear = function(service, "clearPreviousTarget")
+        assertTrue(clear.contains("resetSubtitles: Boolean = true"))
+        assertTrue(clear.contains("stopSubtitleMonitoring(resetSession = resetSubtitles)"))
+        for (path in listOf("battle/BattleSubtitleController.kt", "dialoguesubtitle/DialogueSubtitleController.kt")) {
+            val controller = source(path)
+            val init = function(controller, "init")
+            assertTrue(init.contains("overlayDisplay.observe(::bindWindow)"), path)
+            assertTrue(init.contains("overlay?.destroy()"), path)
+            assertTrue(init.contains("overlayDisplay.windowContext(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)"), path)
+            assertTrue(function(controller, "destroy").contains("stopObservingDisplay?.invoke()"), path)
         }
     }
 

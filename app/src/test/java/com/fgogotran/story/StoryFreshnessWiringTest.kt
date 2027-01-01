@@ -35,7 +35,7 @@ class StoryFreshnessWiringTest {
     @Test
     fun `capture time is request local and starts after a successful screenshot before OCR`() {
         val screen = function("processScreen")
-        val capture = screen.indexOf("screenshot = takeScreenshotCompat(timingLabel = mode.name)")
+        val capture = screen.indexOf("screenshot = takeScreenshotCompat(timingLabel = mode.name, userInitiated = mode.userInitiated)")
         val success = screen.indexOf("val source = screenshot")
         val timestamp = screen.indexOf("val sourceCapturedAtElapsedMs = SystemClock.elapsedRealtime()")
         val frame = screen.indexOf("val frame = StoryFramePixels(source.framePixels())")
