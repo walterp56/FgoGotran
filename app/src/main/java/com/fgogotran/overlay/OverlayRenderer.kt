@@ -89,12 +89,9 @@ class OverlayRenderer @Inject constructor(
          * FGO's story ink, used when the colour sampler could not measure the line.
          *
          * Each story line is a 247 -> 188 vertical gradient in the game; dialogue, names and
-         * choice plates share it, so one flat fill at its mean (218) matches all three.
+         * choice plates share it, with a mean of 218.
          */
         private val FGO_TEXT_COLOR = Color.rgb(218, 218, 218)
-        /** Vertical silver sheen measured on native FGO neutral choice text (mean = 218). */
-        private val CHOICE_GRADIENT_TOP = Color.rgb(245, 245, 245)
-        private val CHOICE_GRADIENT_BOTTOM = Color.rgb(191, 191, 191)
         private val ORIGINAL_TEXT_COLOR = Color.rgb(80, 235, 235)
         private const val CHOICE_REFERENCE_WIDTH = 1470f
         private const val CHOICE_REFERENCE_HEIGHT = 135f
@@ -235,8 +232,8 @@ class OverlayRenderer @Inject constructor(
                 originalInstruction.showAnnotations))
             textPaint.typeface = FgoTypefaceProvider.storyTypeface(context, instruction.targetLocale)
             when (instruction.region.region) {
-                TextRegion.DIALOGUE_BOX -> renderDialogueBox(reusableCanvas, textPaint, instruction, panels, dialogueBounds)
-                TextRegion.NAME_LABEL -> renderNameLabel(reusableCanvas, textPaint, instruction)
+                TextRegion.DIALOGUE_BOX -> renderDialogueBox(bitmap, reusableCanvas, textPaint, instruction, panels, dialogueBounds)
+                TextRegion.NAME_LABEL -> renderNameLabel(bitmap, reusableCanvas, textPaint, instruction)
                 TextRegion.CHOICE_BUTTON -> renderChoiceButton(reusableCanvas, textPaint, instruction, choices)
             }
         }
@@ -289,6 +286,7 @@ class OverlayRenderer @Inject constructor(
      * Renders the dialogue box: clears the area, then paints multi-line CN text.
      */
     private fun renderDialogueBox(
+        source: Bitmap,
         canvas: Canvas,
         paint: Paint,
         instruction: RenderInstruction,
@@ -296,7 +294,7 @@ class OverlayRenderer @Inject constructor(
         dialogueBounds: MutableList<Rect>? = null
     ) {
         if (instruction.shouldRenderOriginalText()) {
-            renderBilingualDialogueBox(canvas, paint, instruction, panels, dialogueBounds)
+            renderBilingualDialogueBox(source, canvas, paint, instruction, panels, dialogueBounds)
             return
         }
 
@@ -306,8 +304,23 @@ class OverlayRenderer @Inject constructor(
         val layout = layoutDialogueText(instruction, paint, scale) ?: return
         // Add upper background/clip headroom after fitting so fonts, wrapping and baselines
         // remain exactly those of the existing single-language row plan.
+        val panelBox = RectF(instruction.region.boundingBox)
         val clearBox = DialogueRenderGeometry.withUpperHeadroom(layout.clearBox.toDialogueRect(),
-            RectF(instruction.region.boundingBox).toDialogueRect(), scale).toRectF()
+            panelBox.toDialogueRect(), scale).toRectF()
+        val candidateDrawBox = StoryBackgroundStyle.dialogueDrawBox(clearBox, panelBox, scale)
+        val viewportTop = FgoViewportLayout.viewportForScreen(canvas.width, canvas.height).top.toFloat()
+        val backgroundStyle = StoryBackgroundStyle.sampleDialogue(
+            source, candidateDrawBox, panelBox, viewportTop, scale
+        )
+        val drawBox: RectF
+        val opaqueCore: RectF
+        if (backgroundStyle is StoryBackgroundStyle.Dialogue.Adaptive) {
+            drawBox = candidateDrawBox
+            opaqueCore = clearBox
+        } else {
+            drawBox = clearBox
+            opaqueCore = clearBox
+        }
         FgoLogger.debug(
             tag,
             "Dialogue render lines: count=${layout.lines.size}, " +
@@ -317,24 +330,22 @@ class OverlayRenderer @Inject constructor(
         )
         FgoLogger.debug(
             tag,
-            "Dialogue render anchor: left=${clearBox.left.toInt()}, top=${clearBox.top.toInt()}, " +
-                "right=${clearBox.right.toInt()}, bottom=${clearBox.bottom.toInt()}, " +
+            "Dialogue render anchor: left=${drawBox.left.toInt()}, top=${drawBox.top.toInt()}, " +
+                "right=${drawBox.right.toInt()}, bottom=${drawBox.bottom.toInt()}, " +
                 "textLeft=${layout.textArea.left.toInt()}, textTop=${layout.textArea.top.toInt()}"
         )
-        canvas.drawRoundRect(
-            clearBox.left, clearBox.top,
-            clearBox.right, clearBox.bottom,
-            12f * scale, 12f * scale, dialogueClearPaint
+        StoryBackgroundStyle.drawDialogueBackground(
+            canvas, drawBox, opaqueCore, backgroundStyle, dialogueClearPaint, 12f * scale
         )
 
         val textArea = layout.textArea
         canvas.save()
-        canvas.clipRect(clearBox)
+        canvas.clipRect(drawBox)
         drawPlannedDialogueRows(canvas, paint, layout.plannedRows, textArea.left, textColor, layout.drawingScale)
         canvas.restore()
-        dialogueBounds?.add(Rect().also(clearBox::roundOut))
-        panels?.add(captureDialoguePlayback(clearBox, instruction.region.boundingBox, layout.plannedRows,
-            textArea.left, textColor, layout.drawingScale, paint, 12f * scale))
+        dialogueBounds?.add(Rect().also(drawBox::roundOut))
+        panels?.add(captureDialoguePlayback(drawBox, opaqueCore, backgroundStyle, instruction.region.boundingBox,
+            layout.plannedRows, textArea.left, textColor, layout.drawingScale, paint, 12f * scale))
     }
 
     private data class DialogueTextLayout(
@@ -358,6 +369,7 @@ class OverlayRenderer @Inject constructor(
 
     private data class BilingualDialogueTextLayout(
         val clearBox: RectF,
+        val panelBox: RectF,
         val textArea: RectF,
         val translationLines: List<String>,
         val originalLines: List<String>,
@@ -401,6 +413,7 @@ class OverlayRenderer @Inject constructor(
     )
 
     private fun renderBilingualDialogueBox(
+        source: Bitmap,
         canvas: Canvas,
         paint: Paint,
         instruction: RenderInstruction,
@@ -412,21 +425,34 @@ class OverlayRenderer @Inject constructor(
         val originalPaint = japaneseOriginalPaint(paint)
         val layout = layoutBilingualDialogueText(instruction, paint, originalPaint, scale) ?: return
 
-        canvas.drawRoundRect(
-            layout.clearBox.left, layout.clearBox.top,
-            layout.clearBox.right, layout.clearBox.bottom,
-            12f * scale, 12f * scale, dialogueClearPaint
+        val candidateDrawBox = StoryBackgroundStyle.dialogueDrawBox(layout.clearBox, layout.panelBox, scale)
+        val viewportTop = FgoViewportLayout.viewportForScreen(canvas.width, canvas.height).top.toFloat()
+        val backgroundStyle = StoryBackgroundStyle.sampleDialogue(
+            source, candidateDrawBox, layout.panelBox, viewportTop, scale
+        )
+        val drawBox: RectF
+        val opaqueCore: RectF
+        if (backgroundStyle is StoryBackgroundStyle.Dialogue.Adaptive) {
+            drawBox = candidateDrawBox
+            opaqueCore = layout.clearBox
+        } else {
+            drawBox = layout.clearBox
+            opaqueCore = layout.clearBox
+        }
+
+        StoryBackgroundStyle.drawDialogueBackground(
+            canvas, drawBox, opaqueCore, backgroundStyle, dialogueClearPaint, 12f * scale
         )
 
         canvas.save()
         // Bilingual ruby space stays available even on scenes without annotations.
-        canvas.clipRect(layout.clearBox)
+        canvas.clipRect(drawBox)
         drawPlannedDialogueRows(canvas, paint, layout.plannedRows, layout.textArea.left,
             textColor, layout.drawingScale, originalPaint)
         canvas.restore()
-        dialogueBounds?.add(Rect().also(layout.clearBox::roundOut))
-        panels?.add(captureDialoguePlayback(layout.clearBox, instruction.region.boundingBox, layout.plannedRows,
-            layout.textArea.left, textColor, layout.drawingScale, paint, 12f * scale, originalPaint))
+        dialogueBounds?.add(Rect().also(drawBox::roundOut))
+        panels?.add(captureDialoguePlayback(drawBox, opaqueCore, backgroundStyle, instruction.region.boundingBox,
+            layout.plannedRows, layout.textArea.left, textColor, layout.drawingScale, paint, 12f * scale, originalPaint))
     }
 
     private fun japaneseOriginalPaint(translationPaint: Paint): Paint = Paint(translationPaint).apply {
@@ -470,6 +496,7 @@ class OverlayRenderer @Inject constructor(
 
         return BilingualDialogueTextLayout(
             clearBox = coverPlannedRows(baseClearBox, fit.plannedRows, panelBox, fit.drawingScale),
+            panelBox = panelBox,
             textArea = textArea,
             translationLines = fit.translationLines,
             originalLines = fit.originalLines,
@@ -624,6 +651,7 @@ class OverlayRenderer @Inject constructor(
      * Renders the character name label with smaller text.
      */
     private fun renderNameLabel(
+        source: Bitmap,
         canvas: Canvas,
         paint: Paint,
         instruction: RenderInstruction
@@ -653,6 +681,7 @@ class OverlayRenderer @Inject constructor(
         }
         val detectedPlate = instruction.region.sourcePlateBounds ?: return
         val textLeft = box.left + NAME_TEXT_LEFT_INSET * scale
+        val measuredNameWidth = paint.measureRenderText(name)
         val basePlateRight = minOf(
             originalNameBounds.right + NAME_SOURCE_COVER_PAD * scale,
             detectedPlate.right.toFloat(),
@@ -661,7 +690,7 @@ class OverlayRenderer @Inject constructor(
         val plateRight = NameRenderGeometry.plateRight(
             basePlateRight = basePlateRight,
             textLeft = textLeft,
-            textWidth = paint.measureRenderText(name),
+            textWidth = measuredNameWidth,
             rightInset = NAME_TEXT_RIGHT_INSET * scale,
             maxRight = canvas.width.toFloat()
         )
@@ -671,10 +700,44 @@ class OverlayRenderer @Inject constructor(
         val plateLeft = box.left + NAME_PLATE_LEFT_INSET * scale
         if (plateRight <= textLeft + NAME_TEXT_RIGHT_INSET * scale) return
 
-        canvas.drawRoundRect(
-            plateLeft, box.top + 8f * scale,
-            plateRight, box.bottom - 8f * scale,
-            8f * scale, 8f * scale, nameClearPaint
+        val plateTop = box.top + 8f * scale
+        val plateBottom = box.bottom - 8f * scale
+        val nameplateStyle = StoryBackgroundStyle.sampleNameplate(
+            source = source,
+            plateLeft = plateLeft,
+            plateTop = plateTop,
+            plateRight = plateRight,
+            plateBottom = plateBottom,
+            detectedPlateRight = detectedPlate.right.toFloat(),
+            scale = scale
+        )
+        val drawRect: RectF
+        val opaqueCore: RectF
+        if (nameplateStyle is StoryBackgroundStyle.Nameplate.Adaptive) {
+            val drawRight = (plateRight + StoryBackgroundStyle.NAME_FEATHER_RIGHT_REF * scale)
+                .coerceAtMost(maxOf(plateRight, minOf(box.right.toFloat(), canvas.width.toFloat())))
+            val opaqueLeft = minOf(originalNameBounds.left - 3f * scale, textLeft - 2f * scale)
+                .coerceIn(plateLeft, plateRight)
+            val opaqueRight = maxOf(
+                originalNameBounds.right + NAME_SOURCE_COVER_PAD * scale,
+                textLeft + measuredNameWidth + 6f * scale
+            ).coerceIn(opaqueLeft, plateRight)
+            val verticalFeather = StoryBackgroundStyle.NAME_FEATHER_VERTICAL_REF * scale
+            val opaqueTop = (plateTop + verticalFeather).coerceAtMost((plateTop + plateBottom) * 0.5f)
+            val opaqueBottom = (plateBottom - verticalFeather).coerceAtLeast(opaqueTop)
+            drawRect = RectF(plateLeft, plateTop, drawRight, plateBottom)
+            opaqueCore = RectF(opaqueLeft, opaqueTop, opaqueRight, opaqueBottom)
+        } else {
+            drawRect = RectF(plateLeft, plateTop, plateRight, plateBottom)
+            opaqueCore = drawRect
+        }
+        StoryBackgroundStyle.drawNameplateBackground(
+            canvas = canvas,
+            drawRect = drawRect,
+            opaqueCore = opaqueCore,
+            style = nameplateStyle,
+            fallbackPaint = nameClearPaint,
+            scale = scale
         )
 
         // FGO draws the speaker name inset from the arrow-shaped leading edge.
@@ -696,10 +759,11 @@ class OverlayRenderer @Inject constructor(
             "Name plate: name=$name, box=$box, sourceName=$originalNameBounds, " +
                 "detectedPlate=${detectedPlate.flattenToString()}, " +
                 "plate=${plateLeft.toInt()}..${plateRight.toInt()}, " +
-                "textWidth=${paint.measureRenderText(name).toInt()}, " +
+                "textWidth=${measuredNameWidth.toInt()}, " +
                 "textSize=${paint.textSize.toInt()}, baseline=${nameBaseline.toInt()}"
         )
 
+        val resolvedTextColor = instruction.textColor ?: FGO_TEXT_COLOR
         canvas.save()
         canvas.clipRect(textArea)
         drawLines(
@@ -709,7 +773,8 @@ class OverlayRenderer @Inject constructor(
             x = textArea.left,
             firstBaseline = nameBaseline,
             lineHeight = paint.textSize,
-            textColor = instruction.textColor ?: FGO_TEXT_COLOR
+            textColor = resolvedTextColor,
+            verticalSilverGradient = resolvedTextColor == FGO_TEXT_COLOR
         )
         canvas.restore()
     }
@@ -1033,7 +1098,7 @@ class OverlayRenderer @Inject constructor(
                 textColor = run.color,
                 scale = scale,
                 rubyMode = rubyMode,
-                verticalChoiceGradient = !run.original && run.color == FGO_TEXT_COLOR
+                verticalSilverGradient = !run.original && run.color == FGO_TEXT_COLOR
             )
             run.annotations?.let { RubyTextPainter.drawPlanned(canvas, runPaint, it, run.color, scale) }
         }
@@ -1886,7 +1951,7 @@ class OverlayRenderer @Inject constructor(
         minimumRubyTop: Float? = null,
         rubyMode: RubyRenderText.Mode = RubyRenderText.Mode.ABOVE_BASE,
         rubyGap: Float = paint.textSize * RubyTextPainter.GAP_RATIO,
-        verticalChoiceGradient: Boolean = false
+        verticalSilverGradient: Boolean = false
     ) {
         val ruby = RubyRenderText.parse(text, rubyMode)
         paint.shader = null
@@ -1895,16 +1960,15 @@ class OverlayRenderer @Inject constructor(
         canvas.drawText(ruby.body, x, y, paint)
         paint.clearShadowLayer()
         paint.color = textColor
-        if (verticalChoiceGradient && paint.textSize > 0f) {
-            paint.shader = LinearGradient(
-                0f,
-                y - paint.textSize * 0.80f,
-                0f,
-                y + paint.textSize * 0.12f,
-                CHOICE_GRADIENT_TOP,
-                CHOICE_GRADIENT_BOTTOM,
-                Shader.TileMode.CLAMP
-            )
+        if (verticalSilverGradient && paint.textSize > 0f && ruby.body.isNotEmpty()) {
+            val ink = Rect()
+            paint.getTextBounds(ruby.body, 0, ruby.body.length, ink)
+            if (StoryBackgroundStyle.shouldApplyVerticalSilverGradient(
+                    y + ink.top, y + ink.bottom, y, paint.textSize
+                )
+            ) {
+                paint.shader = StoryBackgroundStyle.verticalSilverShader(y, paint.textSize)
+            }
         }
         canvas.drawText(ruby.body, x, y, paint)
         paint.shader = null
@@ -1917,29 +1981,32 @@ class OverlayRenderer @Inject constructor(
 
     /** Rasterize once in full-frame coordinates, then retain only the affected pixel rectangles. */
     private fun captureDialoguePlayback(
-        clearBox: RectF, hitBounds: Rect, rows: List<PlannedDialogueRow>, x: Float,
+        drawBox: RectF, opaqueCore: RectF, backgroundStyle: StoryBackgroundStyle.Dialogue,
+        hitBounds: Rect, rows: List<PlannedDialogueRow>, x: Float,
         textColor: Int, drawingScale: Float, sourcePaint: Paint, cornerRadius: Float,
         sourceOriginalPaint: Paint? = null
     ): DialoguePlaybackFrame.Panel {
-        val panelBounds = Rect().also(clearBox::roundOut)
+        val panelBounds = Rect().also(drawBox::roundOut)
         val allocated = mutableListOf<Bitmap>()
         val paint = Paint(sourcePaint)
         val originalPaint = sourceOriginalPaint?.let(::Paint) ?: paint
         fun layer(bounds: RectF, draw: (Canvas) -> Unit): DialoguePlaybackFrame.Layer {
             val clipped = RectF(bounds)
-            check(clipped.intersect(clearBox))
+            check(clipped.intersect(drawBox))
             val pixels = Rect().also(clipped::roundOut)
             val image = Bitmap.createBitmap(pixels.width().coerceAtLeast(1), pixels.height().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
             allocated += image
             val canvas = Canvas(image)
             canvas.translate(-pixels.left.toFloat(), -pixels.top.toFloat())
-            canvas.clipRect(clearBox)
+            canvas.clipRect(drawBox)
             draw(canvas)
             return DialoguePlaybackFrame.Layer(image, pixels.left, pixels.top)
         }
         try {
-            val blank = layer(clearBox) { canvas ->
-                canvas.drawRoundRect(clearBox, cornerRadius, cornerRadius, dialogueClearPaint)
+            val blank = layer(drawBox) { canvas ->
+                StoryBackgroundStyle.drawDialogueBackground(
+                    canvas, drawBox, opaqueCore, backgroundStyle, dialogueClearPaint, cornerRadius
+                )
             }
             fun captureRow(row: PlannedDialogueRow): DialoguePlaybackFrame.Row {
                 val rowPaint = if (row.original) originalPaint else paint
@@ -1980,10 +2047,20 @@ class OverlayRenderer @Inject constructor(
             val rowPaint = if (row.original) originalPaint else paint
             rowPaint.textSize = row.textSize
             rowPaint.color = if (row.original) ORIGINAL_TEXT_COLOR else translationColor
+            rowPaint.shader = null
             rowPaint.setShadowLayer(2f * drawingScale, shadowOffset * drawingScale, shadowOffset * drawingScale, Color.BLACK)
             canvas.drawText(row.body, x, row.baseline, rowPaint)
             rowPaint.clearShadowLayer()
+            if (!row.original &&
+                translationColor == FGO_TEXT_COLOR &&
+                StoryBackgroundStyle.shouldApplyVerticalSilverGradient(
+                    row.ink.top, row.ink.bottom, row.baseline, row.textSize
+                )
+            ) {
+                rowPaint.shader = StoryBackgroundStyle.verticalSilverShader(row.baseline, row.textSize)
+            }
             canvas.drawText(row.body, x, row.baseline, rowPaint)
+            rowPaint.shader = null
             RubyTextPainter.drawPlanned(canvas, rowPaint, row.ruby, rowPaint.color, drawingScale)
         }
     }
@@ -1997,13 +2074,25 @@ class OverlayRenderer @Inject constructor(
         lineHeight: Float,
         textColor: Int,
         minimumRubyTop: Float = canvas.clipBounds.top.toFloat(),
-        rubyMode: RubyRenderText.Mode = RubyRenderText.Mode.ABOVE_BASE
+        rubyMode: RubyRenderText.Mode = RubyRenderText.Mode.ABOVE_BASE,
+        verticalSilverGradient: Boolean = false
     ): Float {
         val scale = screenScale(canvas)
         var nextRubyTop = minimumRubyTop
         for ((index, line) in lines.withIndex()) {
             val y = firstBaseline + index * lineHeight
-            drawShadowedText(canvas, paint, line, x, y, textColor, scale, nextRubyTop, rubyMode)
+            drawShadowedText(
+                canvas = canvas,
+                paint = paint,
+                text = line,
+                x = x,
+                y = y,
+                textColor = textColor,
+                scale = scale,
+                minimumRubyTop = nextRubyTop,
+                rubyMode = rubyMode,
+                verticalSilverGradient = verticalSilverGradient
+            )
             nextRubyTop = RubyTextPainter.bodyBottom(paint, line, y, rubyMode) + scale
         }
         return nextRubyTop
