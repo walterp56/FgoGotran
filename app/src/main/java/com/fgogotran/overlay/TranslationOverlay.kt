@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -68,7 +69,12 @@ class TranslationOverlay @Inject constructor(
     private var pendingChoiceTap: ChoiceTap? = null
     internal var renderGeneration = 0L
         private set
-    internal data class ChoiceTap(val generation: Long, val selectedIndex: Int)
+    internal data class ChoiceTap(
+        val generation: Long,
+        val selectedIndex: Int,
+        val tapX: Float = Float.NaN,
+        val tapY: Float = Float.NaN
+    )
     private var onOverlayTap: ((Float, Float) -> Unit)? = null
     private var onOverlayTouch: ((MotionEvent) -> Boolean)? = null
     private var floatingHandleBounds: Rect? = null
@@ -251,7 +257,7 @@ class TranslationOverlay @Inject constructor(
                 pendingChoiceTap = if (choiceTapGate.up(renderGeneration, event.rawX, event.rawY) &&
                     renderedChoices.getOrNull(choiceDownIndex)?.hitBounds
                         ?.contains(event.rawX.toInt(), event.rawY.toInt()) == true
-                ) ChoiceTap(renderGeneration, choiceDownIndex) else null
+                ) ChoiceTap(renderGeneration, choiceDownIndex, event.rawX, event.rawY) else null
             }
         }
     }
@@ -268,8 +274,15 @@ class TranslationOverlay @Inject constructor(
         val bitmap = latestTranslatedBitmap ?: return null
         if (tap.generation != renderGeneration || !isOverlayShowing || controlsVisible || historyHidden ||
             tap.selectedIndex !in renderedChoices.indices || view.hasRetiredChoices()) return null
+        val tapPoint = if (tap.tapX.isFinite() && tap.tapY.isFinite()) {
+            val mappedX = if (screenWidth > 0) tap.tapX * bitmap.width / screenWidth else tap.tapX
+            val mappedY = if (screenHeight > 0) tap.tapY * bitmap.height / screenHeight else tap.tapY
+            PointF(mappedX, mappedY)
+        } else {
+            null
+        }
         val frame = try {
-            ChoiceExitFrame.capture(bitmap, renderedChoices, tap.selectedIndex)
+            ChoiceExitFrame.capture(bitmap, renderedChoices, tap.selectedIndex, tapPoint)
         } catch (e: Exception) {
             FgoLogger.warn(tag, "Could not retain choice patches; using existing tap handoff", e)
             return null

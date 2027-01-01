@@ -80,6 +80,12 @@ class ChoiceExitControllerTest {
         assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(390L, true, true))
         assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(440L, true, true))
         assertEquals(300L, ChoiceExitController.nextUpdateDelayMs(440L, false, true))
+        // With an active tap diamond burst, frames stay continuous from 0ms until DURATION_MS (360ms).
+        for (time in listOf(0L, 60L, 139L, 200L, 359L)) {
+            assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(time, false, true, hasTapEffect = true))
+        }
+        assertEquals(0L, ChoiceExitController.nextUpdateDelayMs(360L, false, true, hasTapEffect = true))
+        assertEquals(350L, ChoiceExitController.nextUpdateDelayMs(390L, false, true, hasTapEffect = true))
     }
 
     @Test fun `video calibrated fades lose opacity faster first and retire unselected rows first`() {

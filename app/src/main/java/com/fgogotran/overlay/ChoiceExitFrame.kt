@@ -4,8 +4,11 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
+import kotlin.math.roundToInt
 
 /** Hit geometry comes from the source panel; paint geometry comes from the renderer's fixed slot. */
 internal data class ChoiceRenderRegion(
@@ -23,9 +26,15 @@ internal class ChoiceExitFrame private constructor(
     val bounds: List<Rect>,
     private val layers: List<Layer>,
     private val selectedIndex: Int,
-    private var selectionPlan: ChoiceSelectionVisualPlan?
+    private var selectionPlan: ChoiceSelectionVisualPlan?,
+    private val tapEffect: ChoiceTapEffect?
 ) : AutoCloseable {
-    private class Layer(val bitmap: Bitmap, val destination: RectF, var plan: ChoiceSelectionVisualPlan?) {
+    private class Layer(
+        val bitmap: Bitmap,
+        val destination: RectF,
+        var plan: ChoiceSelectionVisualPlan?,
+        val outline: Path?
+    ) {
         var background: Bitmap? = null
         var backgroundAttempted = false
 
@@ -40,6 +49,7 @@ internal class ChoiceExitFrame private constructor(
     private var selectionLayers: ChoiceSelectionLayers? = null
     val hasUnselected: Boolean get() = layers.size > 1
     val hasSelectedEffect: Boolean get() = selectionPlan != null
+    val hasTapEffect: Boolean get() = tapEffect != null
 
     fun draw(canvas: Canvas, elapsedMs: Long, selectedColorFilter: ColorFilter? = null) {
         if (closed) return
@@ -85,6 +95,19 @@ internal class ChoiceExitFrame private constructor(
                 paint.colorFilter = null
             }
         }
+        val vfx = tapEffect
+        if (vfx != null && vfx.isActive(elapsedMs)) {
+            layers.forEachIndexed { index, layer ->
+                if (!vfx.intersects(layer.destination)) return@forEachIndexed
+                val plateAlpha = ChoiceExitController.backgroundAlpha(index == selectedIndex, elapsedMs)
+                if (plateAlpha <= 0) return@forEachIndexed
+                canvas.save()
+                if (layer.outline != null) canvas.clipPath(layer.outline)
+                else canvas.clipRect(layer.destination)
+                vfx.draw(canvas, elapsedMs, plateAlpha / 255f)
+                canvas.restore()
+            }
+        }
     }
 
     private fun releaseSelection() {
@@ -101,7 +124,12 @@ internal class ChoiceExitFrame private constructor(
     }
 
     companion object {
-        fun capture(bitmap: Bitmap, regions: List<ChoiceRenderRegion>, selectedIndex: Int): ChoiceExitFrame {
+        fun capture(
+            bitmap: Bitmap,
+            regions: List<ChoiceRenderRegion>,
+            selectedIndex: Int,
+            tapPoint: PointF? = null
+        ): ChoiceExitFrame {
             require(selectedIndex in regions.indices)
             val layers = ArrayList<Layer>(regions.size)
             val bounds = ArrayList<Rect>(regions.size)
@@ -110,12 +138,17 @@ internal class ChoiceExitFrame private constructor(
                     val box = Rect(region.paintBounds)
                     require(box.intersect(0, 0, bitmap.width, bitmap.height) && !box.isEmpty)
                     val patch = Bitmap.createBitmap(box.width(), box.height(), Bitmap.Config.ARGB_8888)
-                    layers += Layer(patch, RectF(box), region.selectionVisual)
+                    layers += Layer(patch, RectF(box), region.selectionVisual, region.selectionVisual?.copyOutline())
                     bounds += box
                     Canvas(patch).drawBitmap(bitmap, box, Rect(0, 0, patch.width, patch.height), null)
                 }
+                val tapEffect = tapPoint?.takeIf { it.x.isFinite() && it.y.isFinite() }?.let { point ->
+                    val scale = FgoViewportLayout.viewportScaleForScreen(bitmap.width, bitmap.height)
+                    val seed = point.x.roundToInt() * 31 + point.y.roundToInt()
+                    ChoiceTapEffect(point.x, point.y, scale, seed)
+                }
                 return ChoiceExitFrame(bitmap.width, bitmap.height, bounds, layers, selectedIndex,
-                    regions[selectedIndex].selectionVisual)
+                    regions[selectedIndex].selectionVisual, tapEffect)
             } catch (error: Throwable) {
                 layers.forEach { it.bitmap.recycle() }
                 throw error

@@ -63,8 +63,14 @@ internal object ChoiceExitController {
     }
 
     /** Zero requests a display frame; positive delays skip the static hold intervals. */
-    fun nextUpdateDelayMs(elapsedMs: Long, hasUnselected: Boolean, hasSelectedEffect: Boolean = false): Long? = when {
+    fun nextUpdateDelayMs(
+        elapsedMs: Long,
+        hasUnselected: Boolean,
+        hasSelectedEffect: Boolean = false,
+        hasTapEffect: Boolean = false
+    ): Long? = when {
         elapsedMs >= DURATION_MS -> null
+        hasTapEffect && elapsedMs < ChoiceTapEffect.DURATION_MS -> 0L
         (hasUnselected || hasSelectedEffect) && elapsedMs < UNSELECTED_HOLD_MS -> UNSELECTED_HOLD_MS - elapsedMs
         hasSelectedEffect && elapsedMs < SELECTION_END_MS -> 0L
         hasUnselected && elapsedMs < UNSELECTED_HOLD_MS + UNSELECTED_FADE_MS -> 0L

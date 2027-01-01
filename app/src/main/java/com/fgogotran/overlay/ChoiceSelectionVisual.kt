@@ -31,6 +31,9 @@ internal class ChoiceSelectionVisualPlan(
             )
         }
 
+    /** Defensive copy of the cleared inner plate outline for clipping overlays inside the bevel. */
+    fun copyOutline(): Path = Path(outline)
+
     /** Background-only cover for either row; no text rasterization or annotation planning. */
     fun captureBackground(bounds: Rect): Bitmap = captureLayer(bounds, drawBackground)
 

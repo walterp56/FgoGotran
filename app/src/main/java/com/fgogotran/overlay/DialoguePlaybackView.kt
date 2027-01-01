@@ -246,7 +246,12 @@ internal class DialoguePlaybackView(context: Context) : ImageView(context) {
         val frame = choiceExit ?: return
         val now = SystemClock.elapsedRealtime()
         val elapsed = (now - choiceExitStartedAt).coerceAtLeast(0L)
-        val wait = ChoiceExitController.nextUpdateDelayMs(elapsed, frame.hasUnselected, frame.hasSelectedEffect)
+        val wait = ChoiceExitController.nextUpdateDelayMs(
+            elapsed,
+            frame.hasUnselected,
+            frame.hasSelectedEffect,
+            frame.hasTapEffect
+        )
         if (wait == null) {
             finishChoiceExit(true)
             return
