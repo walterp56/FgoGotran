@@ -202,7 +202,9 @@ export async function fetchRemoteManifest(baseUrl, chapterId, fetchImpl = fetch)
       headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
       signal: AbortSignal.timeout(10_000),
     });
-    if (response.status === 404) return { manifest: null, ok: true, error: '' };
+    // S3/CloudFront returns 403 for a missing object when bucket listing is not
+    // public. Treat that as "no manifest" just like a direct 404.
+    if (response.status === 404 || response.status === 403) return { manifest: null, ok: true, error: '' };
     if (!response.ok) return { manifest: null, ok: false, error: `HTTP ${response.status} from ${url}` };
     const parsed = await response.json();
     validatePack(parsed);

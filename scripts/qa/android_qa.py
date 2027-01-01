@@ -110,15 +110,37 @@ def inspect_apk(path, variant, version, code):
     return dict(variant=variant, bytes=path.stat().st_size, sha256=sha.hexdigest(), signer=digest[0])
 
 
+def _failure_detail(stack):
+    lines = [line.strip() for line in stack.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    parts = [lines[0]]
+    for line in lines[1:5]:
+        if line.startswith("at "):
+            break
+        if line.startswith(("Reason:", "Expected", "Actual", "Caused by:")):
+            parts.append(line)
+    frame = next((line for line in lines if re.match(r"at\s+com\.fgogotran\.", line)), "")
+    if not frame:
+        frame = next((line for line in lines if line.startswith("at ")), "")
+    if frame:
+        parts.append(frame)
+    summary = re.sub(r"\s+", " ", " | ".join(parts)).strip()
+    return summary[:320] + ("…" if len(summary) > 320 else "")
+
+
 def parse_instrumentation(text, rc, expected):
-    fields, results, totals, finals = {}, {}, set(), []
+    fields, results, details, totals, finals = {}, {}, {}, set(), []
     codes = {"0": "PASS", "-1": "FAIL", "-2": "FAIL", "-3": "SKIPPED", "-4": "SKIPPED"}
     malformed = False
+    active_key = None
     for line in text.splitlines():
         if line.startswith("INSTRUMENTATION_STATUS: "):
             key, _, value = line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
             fields[key] = value.strip()
+            active_key = key
         elif line.startswith("INSTRUMENTATION_STATUS_CODE:"):
+            active_key = None
             code = line.split(":", 1)[1].strip()
             if "numtests" in fields:
                 totals.add(fields["numtests"])
@@ -128,12 +150,26 @@ def parse_instrumentation(text, rc, expected):
                     malformed = True
                 else:
                     results[key] = codes[code]
+                    if codes[code] == "FAIL":
+                        detail = _failure_detail(fields.get("stack", ""))
+                        if detail:
+                            details[key] = detail
             elif code != "1":
                 malformed = True
             fields = {}
         elif line.startswith("INSTRUMENTATION_CODE:"):
+            active_key = None
             finals.append(line.split(":", 1)[1].strip())
-    tests = [dict(id=k, status=results.get(k, "NOT RUN")) for k in sorted(expected)]
+        elif line.startswith("INSTRUMENTATION_"):
+            active_key = None
+        elif active_key is not None:
+            fields[active_key] = (fields[active_key] + "\n" + line).strip()
+    tests = []
+    for k in sorted(expected):
+        item = dict(id=k, status=results.get(k, "NOT RUN"))
+        if k in details:
+            item["detail"] = details[k]
+        tests.append(item)
     complete = (rc == 0 and finals == ["-1"] and totals == {str(len(expected))} and bool(expected)
                 and not malformed and len(results) == len(expected)
                 and not re.search(r"INSTRUMENTATION_(FAILED|ABORTED)|shortMsg=|FAILURES!!!", text))

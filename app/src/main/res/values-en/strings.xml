@@ -155,7 +155,7 @@
     <string name="menu_log">Log</string>
     <string name="menu_area">Crop</string>
     <string name="menu_battle">Battle</string>
-    <string name="menu_dialogue_subtitles">Summon subtitles</string>
+    <string name="menu_dialogue_subtitles">Summon</string>
     <string name="guide_mode_dialogue_text">For Servant summoning dialogue, including replays. Automatically translates the dialogue currently shown. Late translations can be viewed in LOG.</string>
     <string name="guide_mode_dialogue_button">Summon lines translate automatically. Tap to open the menu.</string>
     <string name="dialogue_subtitle_backlog">Too many summon lines are waiting for translation. New capture is paused. Captured lines will continue translating and can be viewed in LOG.</string>
@@ -167,7 +167,7 @@
     <string name="menu_manual">Manual</string>
     <string name="menu_semi">Semi</string>
     <string name="menu_auto">Auto</string>
-    <string name="menu_close">Stop service</string>
+    <string name="menu_close">Stop</string>
     <string name="menu_more">More ›</string>
     <string name="menu_back">‹ Back</string>
     <string name="menu_page">Page %1$d of %2$d, next page</string>
@@ -522,7 +522,7 @@
     <string name="story_library_back">Back</string>
     <string name="story_library_intro">Pick a chapter and download its translation database. Once applied, translations come only from the downloaded chapter and the API is not used.</string>
 <string name="story_library_announcements">Announcements</string>
-    <string name="story_library_category_newest">Newest</string>
+    <string name="story_library_category_newest">Now Open</string>
     <string name="story_library_category_main_story">Main Story</string>
     <string name="story_library_category_events">Events</string>
     <string name="story_library_category_interludes">Interludes</string>
@@ -550,7 +550,7 @@
     <string name="story_library_empty">No chapters in this category</string>
     <string name="story_library_unavailable">Not available yet</string>
     <string name="story_library_error">Failed: %1$s</string>
-    <string name="story_library_badge_newest">Newest</string>
+    <string name="story_library_badge_newest">Now Open</string>
     <string name="story_library_settings">Story library settings</string>
     <string name="story_library_active_chapter_label">Current chapter</string>
     <string name="story_library_enabled_badge">Enabled</string>

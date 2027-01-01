@@ -54,6 +54,26 @@ class TestHelpers(unittest.TestCase):
             self.assertEqual(actual, status)
             self.assertEqual(tests[0]["status"], "SKIPPED" if status == "PARTIAL" else status)
 
+    def test_android_failure_detail_captures_reason_and_app_frame(self):
+        text = (
+            result("one", 1)
+            + "INSTRUMENTATION_STATUS: class=example.Fixture\n"
+            + "INSTRUMENTATION_STATUS: test=one\n"
+            + "INSTRUMENTATION_STATUS: numtests=1\n"
+            + "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: Failed: assertIsDisplayed.\n"
+            + "Reason: Expected 'isDisplayed' to be true\n"
+            + "\tat androidx.compose.ui.test.AssertionsKt.assert(Assertions.kt:287)\n"
+            + "\tat com.fgogotran.ui.SettingsWorkflowUiTest.shortArc(SettingsWorkflowUiTest.kt:419)\n"
+            + "INSTRUMENTATION_STATUS_CODE: -2\n"
+            + "INSTRUMENTATION_CODE: -1\n"
+        )
+        status, tests = parse_instrumentation(text, 0, {"example.Fixture#one"})
+        self.assertEqual("FAIL", status)
+        detail = tests[0].get("detail", "")
+        self.assertIn("AssertionError: Failed: assertIsDisplayed.", detail)
+        self.assertIn("Reason: Expected 'isDisplayed' to be true", detail)
+        self.assertIn("SettingsWorkflowUiTest.kt:419", detail)
+
     def test_zero_stale_partial_and_aborted_device_output_fail(self):
         done = result("one", 0)
         end = "INSTRUMENTATION_CODE: -1\n"

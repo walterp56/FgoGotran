@@ -134,8 +134,13 @@ internal object ArcMenuGeometry {
                     ?: flattened(maximumY) ?: return null
             }
         }
-        val x = anchorX.coerceIn(bounds.left - rects.minOf { it.left }, bounds.right - rects.maxOf { it.right })
-        val y = anchorY.coerceIn(bounds.top - rects.minOf { it.top }, bounds.bottom - rects.maxOf { it.bottom })
+        val minX = bounds.left - rects.minOf { it.left }
+        val maxX = bounds.right - rects.maxOf { it.right }
+        val minY = bounds.top - rects.minOf { it.top }
+        val maxY = bounds.bottom - rects.maxOf { it.bottom }
+        // Exact-fit layouts can invert min/max by 1 ULP under fractional dpi bounds (e.g. 420 dpi).
+        val x = if (minX >= maxX) (minX + maxX) / 2f else anchorX.coerceIn(minX, maxX)
+        val y = if (minY >= maxY) (minY + maxY) / 2f else anchorY.coerceIn(minY, maxY)
         val placed = rects.map { ArcMenuRect(it.left + x, it.top + y, it.right + x, it.bottom + y) }
         return ArcMenuLayout(angles.size - 1, placed.dropLast(1), placed.last())
     }

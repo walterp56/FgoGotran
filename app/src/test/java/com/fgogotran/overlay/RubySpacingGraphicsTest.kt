@@ -565,6 +565,62 @@ class RubySpacingGraphicsTest {
         }
     }
 
+    @Test fun `last ruby glyph centers over last base glyph across dialogue choices preview and history`() = withFonts {
+        val context = RuntimeEnvironment.getApplication()
+        val bounds = RectF(0f, 0f, 1600f, 300f)
+        for ((locale, sample, lastBaseChar, lastReadingChar) in listOf(
+            listOf("zh-Hant", "我們回到觀星臺〈迦勒底〉吧。", "臺", "底"),
+            listOf("zh-Hans", "我们回到观星台〈迦勒底〉吧。", "台", "底"),
+            listOf("zh-Hant", "前輩，今天的午餐〈Lunch〉就由我來請。", "餐", "h"),
+            listOf("en", "a Servant's familiar〈Servant〉 indeed.", "r", "t")
+        )) {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+                typeface = FgoTypefaceProvider.storyTypeface(context, locale)
+                textSize = 52f
+            }
+            val parsed = RubyRenderText.parse(sample)
+            val annotation = parsed.annotations.single()
+            assertEquals(lastBaseChar, parsed.body.substring(annotation.end - lastBaseChar.length, annotation.end), sample)
+            assertTrue(annotation.reading.endsWith(lastReadingChar), sample)
+
+            val x = 120f
+            val baseline = 200f
+            val planned = assertNotNull(RubyTextPainter.planExact(paint, parsed, x, baseline, bounds, 0f, paint.textSize * RubyTextPainter.GAP_RATIO), sample)
+            val choice = assertNotNull(RubyTextPainter.planChoice(paint, parsed, x, baseline, bounds, paint.textSize * RubyTextPainter.GAP_RATIO), sample)
+            assertEquals(planned.single().x, choice.single().x, 0.01f, "dialogue and choice share placement: $sample")
+
+            val lastBaseStart = annotation.end - lastBaseChar.length
+            val lastBaseInk = Rect()
+            paint.getTextBounds(parsed.body, lastBaseStart, annotation.end, lastBaseInk)
+            val lastBaseLeft = x + paint.getRunAdvance(parsed.body, 0, parsed.body.length, 0, parsed.body.length, false, lastBaseStart)
+            val lastBaseCenter = lastBaseLeft + (lastBaseInk.left + lastBaseInk.right) / 2f
+            val baseRightEdge = lastBaseLeft + lastBaseInk.right
+
+            val rubyPaint = Paint(paint).apply { textSize = planned.single().textSize }
+            val lastRubyStart = annotation.reading.length - lastReadingChar.length
+            val lastRubyInk = Rect()
+            rubyPaint.getTextBounds(annotation.reading, lastRubyStart, annotation.reading.length, lastRubyInk)
+            val lastRubyLeft = planned.single().x + rubyPaint.getRunAdvance(annotation.reading, 0, annotation.reading.length,
+                0, annotation.reading.length, false, lastRubyStart)
+            val lastRubyCenter = lastRubyLeft + (lastRubyInk.left + lastRubyInk.right) / 2f
+
+            assertEquals(lastBaseCenter, lastRubyCenter, 1.5f, "last ruby glyph should center on last base glyph: $sample")
+            assertTrue(planned.single().right <= baseRightEdge + 0.01f, "ruby must never exceed base right edge: $sample")
+
+            // History / direct drawAnnotations path must match planned placement visually.
+            val plannedBmp = Bitmap.createBitmap(1600, 300, Bitmap.Config.ARGB_8888)
+            val directBmp = Bitmap.createBitmap(1600, 300, Bitmap.Config.ARGB_8888)
+            try {
+                RubyTextPainter.drawPlanned(Canvas(plannedBmp), paint, planned, Color.WHITE, 0f)
+                RubyTextPainter.drawAnnotations(Canvas(directBmp), paint, parsed, x, baseline, Color.WHITE, bounds, 0f, 0f)
+                assertTrue(plannedBmp.pixels().contentEquals(directBmp.pixels()), "history drawAnnotations must match planExact: $sample")
+            } finally {
+                plannedBmp.recycle()
+                directBmp.recycle()
+            }
+        }
+    }
+
     private inline fun withFonts(block: () -> Unit) {
         val originals = listOf("cachedSimplifiedTypeface" to "FgoStory.otf", "cachedTraditionalTypeface" to "FgoStory_td.otf",
             "cachedEnglishTypeface" to "FgoStory_en.ttf").map { (name, file) ->

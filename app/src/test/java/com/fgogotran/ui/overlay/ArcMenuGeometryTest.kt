@@ -235,6 +235,56 @@ class ArcMenuGeometryTest {
         }
     }
 
+    @Test fun `fractional dpi bounds at exact fit do not fail range clamping`() {
+        val density = 2.625f // 420 dpi emulator density (21/8 produces repeating binary fractions in dp)
+        val widthDp = 1080f / density
+        for (heightPx in listOf(682, 683)) {
+            val heightDp = heightPx / density
+            for (topInsetPx in 0..100) {
+                val bounds = ArcMenuRect(
+                    left = 8f,
+                    top = topInsetPx / density + 8f,
+                    right = widthDp - 8f,
+                    bottom = heightDp - 8f
+                )
+                for (navSize in listOf(48f, 52f, 56f)) {
+                    val layout = assertNotNull(
+                        ArcMenuGeometry.layout(
+                            bounds = bounds,
+                            anchorX = 28f / density,
+                            anchorY = 220f / density,
+                            pillWidth = 64f,
+                            pillHeight = ArcMenuItemStyle.COMPACT.heightDp(14f),
+                            navigationSize = navSize,
+                            allowFlattening = true
+                        )
+                    )
+                    assertSafe(bounds, layout)
+                }
+            }
+        }
+        // Symmetric tight-width check for horizontal float-rounding inversion on the 2-slot diameter fallback.
+        for (widthPx in 310..350) {
+            for (leftInsetPx in 0..20) {
+                val bounds = ArcMenuRect(
+                    left = leftInsetPx / density + 8f,
+                    top = 8f,
+                    right = widthPx / density - 8f,
+                    bottom = 120f
+                )
+                ArcMenuGeometry.layout(
+                    bounds = bounds,
+                    anchorX = bounds.left,
+                    anchorY = (bounds.top + bounds.bottom) / 2f,
+                    pillWidth = 64f,
+                    pillHeight = 48f,
+                    navigationSize = 48f,
+                    allowFlattening = true
+                )?.let { assertSafe(bounds, it) }
+            }
+        }
+    }
+
     @Test
     fun `normal pages preserve the feature and mode groups`() {
         assertEquals(listOf(listOf(0, 1, 2, 3), listOf(4, 5, 6, 7)), ArcMenuGeometry.pageIndices(4))

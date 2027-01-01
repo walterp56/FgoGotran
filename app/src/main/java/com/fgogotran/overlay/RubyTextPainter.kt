@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import java.text.BreakIterator
+import java.util.Locale
 
 /** Draws annotations as decorations; the main font metrics and advances are never expanded. */
 internal object RubyTextPainter {
@@ -47,7 +49,9 @@ internal object RubyTextPainter {
         val preferredSize = paint.textSize * SIZE_RATIO
         val rubyPaint = Paint(paint)
         val baseInk = Rect()
+        val lastBaseInk = Rect()
         val readingInk = Rect()
+        val lastReadingInk = Rect()
         val rowTop = if (shrinkReadings) {
             val rowInk = Rect()
             paint.getTextBounds(text.body, 0, text.body.length, rowInk)
@@ -65,23 +69,23 @@ internal object RubyTextPainter {
             val baseLeft = x + paint.getRunAdvance(text.body, 0, text.body.length, 0, text.body.length, false, annotation.start)
             val endpoint = baseLeft + baseInk.right
             if (endpoint > bounds.right) return null
-            fun measure(size: Float): RubyEndAlignment.InkBounds {
-                rubyPaint.textSize = size
-                rubyPaint.getTextBounds(annotation.reading, 0, annotation.reading.length, readingInk)
-                return RubyEndAlignment.InkBounds(readingInk.left.toFloat(), readingInk.top.toFloat(),
-                    readingInk.right.toFloat(), readingInk.bottom.toFloat())
-            }
+            val tailCenter = lastBaseCenter(paint, text.body, x, annotation.start, annotation.end,
+                baseLeft, baseInk, endpoint, lastBaseInk)
+            val lastReadingStart = lastGraphemeStart(annotation.reading, 0, annotation.reading.length)
+            fun measure(size: Float): RubyEndAlignment.InkBounds =
+                measureReadingInk(rubyPaint, annotation.reading, size, lastReadingStart, readingInk, lastReadingInk)
             val availableHeight = baseTop - gap - maxOf(bounds.top, minimumTop)
             val placement = if (shrinkReadings) {
-                RubyEndAlignment.fit(preferredSize, endpoint, previousRight, availableHeight, ::measure)
+                RubyEndAlignment.fit(preferredSize, endpoint, previousRight, availableHeight, tailCenter, ::measure)
             } else {
-                RubyEndAlignment.exact(preferredSize, endpoint, previousRight, availableHeight, measure(preferredSize))
+                RubyEndAlignment.exact(preferredSize, endpoint, previousRight, availableHeight,
+                    measure(preferredSize), tailCenter)
             } ?: return null
             val ink = placement.ink
             val y = baseTop - gap - ink.bottom
             result += PlannedAnnotation(annotation.reading, placement.textSize, placement.drawX, y,
-                placement.drawX + ink.left, y + ink.top, endpoint, y + ink.bottom)
-            previousRight = endpoint + paint.textSize * 0.05f
+                placement.drawX + ink.left, y + ink.top, placement.right, y + ink.bottom)
+            previousRight = placement.right + paint.textSize * 0.05f
         }
         return result
     }
@@ -140,6 +144,7 @@ internal object RubyTextPainter {
                 return@forEach
             }
             val bodyBounds = Rect()
+            val lastBaseBounds = Rect()
             paint.getTextBounds(text.body, annotation.start, annotation.end, bodyBounds)
             val baseTop = baseline + bodyBounds.top
             val availableHeight = baseTop - gap - maxOf(bounds.top, minimumTop)
@@ -148,16 +153,19 @@ internal object RubyTextPainter {
             val endpoint = baseLeft + bodyBounds.right
             val leftLimit = maxOf(bounds.left, previousRight)
             if (endpoint > bounds.right) return@forEach
+            val tailCenter = lastBaseCenter(paint, text.body, x, annotation.start, annotation.end,
+                baseLeft, bodyBounds, endpoint, lastBaseBounds)
+            val lastReadingStart = lastGraphemeStart(annotation.reading, 0, annotation.reading.length)
             val ink = Rect()
+            val lastReadingInk = Rect()
             val placement = RubyEndAlignment.fit(
                 preferredTextSize = paint.textSize * SIZE_RATIO,
                 endpoint = endpoint,
                 minimumLeft = leftLimit,
-                maximumHeight = availableHeight
+                maximumHeight = availableHeight,
+                tailCenter = tailCenter
             ) { size ->
-                rubyPaint.textSize = size
-                rubyPaint.getTextBounds(annotation.reading, 0, annotation.reading.length, ink)
-                RubyEndAlignment.InkBounds(ink.left.toFloat(), ink.top.toFloat(), ink.right.toFloat(), ink.bottom.toFloat())
+                measureReadingInk(rubyPaint, annotation.reading, size, lastReadingStart, ink, lastReadingInk)
             } ?: return@forEach
             rubyPaint.textSize = placement.textSize
             val rubyBaseline = baseTop - gap - placement.ink.bottom
@@ -168,8 +176,73 @@ internal object RubyTextPainter {
                 rubyPaint.clearShadowLayer()
             }
             canvas.drawText(annotation.reading, placement.drawX, rubyBaseline, rubyPaint)
-            previousRight = endpoint + paint.textSize * 0.05f
+            previousRight = placement.right + paint.textSize * 0.05f
         }
+    }
+
+    private fun lastGraphemeStart(text: String, start: Int, end: Int): Int {
+        if (end <= start + 1) return start
+        val iterator = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }
+        val previous = iterator.preceding(end)
+        return if (previous == BreakIterator.DONE) start else previous.coerceIn(start, end - 1)
+    }
+
+    private fun lastBaseCenter(
+        paint: Paint,
+        body: String,
+        x: Float,
+        start: Int,
+        end: Int,
+        baseLeft: Float,
+        baseInk: Rect,
+        endpoint: Float,
+        tempInk: Rect
+    ): Float {
+        val lastStart = lastGraphemeStart(body, start, end)
+        val ink: Rect
+        val left: Float
+        if (lastStart == start) {
+            ink = baseInk
+            left = baseLeft
+        } else {
+            paint.getTextBounds(body, lastStart, end, tempInk)
+            ink = tempInk
+            left = x + paint.getRunAdvance(body, 0, body.length, 0, body.length, false, lastStart)
+        }
+        return if (ink.width() > 0) left + (ink.left + ink.right) / 2f else endpoint
+    }
+
+    private fun measureReadingInk(
+        rubyPaint: Paint,
+        reading: String,
+        size: Float,
+        lastReadingStart: Int,
+        readingInk: Rect,
+        lastReadingInk: Rect
+    ): RubyEndAlignment.InkBounds {
+        rubyPaint.textSize = size
+        rubyPaint.getTextBounds(reading, 0, reading.length, readingInk)
+        val tailHalfWidth = if (readingInk.width() <= 0) {
+            0f
+        } else if (lastReadingStart == 0) {
+            readingInk.width() / 2f
+        } else {
+            rubyPaint.getTextBounds(reading, lastReadingStart, reading.length, lastReadingInk)
+            if (lastReadingInk.width() > 0) {
+                val lastX = rubyPaint.getRunAdvance(reading, 0, reading.length, 0, reading.length, false, lastReadingStart)
+                val lastCenter = lastX + (lastReadingInk.left + lastReadingInk.right) / 2f
+                (readingInk.right - lastCenter).coerceAtLeast(0f)
+            } else {
+                0f
+            }
+        }
+        return RubyEndAlignment.InkBounds(
+            readingInk.left.toFloat(),
+            readingInk.top.toFloat(),
+            readingInk.right.toFloat(),
+            readingInk.bottom.toFloat(),
+            tailHalfWidth
+        )
     }
 
     /** Each dot is a font-independent circle centered over its shaped character or Latin word. */

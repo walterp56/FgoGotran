@@ -370,7 +370,7 @@ translation work itself.
 | `chapter_id` | Story Library ID, e.g. `event-80639` (also the chapter folder name) |
 | `jp_title` `cn_title` `tw_title` `en_title` | Menu titles per locale (single line, no tabs) |
 | `category` | `Main Story`, `Events`, `Interludes`, or `Valentine`; Chocolate chapters use the Valentine category internally, while the English app label is Chocolate |
-| `latest` | `✓` when the chapter belongs to the newest set (several rows may be ✓); blank otherwise |
+| `latest` | `✓` when the chapter belongs to the currently open set in FGO JP — e.g. new releases or rerun events (several rows may be ✓); blank otherwise. The app labels this filter/badge **Now Open** (`当期` / `當期`) while keeping the `latest` key for compatibility |
 | `status` | `finished` or `progressing` |
 | `order` | Menu sort key, newest first (use the event start date) |
 | `translated_through_jp` `translated_through_cn` `translated_through_tw` `translated_through_en` | Optional single-line names of the last fully translated section, e.g. `第二節`, `第二节`, `第二節`, `Section 2` |
@@ -648,7 +648,7 @@ carries its own cache policy (`ocr-glossary-v2`).
 
 1. **Select.** Story Library shows **Main Story**, **Events**, **Interludes**, and
    **Chocolate**. The catalog value remains `Valentine` for compatibility.
-   **Newest** filters the same catalog. Each view uses the same `chapter_id`.
+   **Now Open** (`当期` / `當期`, backed by the `latest` flag) filters the same catalog. Each view uses the same `chapter_id`.
    For a chapter, that ID points to a versioned file such as
    `story/main-501/releases/2026.12.01.1/story.db`.
 2. **Download and apply.** Verify the checksum, supported schema, source region,

@@ -522,7 +522,7 @@
     <string name="story_library_back">返回</string>
     <string name="story_library_intro">选择章节并下载该章的剧情翻译数据库。应用后，翻译只来自已下载的数据库，不再调用 API。</string>
 <string name="story_library_announcements">公告</string>
-    <string name="story_library_category_newest">最新</string>
+    <string name="story_library_category_newest">当期</string>
     <string name="story_library_category_main_story">主线</string>
     <string name="story_library_category_events">活动</string>
     <string name="story_library_category_interludes">幕间</string>
@@ -550,7 +550,7 @@
     <string name="story_library_empty">该分类暂无章节</string>
     <string name="story_library_unavailable">暂未提供下载</string>
     <string name="story_library_error">失败：%1$s</string>
-    <string name="story_library_badge_newest">最新</string>
+    <string name="story_library_badge_newest">当期</string>
     <string name="story_library_settings">剧情库设定</string>
     <string name="story_library_active_chapter_label">目前章节</string>
     <string name="story_library_enabled_badge">已启用</string>

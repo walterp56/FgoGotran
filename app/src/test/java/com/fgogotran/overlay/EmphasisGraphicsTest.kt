@@ -19,7 +19,7 @@ class EmphasisGraphicsTest {
     private val root=generateSequence(File(requireNotNull(System.getProperty("user.dir"))).absoluteFile) { it.parentFile }
         .first { File(it,"settings.gradle.kts").isFile }
 
-    @Test fun `ruby visible right edge follows the previous base endpoint in all bundled fonts`() {
+    @Test fun `ruby last glyph centers over the last base glyph within base endpoint in all bundled fonts`() {
         val bounds=RectF(0f,0f,1500f,250f)
         for ((font,text) in listOf(
             "FgoStory.otf" to "我们回到观星台〈迦勒底〉吧。",
@@ -35,7 +35,20 @@ class EmphasisGraphicsTest {
             val plan=assertNotNull(RubyTextPainter.planExact(paint,parsed,100f,150f,bounds,0f,5.3f)).single()
             val ink=Rect().also { paint.getTextBounds(parsed.body,annotation.start,annotation.end,it) }
             val start=100f+paint.getRunAdvance(parsed.body,0,parsed.body.length,0,parsed.body.length,false,annotation.start)
-            assertEquals(start+ink.right,plan.right,.02f,font)
+            val endpoint=start+ink.right
+            val lastBaseStart=annotation.end-1
+            val lastBaseInk=Rect().also { paint.getTextBounds(parsed.body,lastBaseStart,annotation.end,it) }
+            val lastBaseLeft=100f+paint.getRunAdvance(parsed.body,0,parsed.body.length,0,parsed.body.length,false,lastBaseStart)
+            val lastBaseCenter=lastBaseLeft+(lastBaseInk.left+lastBaseInk.right)/2f
+            val rubyPaint=Paint(paint).apply { textSize=plan.textSize }
+            val readingInk=Rect().also { rubyPaint.getTextBounds(annotation.reading,0,annotation.reading.length,it) }
+            val lastReadingStart=annotation.reading.length-1
+            val lastReadingInk=Rect().also { rubyPaint.getTextBounds(annotation.reading,lastReadingStart,annotation.reading.length,it) }
+            val lastReadingLeft=rubyPaint.getRunAdvance(annotation.reading,0,annotation.reading.length,0,annotation.reading.length,false,lastReadingStart)
+            val tailHalfWidth=(readingInk.right-(lastReadingLeft+(lastReadingInk.left+lastReadingInk.right)/2f)).coerceAtLeast(0f)
+            val expectedRight=minOf(endpoint,lastBaseCenter+tailHalfWidth)
+            assertEquals(expectedRight,plan.right,.02f,font)
+            assertTrue(plan.right<=endpoint+.01f,font)
             assertEquals(53f*.4f,plan.textSize,.01f)
             assertFalse(plan.emphasis)
         }

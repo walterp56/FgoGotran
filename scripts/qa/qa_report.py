@@ -316,7 +316,10 @@ def render(folder):
             lines.extend(["", f"**{s['name']}**　{summary(tests)}", ""])
             problems = [t for t in tests if t["status"] != "PASS"]
             problems.sort(key=lambda t: (t["status"] != "FAIL", bool(t.get("optional"))))
-            lines.extend(f"- {t['status']}　{cell(t['id'])}" for t in problems[:20])
+            lines.extend(
+                f"- {t['status']}　{cell(t['id'])}" + (f" · {cell(t['detail'])}" if t.get("detail") else "")
+                for t in problems[:20]
+            )
             if len(problems) > 20:
                 lines.append(f"- 另有 {len(problems)-20} 項，詳見 [results.json](results.json)。")
     if host:
