@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import kotlin.math.PI
@@ -51,6 +52,17 @@ internal object StoryBackgroundStyle {
     private val SCANLINE_PEAK_TINT = Color.argb(13, 145, 205, 255)
     private val SCANLINE_TROUGH_TINT = Color.argb(18, 0, 10, 26)
 
+    // Native FGO's three fixed bottom-right 45-degree rotated blue squares (1920x1080 ref coords).
+    private data class CornerDiamond(val cxRef: Float, val cyRef: Float, val radiusRef: Float)
+
+    private const val CORNER_DIAMOND_MIN_X_REF = 1430f
+    private val DIALOGUE_CORNER_DIAMONDS = arrayOf(
+        CornerDiamond(cxRef = 1519.0f, cyRef = 1043.0f, radiusRef = 88.0f),
+        CornerDiamond(cxRef = 1637.0f, cyRef = 964.5f, radiusRef = 58.5f),
+        CornerDiamond(cxRef = 1715.5f, cyRef = 1045.5f, radiusRef = 47.0f)
+    )
+    private val CORNER_DIAMOND_TINT = Color.argb(40, 30, 115, 255)
+
     sealed class Nameplate {
         data object LegacyFlat : Nameplate()
         data class Adaptive(val upperColor: Int, val lowerColor: Int) : Nameplate()
@@ -62,7 +74,10 @@ internal object StoryBackgroundStyle {
             val topColor: Int,
             val bottomColor: Int,
             val scanlinePeriodPx: Float,
-            val scanlinePhasePx: Float
+            val scanlinePhasePx: Float,
+            val viewportLeft: Float = 0f,
+            val viewportTop: Float = 0f,
+            val scale: Float = 1f
         ) : Dialogue()
     }
 
@@ -184,7 +199,8 @@ internal object StoryBackgroundStyle {
         drawBox: RectF,
         panelBox: RectF,
         viewportTop: Float,
-        scale: Float
+        scale: Float,
+        viewportLeft: Float = 0f
     ): Dialogue {
         if (!canReadPixels(source) || scale <= 0f) return Dialogue.LegacyFlat
         val maxX = source.width - 1
@@ -250,7 +266,15 @@ internal object StoryBackgroundStyle {
         val resolvedBottom = bottom ?: shiftRgb(resolvedTop, -4, -7, -11)
         val periodPx = SCANLINE_PERIOD_REF * scale
         val phasePx = detectScanlinePhase(source, panelBox, viewportTop, scale, periodPx)
-        return Dialogue.Adaptive(resolvedTop, resolvedBottom, periodPx, phasePx)
+        return Dialogue.Adaptive(
+            topColor = resolvedTop,
+            bottomColor = resolvedBottom,
+            scanlinePeriodPx = periodPx,
+            scanlinePhasePx = phasePx,
+            viewportLeft = viewportLeft,
+            viewportTop = viewportTop,
+            scale = scale
+        )
     }
 
     fun drawNameplateBackground(
@@ -315,6 +339,7 @@ internal object StoryBackgroundStyle {
                 )
             }
             canvas.drawRect(drawBox, fillPaint)
+            drawDialogueCornerDiamonds(canvas, drawBox, style)
 
             if (style.scanlinePeriodPx >= 2f) {
                 val scanlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -342,6 +367,33 @@ internal object StoryBackgroundStyle {
         } finally {
             canvas.restoreToCount(checkpoint)
         }
+    }
+
+    private fun drawDialogueCornerDiamonds(canvas: Canvas, drawBox: RectF, style: Dialogue.Adaptive) {
+        val scale = style.scale
+        if (scale <= 0f) return
+        val minDiamondLeft = style.viewportLeft + CORNER_DIAMOND_MIN_X_REF * scale
+        if (drawBox.right <= minDiamondLeft) return
+
+        val path = Path()
+        for (diamond in DIALOGUE_CORNER_DIAMONDS) {
+            val cx = style.viewportLeft + diamond.cxRef * scale
+            val cy = style.viewportTop + diamond.cyRef * scale
+            val r = diamond.radiusRef * scale
+            path.moveTo(cx, cy - r)
+            path.lineTo(cx + r, cy)
+            path.lineTo(cx, cy + r)
+            path.lineTo(cx - r, cy)
+            path.close()
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.FILL
+            color = CORNER_DIAMOND_TINT
+        }
+        canvas.save()
+        canvas.clipRect(drawBox)
+        canvas.drawPath(path, paint)
+        canvas.restore()
     }
 
     /**

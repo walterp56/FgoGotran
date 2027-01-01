@@ -308,9 +308,9 @@ class OverlayRenderer @Inject constructor(
         val clearBox = DialogueRenderGeometry.withUpperHeadroom(layout.clearBox.toDialogueRect(),
             panelBox.toDialogueRect(), scale).toRectF()
         val candidateDrawBox = StoryBackgroundStyle.dialogueDrawBox(clearBox, panelBox, scale)
-        val viewportTop = FgoViewportLayout.viewportForScreen(canvas.width, canvas.height).top.toFloat()
+        val viewport = FgoViewportLayout.viewportForScreen(canvas.width, canvas.height)
         val backgroundStyle = StoryBackgroundStyle.sampleDialogue(
-            source, candidateDrawBox, panelBox, viewportTop, scale
+            source, candidateDrawBox, panelBox, viewport.top.toFloat(), scale, viewport.left.toFloat()
         )
         val drawBox: RectF
         val opaqueCore: RectF
@@ -426,9 +426,9 @@ class OverlayRenderer @Inject constructor(
         val layout = layoutBilingualDialogueText(instruction, paint, originalPaint, scale) ?: return
 
         val candidateDrawBox = StoryBackgroundStyle.dialogueDrawBox(layout.clearBox, layout.panelBox, scale)
-        val viewportTop = FgoViewportLayout.viewportForScreen(canvas.width, canvas.height).top.toFloat()
+        val viewport = FgoViewportLayout.viewportForScreen(canvas.width, canvas.height)
         val backgroundStyle = StoryBackgroundStyle.sampleDialogue(
-            source, candidateDrawBox, layout.panelBox, viewportTop, scale
+            source, candidateDrawBox, layout.panelBox, viewport.top.toFloat(), scale, viewport.left.toFloat()
         )
         val drawBox: RectF
         val opaqueCore: RectF

@@ -335,6 +335,73 @@ class StoryBackgroundRenderTest {
         }
     }
 
+    @Test
+    fun `long adaptive dialogue restores bottom-right 45-degree blue squares across ultrawide viewport and playback`() = withFonts {
+        val renderer = OverlayRenderer(RuntimeEnvironment.getApplication())
+        val width = 2340
+        val height = 1080
+        val viewport = FgoViewportLayout.viewportForScreen(width, height) // left=210, top=0, 1920x1080
+        val regions = FgoViewportLayout.regionsForScreen(width, height)
+        val dlgBox = regions.dialogueRender
+        val source = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        source.eraseColor(Color.rgb(16, 16, 20))
+        // Paint uniform native-FGO-style dark navy dialogue box across the ultrawide viewport.
+        Canvas(source).drawRect(dlgBox, Paint().apply { color = Color.rgb(12, 34, 68) })
+        try {
+            val longJp = OcrTextLine(
+                "ここは私の冥界、第一冥界トラトラウキ。そして紅閻魔の第二冥界イスタウキ。",
+                Rect(viewport.left + 170, dlgBox.top + 48, viewport.left + 1720, dlgBox.top + 104),
+                1f
+            )
+            val instruction = RenderInstruction(
+                ClassifiedRegion(TextRegion.DIALOGUE_BOX, listOf(longJp), dlgBox, OcrEngineId.PADDLE_OCR),
+                "這裡是我的第一冥界特拉特勞基，也是紅閻魔的第二冥界伊斯塔烏基。\n這段測試用來驗證長句延伸到右下角方塊處的無縫接色。",
+                sourceText = longJp.text,
+                targetLocale = "zh-Hant",
+                showOriginalText = false
+            )
+            val bounds = mutableListOf<Rect>()
+            val staticCopy = renderer.renderWithChoices(source, listOf(instruction), bounds).bitmap
+                .copy(Bitmap.Config.ARGB_8888, false)
+            val frame = renderer.prepareDialoguePlayback(
+                source, listOf(instruction), DialoguePlaybackSettings(DialogueTextSpeed.HALF, 1)
+            )
+            val revealBlank = frame.bitmap.copy(Bitmap.Config.ARGB_8888, true)
+            try {
+                val drawRect = bounds.single()
+                assertTrue(drawRect.right > viewport.left + 1700, "Expected long dialogue reaching right diamonds: $drawRect")
+                assertTrue(frame.bitmap.sameAs(staticCopy), "Static and playback bitmaps must match")
+
+                // Use blank playback layer (0 chars revealed) so text strokes never disturb background probes.
+                frame.drawReveal(Canvas(revealBlank), 0)
+
+                val probeY = (viewport.top + 1015).coerceAtMost(drawRect.bottom - 14)
+                val outsideDiamondBlue = Color.blue(revealBlank.getPixel(viewport.left + 1350, probeY))
+                val bigDiamondBlue = Color.blue(revealBlank.getPixel(viewport.left + 1519, probeY))
+                val midDiamondBlue = Color.blue(revealBlank.getPixel(viewport.left + 1637, viewport.top + 965))
+                val midOutsideBlue = Color.blue(revealBlank.getPixel(viewport.left + 1545, viewport.top + 965))
+
+                assertTrue(
+                    bigDiamondBlue - outsideDiamondBlue >= 18,
+                    "Big bottom-left 45° square missing: inside=$bigDiamondBlue outside=$outsideDiamondBlue"
+                )
+                assertTrue(
+                    midDiamondBlue - midOutsideBlue >= 18,
+                    "Mid upper-right 45° square missing: inside=$midDiamondBlue outside=$midOutsideBlue"
+                )
+                // Outside drawRect remains untouched transparent.
+                assertEquals(0, Color.alpha(staticCopy.getPixel(viewport.left + 1850, viewport.top + 965)))
+            } finally {
+                revealBlank.recycle()
+                staticCopy.recycle()
+                frame.close()
+            }
+        } finally {
+            renderer.releaseBuffers()
+            source.recycle()
+        }
+    }
+
     private fun synthesizeFgoFrame(
         nameBox: Rect,
         namePlateRight: Int,
