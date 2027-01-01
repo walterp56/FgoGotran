@@ -310,7 +310,7 @@ class BattleSubtitleController @Inject constructor(
 
         if (paused || TranslationTrigger.isUiBlockingOcr() || screenWidth <= 0 || screenHeight <= 0) {
             delivery.pauseDisplay(now)
-            overlay?.hide()
+            overlay?.hide(immediate = true)
             return
         }
 
@@ -422,7 +422,7 @@ class BattleSubtitleController @Inject constructor(
         subtitlePixelGate.reset()
         screenWidth = 0
         screenHeight = 0
-        overlay?.hide()
+        overlay?.hide(immediate = true)
     }
 
     fun destroy() {

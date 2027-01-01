@@ -36,10 +36,13 @@ class BattleLayoutTest {
     }
 
     @Test fun `battle caption typography follows the centered FGO viewport`() {
-        assertTextSize(44f, 1920, 1080)
-        assertTextSize(44f * 2f / 3f, 1280, 720)
-        assertTextSize(44f * 4f / 3f, 2560, 1440)
-        assertTextSize(44f, 2340, 1080)
+        assertTextSize(46f, 1920, 1080)
+        assertTextSize(46f * 2f / 3f, 1280, 720)
+        assertTextSize(46f * 4f / 3f, 2560, 1440)
+        assertTextSize(46f, 2340, 1080)
+        assertTextSize(52f, 1920, 1080, english = true)
+        assertTextSize(52f * 2f / 3f, 1280, 720, english = true)
+        assertTextSize(52f, 2340, 1080, english = true)
     }
 
     @Test fun `battle caption reflows visual line breaks without changing punctuation`() {
@@ -77,10 +80,51 @@ class BattleLayoutTest {
         assertEquals(0, BattleSubtitleStyle.captionWidthPx(400f, 12, 0))
     }
 
-    private fun assertTextSize(expected: Float, width: Int, height: Int) {
+    @Test fun `battle line planner balances two lines at sentence punctuation instead of orphan stubs`() {
+        val lilith = "「那么，基列莱特。这样一来彼此都痛快了吧。我可不会说什么互相厮杀喔。因为我会单方面把你宰了的嘛！」"
+        val planned = BattleSubtitleStyle.planLines(
+            text = lilith,
+            maxWidthPx = 37f * 46f,
+            english = false,
+            measureText = { it.length * 46f }
+        )
+        assertEquals(
+            listOf(
+                "「那么，基列莱特。这样一来彼此都痛快了吧。",
+                "我可不会说什么互相厮杀喔。因为我会单方面把你宰了的嘛！」"
+            ),
+            planned
+        )
+        assertTrue(BattleSubtitleStyle.hasHangingOpeningQuote(planned))
+    }
+
+    @Test fun `battle line planner ignores heavily unbalanced early punctuation and keeps English words intact`() {
+        val earlyBang = "喂！前面那群敌人马上就要发动宝具了，大家快点做好防御准备吧！"
+        val plannedCjk = BattleSubtitleStyle.planLines(
+            text = earlyBang,
+            maxWidthPx = 24f * 46f,
+            english = false,
+            measureText = { it.length * 46f }
+        )
+        assertEquals(2, plannedCjk.size)
+        assertTrue(plannedCjk[0].length >= 10, "Should not split after tiny '喂！': $plannedCjk")
+
+        val english = "Now then, Kyrielight. That settles things. I won't pretend this is a fair fight!"
+        val plannedEn = BattleSubtitleStyle.planLines(
+            text = english,
+            maxWidthPx = 56f * 24f,
+            english = true,
+            measureText = { it.length * 24f }
+        )
+        assertEquals(2, plannedEn.size)
+        assertEquals("Now then, Kyrielight. That settles things.", plannedEn[0])
+        assertEquals("I won't pretend this is a fair fight!", plannedEn[1])
+    }
+
+    private fun assertTextSize(expected: Float, width: Int, height: Int, english: Boolean = false) {
         assertTrue(
-            abs(BattleSubtitleStyle.textSizePx(width, height) - expected) < 0.01f,
-            "Expected ${expected}px for ${width}x$height"
+            abs(BattleSubtitleStyle.textSizePx(width, height, english = english) - expected) < 0.01f,
+            "Expected ${expected}px for ${width}x$height (en=$english)"
         )
     }
 }

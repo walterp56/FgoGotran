@@ -348,7 +348,7 @@ internal object StoryBackgroundStyle {
      * Applies smoothstep alpha feathering via DST_IN along any edge where [opaqueCore] sits
      * inside [drawRect]. Pixels inside [opaqueCore] keep 100% alpha (255).
      */
-    private fun applyFeatherMask(canvas: Canvas, drawRect: RectF, opaqueCore: RectF) {
+    fun applyFeatherMask(canvas: Canvas, drawRect: RectF, opaqueCore: RectF) {
         val width = drawRect.width()
         val height = drawRect.height()
         if (width <= 0f || height <= 0f) return

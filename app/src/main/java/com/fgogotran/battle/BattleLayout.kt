@@ -2,6 +2,7 @@ package com.fgogotran.battle
 
 import com.fgogotran.overlay.FgoReferenceRect
 import com.fgogotran.overlay.FgoViewportGeometry
+import kotlin.math.abs
 import kotlin.math.ceil
 
 /** Stable battle regions on FGO's centered 1920x1080 gameplay canvas. */
@@ -14,14 +15,26 @@ object BattleLayout {
 /** Battle-caption typography expressed on FGO's 1920x1080 reference canvas. */
 object BattleSubtitleStyle {
     private const val REFERENCE_HEIGHT_PX = 1080f
-    private const val REFERENCE_TEXT_SIZE_PX = 44f
+    /** Matches native FGO's ~41 px battle-subtitle glyph height on a 1920x1080 reference canvas. */
+    const val REFERENCE_TEXT_SIZE_CJK_PX = 46f
+    /** Proportional English scale matching story dialogue (61 / 53 * 46 ~= 52). */
+    const val REFERENCE_TEXT_SIZE_EN_PX = 52f
 
-    /** Matches FGO's subtitle line separation without changing the font size to fit longer text. */
+    /** Matches native FGO's ~80 px battle-subtitle line pitch without shrinking font size. */
     const val LINE_SPACING_MULTIPLIER = 1.25f
+    const val LINE_PITCH_RATIO = 1.68f
 
-    fun textSizePx(screenWidth: Int, screenHeight: Int): Float {
+    private val STRONG_BREAK_ENDERS = setOf('。', '！', '？', '!', '?', '…', '‥', '♪')
+    private val CLAUSE_BREAK_ENDERS = setOf('，', '、', ',', '；', ';', '：', ':')
+    private val CLOSING_FOLLOWERS = setOf('」', '』', '）', ')', '”', '"', '’', '\'', '！', '？', '!', '?', '。', '…', '‥', '♪', '，', '、', ',')
+    private val NO_LINE_START = setOf('。', '！', '？', '!', '?', '…', '‥', '，', '、', ',', '；', ';', '：', ':', '」', '』', '）', ')', '”', '’', '・', 'ー')
+    private val NO_LINE_END = setOf('「', '『', '（', '(', '“', '‘')
+    private val OPENING_QUOTES = setOf('「', '『')
+
+    fun textSizePx(screenWidth: Int, screenHeight: Int, english: Boolean = false): Float {
         val viewportHeight = FgoViewportGeometry.viewport(screenWidth, screenHeight).height
-        return REFERENCE_TEXT_SIZE_PX * viewportHeight / REFERENCE_HEIGHT_PX
+        val referenceSize = if (english) REFERENCE_TEXT_SIZE_EN_PX else REFERENCE_TEXT_SIZE_CJK_PX
+        return referenceSize * viewportHeight / REFERENCE_HEIGHT_PX
     }
 
     /**
@@ -51,6 +64,174 @@ object BattleSubtitleStyle {
         }
     }
 
+    /**
+     * Splits [text] into visually balanced display rows fitting within [maxWidthPx].
+     *
+     * Single-line captions stay intact. Two-line captions prefer natural sentence/clause
+     * punctuation near the visual midpoint so long lines do not leave awkward orphan stubs
+     * or split words mid-compound.
+     */
+    fun planLines(
+        text: String,
+        maxWidthPx: Float,
+        english: Boolean,
+        measureText: (String) -> Float
+    ): List<String> {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        if (maxWidthPx <= 0f || measureText(trimmed) <= maxWidthPx) return listOf(trimmed)
+
+        findBalancedTwoLineSplit(trimmed, maxWidthPx, english, measureText)?.let { return it }
+
+        val greedy = greedyWrap(trimmed, maxWidthPx, english, measureText)
+        if (greedy.size <= 1) return greedy
+        // Rebalance multi-line wraps using a gentle target width derived from total width.
+        val targetWidth = (measureText(trimmed) / greedy.size * 1.12f).coerceAtMost(maxWidthPx)
+        val rebalanced = greedyWrap(trimmed, targetWidth, english, measureText)
+        return if (rebalanced.size == greedy.size && rebalanced.all { measureText(it) <= maxWidthPx }) {
+            rebalanced
+        } else {
+            greedy
+        }
+    }
+
+    /** True when line 0 opens with a CJK corner bracket that should hang slightly left of subsequent lines. */
+    fun hasHangingOpeningQuote(lines: List<String>): Boolean =
+        lines.size > 1 &&
+            lines[0].isNotEmpty() &&
+            lines[0].first() in OPENING_QUOTES &&
+            lines.drop(1).any { it.isNotEmpty() && it.first() !in OPENING_QUOTES }
+
+    private fun findBalancedTwoLineSplit(
+        text: String,
+        maxWidthPx: Float,
+        english: Boolean,
+        measureText: (String) -> Float
+    ): List<String>? {
+        data class Candidate(val lines: List<String>, val score: Float)
+
+        var best: Candidate? = null
+        val len = text.length
+        for (rawCut in 1 until len) {
+            if (english) {
+                if (!text[rawCut].isWhitespace() && !text[rawCut - 1].isWhitespace()) continue
+            } else {
+                if (isMidAsciiWord(text, rawCut)) continue
+            }
+            val left = text.substring(0, rawCut).trimEnd()
+            val right = text.substring(rawCut).trimStart()
+            if (left.isEmpty() || right.isEmpty()) continue
+            if (!english && (left.last() in NO_LINE_END || right.first() in NO_LINE_START)) continue
+
+            val w1 = measureText(left)
+            if (w1 > maxWidthPx) continue
+            val w2 = measureText(right)
+            if (w2 > maxWidthPx) continue
+
+            val maxW = maxOf(w1, w2).coerceAtLeast(1f)
+            val minW = minOf(w1, w2)
+            val ratio = minW / maxW
+            val imbalance = abs(w1 - w2) / maxW
+            val punctuationTier = punctuationBreakBonus(left, right, english, ratio)
+            // Lower score wins: strongly favor balanced natural sentence/clause breaks.
+            val score = imbalance - punctuationTier
+            if (best == null || score < best.score) {
+                best = Candidate(listOf(left, right), score)
+            }
+        }
+        return best?.lines
+    }
+
+    private fun punctuationBreakBonus(left: String, right: String, english: Boolean, balanceRatio: Float): Float {
+        if (balanceRatio < 0.35f) return 0f
+        if (right.first() in CLOSING_FOLLOWERS) return 0f
+        val effectiveLast = left.dropLastWhile { it in setOf('」', '』', '）', ')', '”', '"', '’', '\'') }
+            .lastOrNull() ?: left.last()
+        return when {
+            effectiveLast in STRONG_BREAK_ENDERS -> 0.55f
+            english && effectiveLast == '.' && right.first().isUpperCase() -> 0.50f
+            effectiveLast in CLAUSE_BREAK_ENDERS -> 0.28f
+            else -> 0f
+        }
+    }
+
+    private fun greedyWrap(
+        text: String,
+        maxWidthPx: Float,
+        english: Boolean,
+        measureText: (String) -> Float
+    ): List<String> {
+        val result = mutableListOf<String>()
+        var remaining = text.trim()
+        while (remaining.isNotEmpty()) {
+            if (measureText(remaining) <= maxWidthPx) {
+                result += remaining
+                break
+            }
+            val cut = findFitCut(remaining, maxWidthPx, english, measureText)
+            val piece = remaining.substring(0, cut).trimEnd()
+            if (piece.isEmpty()) {
+                result += remaining.take(1)
+                remaining = remaining.drop(1).trimStart()
+            } else {
+                result += piece
+                remaining = remaining.substring(cut).trimStart()
+            }
+        }
+        return result
+    }
+
+    private fun findFitCut(
+        text: String,
+        maxWidthPx: Float,
+        english: Boolean,
+        measureText: (String) -> Float
+    ): Int {
+        var lo = 1
+        var hi = text.length
+        var fit = 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (measureText(text.substring(0, mid)) <= maxWidthPx) {
+                fit = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        if (fit >= text.length) return text.length
+
+        if (english) {
+            val space = text.lastIndexOf(' ', fit)
+            if (space > 0) return space
+            return fit
+        }
+
+        var adjusted = fit
+        while (adjusted > 1 && isMidAsciiWord(text, adjusted)) adjusted--
+        while (adjusted > 1 && (text[adjusted - 1] in NO_LINE_END || text[adjusted] in NO_LINE_START)) {
+            adjusted--
+        }
+        // Prefer stepping back slightly to a nearby sentence/clause boundary if within 25% of the line.
+        val minPreferred = (adjusted * 0.72f).toInt().coerceAtLeast(1)
+        for (idx in adjusted downTo minPreferred) {
+            val prev = text[idx - 1]
+            val next = text[idx]
+            if (prev in STRONG_BREAK_ENDERS && next !in CLOSING_FOLLOWERS) return idx
+        }
+        for (idx in adjusted downTo minPreferred) {
+            val prev = text[idx - 1]
+            val next = text[idx]
+            if (prev in CLAUSE_BREAK_ENDERS && next !in CLOSING_FOLLOWERS) return idx
+        }
+        return adjusted.coerceAtLeast(1)
+    }
+
+    private fun isMidAsciiWord(text: String, index: Int): Boolean =
+        index > 0 && index < text.length &&
+            text[index - 1].isAsciiWordCharacter() &&
+            text[index].isAsciiWordCharacter()
+
     private fun needsEnglishWrapSpace(previousRow: String, next: Char): Boolean {
         if (!next.isLetter()) return false
         return when (previousRow.last()) {
@@ -75,4 +256,3 @@ object BattleSubtitleStyle {
     private fun Char?.isAsciiWordCharacter(): Boolean =
         this != null && code < 128 && isLetterOrDigit()
 }
-
